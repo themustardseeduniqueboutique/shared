@@ -1,0 +1,49 @@
+import { assertCents, assertNonNegativeCents, type Cents } from './money.js';
+
+export const TENDER_TYPES = ['cash', 'card', 'gift_card', 'store_credit'] as const;
+export type TenderType = (typeof TENDER_TYPES)[number];
+
+export interface AppliedTender {
+  type: TenderType;
+  /** Amount applied to the sale (or refunded, for returns). Never includes change. */
+  amountCents: Cents;
+}
+
+export interface TenderSummary {
+  paidCents: Cents;
+  remainingCents: Cents;
+  isFullyPaid: boolean;
+}
+
+/**
+ * For a sale (total >= 0) tenders are positive. For a return (total < 0) tenders are
+ * negative (money going back out). Overpayment is not allowed here: cash change is
+ * handled by `applyCash` before the tender is recorded.
+ */
+export function summarizeTenders(totalCents: Cents, tenders: readonly AppliedTender[]): TenderSummary {
+  assertCents(totalCents, 'total');
+  let paid = 0;
+  for (const t of tenders) {
+    assertCents(t.amountCents, `${t.type} tender`);
+    if (totalCents >= 0 ? t.amountCents < 0 : t.amountCents > 0) {
+      throw new RangeError(`${t.type} tender has the wrong sign for this transaction`);
+    }
+    paid += t.amountCents;
+  }
+  const remaining = totalCents - paid;
+  if (totalCents >= 0 ? remaining < 0 : remaining > 0) {
+    throw new RangeError('tenders exceed the transaction total');
+  }
+  return { paidCents: paid, remainingCents: remaining, isFullyPaid: remaining === 0 };
+}
+
+/**
+ * Customer hands over `tenderedCents` cash against `remainingCents` still due.
+ * Returns how much is applied to the sale and how much change to give back.
+ */
+export function applyCash(remainingCents: Cents, tenderedCents: Cents): { appliedCents: Cents; changeCents: Cents } {
+  assertNonNegativeCents(remainingCents, 'remaining');
+  assertNonNegativeCents(tenderedCents, 'tendered');
+  const applied = Math.min(remainingCents, tenderedCents);
+  return { appliedCents: applied, changeCents: tenderedCents - applied };
+}

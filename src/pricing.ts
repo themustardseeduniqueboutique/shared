@@ -1,0 +1,214 @@
+import {
+  allocate,
+  assertNonNegativeCents,
+  mulDivRound,
+  percentOf,
+  PPM,
+  BASIS_POINTS,
+  type Cents,
+} from './money.js';
+
+/**
+ * Cart pricing. The register runs this offline, and the API runs the same code to
+ * check every synced sale, so both sides always agree to the cent.
+ *
+ * Order of operations:
+ *   1. gross = unit price x quantity
+ *   2. line discount (percent of gross, or a fixed amount capped at gross)
+ *   3. cart discount, spread across lines by their post-line-discount amount
+ *   4. tax per rate on the summed taxable base, then spread back onto lines
+ *
+ * TAX ROUNDING IS UNVERIFIED for Oklahoma. This computes tax once per rate on the
+ * summed taxable amount (invoice-level rounding), not per line. Confirm with the
+ * store's accountant before go-live. Rates are always data, never hardcoded.
+ */
+
+export type Discount =
+  | { kind: 'percent'; basisPoints: number; reason?: string }
+  | { kind: 'amount'; cents: Cents; reason?: string };
+
+export interface CartLineInput {
+  lineId: string;
+  variantId: string;
+  quantity: number;
+  unitPriceCents: Cents;
+  /** null = not taxable. */
+  taxClassId: string | null;
+  discount?: Discount | null;
+}
+
+export interface TaxRate {
+  id: string;
+  name: string;
+  /** Parts per million: 4.5% = 45000. */
+  ratePpm: number;
+  /** Tax classes this rate applies to. */
+  taxClassIds: readonly string[];
+}
+
+export interface PricedLine {
+  lineId: string;
+  variantId: string;
+  quantity: number;
+  unitPriceCents: Cents;
+  taxClassId: string | null;
+  grossCents: Cents;
+  lineDiscountCents: Cents;
+  cartDiscountCents: Cents;
+  /** gross - line discount - cart discount */
+  netCents: Cents;
+  taxCents: Cents;
+  /** net + tax */
+  totalCents: Cents;
+}
+
+export interface TaxLine {
+  taxRateId: string;
+  name: string;
+  ratePpm: number;
+  taxableCents: Cents;
+  taxCents: Cents;
+}
+
+export interface CartTotals {
+  subtotalCents: Cents;
+  lineDiscountCents: Cents;
+  cartDiscountCents: Cents;
+  /** Always printed on the receipt (pain point #1). */
+  discountTotalCents: Cents;
+  taxTotalCents: Cents;
+  totalCents: Cents;
+}
+
+export interface PricedCart {
+  lines: PricedLine[];
+  taxes: TaxLine[];
+  totals: CartTotals;
+}
+
+function validateDiscount(d: Discount, label: string): void {
+  if (d.kind === 'percent') {
+    if (!Number.isInteger(d.basisPoints) || d.basisPoints < 0 || d.basisPoints > BASIS_POINTS) {
+      throw new RangeError(`${label}: percent discount must be 0-10000 basis points`);
+    }
+  } else {
+    assertNonNegativeCents(d.cents, `${label} amount`);
+  }
+}
+
+function discountAmount(base: Cents, d: Discount | null | undefined): Cents {
+  if (!d) return 0;
+  if (d.kind === 'percent') return percentOf(base, d.basisPoints);
+  return Math.min(d.cents, base);
+}
+
+export function priceCart(
+  lineInputs: readonly CartLineInput[],
+  taxRates: readonly TaxRate[],
+  cartDiscount?: Discount | null,
+): PricedCart {
+  const seen = new Set<string>();
+  for (const l of lineInputs) {
+    if (seen.has(l.lineId)) throw new Error(`duplicate lineId ${l.lineId}`);
+    seen.add(l.lineId);
+    if (!Number.isSafeInteger(l.quantity) || l.quantity <= 0) {
+      throw new RangeError(`line ${l.lineId}: quantity must be a positive integer`);
+    }
+    assertNonNegativeCents(l.unitPriceCents, `line ${l.lineId} unit price`);
+    if (l.discount) validateDiscount(l.discount, `line ${l.lineId}`);
+  }
+  if (cartDiscount) validateDiscount(cartDiscount, 'cart discount');
+  for (const r of taxRates) {
+    if (!Number.isInteger(r.ratePpm) || r.ratePpm < 0 || r.ratePpm > PPM) {
+      throw new RangeError(`tax rate ${r.id}: ratePpm must be 0-1000000`);
+    }
+  }
+
+  const gross = lineInputs.map((l) => mulDivRound(l.unitPriceCents, l.quantity, 1));
+  const lineDisc = lineInputs.map((l, i) => discountAmount(gross[i]!, l.discount));
+  const afterLine = gross.map((g, i) => g - lineDisc[i]!);
+  const afterLineSum = afterLine.reduce((a, b) => a + b, 0);
+  const cartDiscTotal = discountAmount(afterLineSum, cartDiscount);
+  const cartDisc = allocate(cartDiscTotal, afterLine);
+  const net = afterLine.map((a, i) => a - cartDisc[i]!);
+
+  const lineTax = lineInputs.map(() => 0);
+  const taxes: TaxLine[] = [];
+  for (const rate of taxRates) {
+    const applies = lineInputs.map(
+      (l) => l.taxClassId !== null && rate.taxClassIds.includes(l.taxClassId),
+    );
+    const weights = net.map((n, i) => (applies[i] ? n : 0));
+    const taxable = weights.reduce((a, b) => a + b, 0);
+    if (taxable === 0) continue;
+    const tax = mulDivRound(taxable, rate.ratePpm, PPM);
+    allocate(tax, weights).forEach((t, i) => {
+      lineTax[i] = lineTax[i]! + t;
+    });
+    taxes.push({
+      taxRateId: rate.id,
+      name: rate.name,
+      ratePpm: rate.ratePpm,
+      taxableCents: taxable,
+      taxCents: tax,
+    });
+  }
+
+  const lines: PricedLine[] = lineInputs.map((l, i) => ({
+    lineId: l.lineId,
+    variantId: l.variantId,
+    quantity: l.quantity,
+    unitPriceCents: l.unitPriceCents,
+    taxClassId: l.taxClassId,
+    grossCents: gross[i]!,
+    lineDiscountCents: lineDisc[i]!,
+    cartDiscountCents: cartDisc[i]!,
+    netCents: net[i]!,
+    taxCents: lineTax[i]!,
+    totalCents: net[i]! + lineTax[i]!,
+  }));
+
+  const sum = (f: (l: PricedLine) => number) => lines.reduce((a, l) => a + f(l), 0);
+  const lineDiscountCents = sum((l) => l.lineDiscountCents);
+  const cartDiscountCents = sum((l) => l.cartDiscountCents);
+  const taxTotalCents = taxes.reduce((a, t) => a + t.taxCents, 0);
+  const subtotalCents = sum((l) => l.grossCents);
+  return {
+    lines,
+    taxes,
+    totals: {
+      subtotalCents,
+      lineDiscountCents,
+      cartDiscountCents,
+      discountTotalCents: lineDiscountCents + cartDiscountCents,
+      taxTotalCents,
+      totalCents: subtotalCents - lineDiscountCents - cartDiscountCents + taxTotalCents,
+    },
+  };
+}
+
+/**
+ * How much to refund when returning `returnQty` units of a sold line, given that
+ * `previouslyReturnedQty` units were already returned. Uses cumulative rounding so
+ * that returning every unit, in any number of trips, refunds exactly what was paid.
+ */
+export function refundForLine(
+  line: Pick<PricedLine, 'quantity' | 'netCents' | 'taxCents'>,
+  returnQty: number,
+  previouslyReturnedQty = 0,
+): { netCents: Cents; taxCents: Cents; totalCents: Cents } {
+  if (!Number.isInteger(returnQty) || returnQty <= 0) {
+    throw new RangeError('returnQty must be a positive integer');
+  }
+  if (!Number.isInteger(previouslyReturnedQty) || previouslyReturnedQty < 0) {
+    throw new RangeError('previouslyReturnedQty must be a non-negative integer');
+  }
+  if (previouslyReturnedQty + returnQty > line.quantity) {
+    throw new RangeError('cannot return more units than were sold');
+  }
+  const upTo = (amount: Cents, q: number) => mulDivRound(amount, q, line.quantity);
+  const after = previouslyReturnedQty + returnQty;
+  const netCents = upTo(line.netCents, after) - upTo(line.netCents, previouslyReturnedQty);
+  const taxCents = upTo(line.taxCents, after) - upTo(line.taxCents, previouslyReturnedQty);
+  return { netCents, taxCents, totalCents: netCents + taxCents };
+}

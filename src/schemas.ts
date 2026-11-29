@@ -1,0 +1,201 @@
+import { z } from 'zod';
+import { TENDER_TYPES } from './tender.js';
+
+/**
+ * API contract between the register (pos), the cloud API (api), and the back office.
+ * Both sides validate with these schemas, so a field added on one side has to be
+ * added here first.
+ */
+
+const cents = z.int().refine(Number.isSafeInteger, 'must be a safe integer');
+const nonNegCents = cents.refine((v) => v >= 0, 'must not be negative');
+const id = z.string().min(1).max(64);
+const isoDate = z.iso.datetime({ offset: true });
+
+// ---------- Roles and auth ----------
+
+export const ROLES = ['cashier', 'manager', 'admin'] as const;
+export const RoleSchema = z.enum(ROLES);
+export type Role = z.infer<typeof RoleSchema>;
+
+/** Higher number = more permissions. */
+export const ROLE_RANK: Record<Role, number> = { cashier: 1, manager: 2, admin: 3 };
+
+export function roleAtLeast(role: Role, required: Role): boolean {
+  return ROLE_RANK[role] >= ROLE_RANK[required];
+}
+
+export const PasswordLoginSchema = z.object({
+  email: z.email(),
+  password: z.string().min(1).max(200),
+});
+export type PasswordLogin = z.infer<typeof PasswordLoginSchema>;
+
+export const PinLoginSchema = z.object({
+  pin: z.string().regex(/^\d{4,8}$/, 'PIN must be 4-8 digits'),
+});
+export type PinLogin = z.infer<typeof PinLoginSchema>;
+
+export const StaffUserSchema = z.object({
+  id,
+  name: z.string().min(1).max(100),
+  email: z.email().nullable(),
+  role: RoleSchema,
+  active: z.boolean(),
+});
+export type StaffUser = z.infer<typeof StaffUserSchema>;
+
+export const LoginResponseSchema = z.object({
+  token: z.string(),
+  expiresAt: isoDate,
+  user: StaffUserSchema,
+});
+export type LoginResponse = z.infer<typeof LoginResponseSchema>;
+
+// ---------- Catalog ----------
+
+export const TaxClassSchema = z.object({
+  id,
+  name: z.string().min(1).max(100),
+});
+export type TaxClass = z.infer<typeof TaxClassSchema>;
+
+export const TaxRateSchema = z.object({
+  id,
+  name: z.string().min(1).max(100),
+  ratePpm: z.int().min(0).max(1_000_000),
+  taxClassIds: z.array(id),
+  active: z.boolean(),
+});
+export type TaxRateRecord = z.infer<typeof TaxRateSchema>;
+
+export const ProductSchema = z.object({
+  id,
+  name: z.string().min(1).max(200),
+  description: z.string().max(5000).nullable(),
+  categoryId: id.nullable(),
+  vendorId: id.nullable(),
+  taxClassId: id.nullable(),
+  active: z.boolean(),
+  updatedAt: isoDate,
+});
+export type Product = z.infer<typeof ProductSchema>;
+
+/** The sellable unit: one size/color of a product. Has its own SKU, barcode, and price. */
+export const VariantSchema = z.object({
+  id,
+  productId: id,
+  sku: z.string().min(1).max(64),
+  barcode: z.string().max(64).nullable(),
+  /** e.g. { size: 'M', color: 'Blue' } */
+  options: z.record(z.string(), z.string()),
+  priceCents: nonNegCents,
+  costCents: nonNegCents.nullable(),
+  active: z.boolean(),
+  updatedAt: isoDate,
+});
+export type Variant = z.infer<typeof VariantSchema>;
+
+export const CatalogChangesSchema = z.object({
+  /** Pass back as `since` on the next pull. */
+  cursor: z.string(),
+  products: z.array(ProductSchema),
+  variants: z.array(VariantSchema),
+  taxClasses: z.array(TaxClassSchema),
+  taxRates: z.array(TaxRateSchema),
+  /** Staff who may log in at the register (PIN hashes are only sent to registers). */
+  staff: z.array(StaffUserSchema.extend({ pinHash: z.string().nullable() })),
+});
+export type CatalogChanges = z.infer<typeof CatalogChangesSchema>;
+
+// ---------- Sales (register -> API) ----------
+
+export const SaleLineSchema = z.object({
+  lineId: id,
+  variantId: id,
+  /** Copied at sale time so history survives product edits. */
+  sku: z.string().max(64),
+  description: z.string().max(300),
+  quantity: z.int().min(1),
+  unitPriceCents: nonNegCents,
+  taxClassId: id.nullable(),
+  grossCents: nonNegCents,
+  lineDiscountCents: nonNegCents,
+  cartDiscountCents: nonNegCents,
+  netCents: nonNegCents,
+  taxCents: nonNegCents,
+  totalCents: nonNegCents,
+  /** For return lines: the sale line being returned. */
+  originalLineId: id.nullable().default(null),
+});
+export type SaleLine = z.infer<typeof SaleLineSchema>;
+
+export const SaleTaxSchema = z.object({
+  taxRateId: id,
+  name: z.string().max(100),
+  ratePpm: z.int().min(0).max(1_000_000),
+  taxableCents: nonNegCents,
+  taxCents: nonNegCents,
+});
+
+export const SaleTenderSchema = z.object({
+  id,
+  type: z.enum(TENDER_TYPES),
+  /** Positive for a sale, negative for a refund. Excludes cash change. */
+  amountCents: cents,
+  /** Card tenders only. Never card numbers. */
+  providerId: z.string().max(40).nullable().default(null),
+  processorRef: z.string().max(100).nullable().default(null),
+  authCode: z.string().max(20).nullable().default(null),
+  cardBrand: z.string().max(30).nullable().default(null),
+  last4: z.string().regex(/^\d{4}$/).nullable().default(null),
+  /** Gift card / store credit account, when applicable. */
+  accountId: id.nullable().default(null),
+});
+export type SaleTender = z.infer<typeof SaleTenderSchema>;
+
+export const SaleRecordSchema = z.object({
+  /** UUID made by the register. Doubles as the idempotency key for sync. */
+  id: z.uuid(),
+  kind: z.enum(['sale', 'return']),
+  registerId: id,
+  receiptNumber: z.string().min(1).max(40),
+  staffUserId: id,
+  customerId: id.nullable().default(null),
+  originalSaleId: z.uuid().nullable().default(null),
+  completedAt: isoDate,
+  lines: z.array(SaleLineSchema).min(1),
+  taxes: z.array(SaleTaxSchema),
+  subtotalCents: nonNegCents,
+  discountTotalCents: nonNegCents,
+  taxTotalCents: nonNegCents,
+  /** Positive for a sale. For a return, the amount refunded (also positive); tenders are negative. */
+  totalCents: nonNegCents,
+  tenders: z.array(SaleTenderSchema).min(1),
+  changeDueCents: nonNegCents,
+  note: z.string().max(1000).nullable().default(null),
+});
+export type SaleRecord = z.infer<typeof SaleRecordSchema>;
+
+export const SyncSalesRequestSchema = z.object({
+  sales: z.array(SaleRecordSchema).min(1).max(200),
+});
+export type SyncSalesRequest = z.infer<typeof SyncSalesRequestSchema>;
+
+export const SyncSalesResponseSchema = z.object({
+  results: z.array(
+    z.object({
+      id: z.uuid(),
+      status: z.enum(['created', 'duplicate', 'rejected']),
+      error: z.string().optional(),
+    }),
+  ),
+});
+export type SyncSalesResponse = z.infer<typeof SyncSalesResponseSchema>;
+
+export const ApiErrorSchema = z.object({
+  error: z.string(),
+  message: z.string(),
+  details: z.unknown().optional(),
+});
+export type ApiError = z.infer<typeof ApiErrorSchema>;
