@@ -5,10 +5,13 @@ import {
   QuickAddProductSchema,
   StockAdjustInputSchema,
   VendorInputSchema,
+  addMarginMeasures,
   countVarianceTotals,
+  emptyMarginMeasures,
   expandLabels,
   labelBarcodeValue,
   layoutLabels,
+  marginBasisPoints,
   purchaseOrderStatusAfterReceiving,
   sellThroughBasisPoints,
   suggestedOrderQty,
@@ -118,6 +121,34 @@ describe('adjustments and counts', () => {
       [{ onHand: 3, costCents: 200 }, { onHand: -1, costCents: 999 }],
     );
     expect(t).toEqual({ unitsShort: 6, unitsOver: 1, varianceCostCents: -2000 + 500 - 600 });
+  });
+});
+
+describe('gross margin', () => {
+  it('is profit over the sales that have a cost, in basis points, and null when there is nothing to divide', () => {
+    expect(marginBasisPoints(2500, 10000)).toBe(2500);
+    expect(marginBasisPoints(1, 3)).toBe(3333);
+    expect(marginBasisPoints(-500, 1000)).toBe(-5000);
+    expect(marginBasisPoints(100, 0)).toBeNull();
+    expect(marginBasisPoints(100, -400)).toBeNull();
+  });
+
+  it('adds figures and works out profit and margin on the costed part only', () => {
+    const total = emptyMarginMeasures();
+    // 2 sold for $40 (cost $15 each); 1 of them back ($20, cost $15); $10 of an item with no cost.
+    addMarginMeasures(total, { unitsSold: 2, unitsReturned: 1, netSalesCents: 2000, costedNetSalesCents: 2000, uncostedNetSalesCents: 0, cogsCents: 1500 });
+    addMarginMeasures(total, { unitsSold: 1, unitsReturned: 0, netSalesCents: 1000, costedNetSalesCents: 0, uncostedNetSalesCents: 1000, cogsCents: 0 });
+    expect(total).toEqual({
+      unitsSold: 3,
+      unitsReturned: 1,
+      netSalesCents: 3000,
+      costedNetSalesCents: 2000,
+      uncostedNetSalesCents: 1000,
+      cogsCents: 1500,
+      grossProfitCents: 500,
+      marginBp: 2500,
+    });
+    expect(emptyMarginMeasures().marginBp).toBeNull();
   });
 });
 

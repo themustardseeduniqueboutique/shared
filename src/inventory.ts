@@ -524,6 +524,103 @@ export function sellThroughBasisPoints(sold: number, onHand: number): number | n
   return denominator > 0 ? Math.round((Math.max(0, sold) * 10_000) / denominator) : null;
 }
 
+/**
+ * Cost of goods and gross margin (GET /v1/reports/margin, managers and admins: it shows costs).
+ * Built from the stock ledger: every sale movement records the item's unit cost when the sale
+ * syncs, and a return takes back the cost its sale recorded, so later cost changes never
+ * rewrite past margins. Integer cents throughout.
+ */
+export interface MarginMeasures {
+  unitsSold: number;
+  unitsReturned: number;
+  /** Net sales of these items: after discounts, returns subtracted, before tax. */
+  netSalesCents: number;
+  /** The part of net sales whose items have a cost; margin is worked out on this part only. */
+  costedNetSalesCents: number;
+  /** Net sales of items with no cost entered: left out of cost of goods and margin (shown, never hidden). */
+  uncostedNetSalesCents: number;
+  /** Cost of goods sold, returns subtracted. */
+  cogsCents: number;
+  /** costedNetSalesCents − cogsCents. */
+  grossProfitCents: number;
+  /** Gross margin in basis points of costed net sales (10000 = 100%); null when that is zero or less. */
+  marginBp: number | null;
+}
+
+export interface MarginRow extends MarginMeasures {
+  /** Category / brand / vendor id, or the variant id for items; null = not set. */
+  id: string | null;
+  name: string;
+  /** Items only. */
+  sku?: string;
+}
+
+export interface MarginDay {
+  date: string;
+  netSalesCents: number;
+  costedNetSalesCents: number;
+  cogsCents: number;
+  grossProfitCents: number;
+  marginBp: number | null;
+}
+
+/** Stock that came in or went out other than by selling, at cost (deliveries, adjustments, counts). */
+export interface StockChangeAtCost {
+  reason: MovementReason;
+  /** Adjustment reason (ADJUST_REASONS) or null. */
+  detail: string | null;
+  unitsIn: number;
+  unitsOut: number;
+  costInCents: number;
+  costOutCents: number;
+  /** Units moved with no cost known (left out of the cost columns). */
+  uncostedUnits: number;
+}
+
+export interface MarginReport {
+  from: string;
+  to: string;
+  totals: MarginMeasures & {
+    /** Shipping, fees and special-order items that aren't catalog products: sales with no stock or cost. */
+    otherNetSalesCents: number;
+    /** Lines costed at today's cost because their sale synced before costs were recorded with it. */
+    estimatedCostLines: number;
+  };
+  byCategory: MarginRow[];
+  byBrand: MarginRow[];
+  byVendor: MarginRow[];
+  /** The best sellers by net sales (the CSV lists every item). */
+  topItems: MarginRow[];
+  /** Items sold in the period (topItems may be fewer). */
+  itemCount: number;
+  /** Items that sold for less than they cost in the period, largest loss first. */
+  belowCost: MarginRow[];
+  byDay: MarginDay[];
+  stockChanges: StockChangeAtCost[];
+}
+
+/** Gross margin in basis points: profit ÷ sales. Null when sales are zero or negative (returns only). */
+export function marginBasisPoints(profitCents: number, salesCents: number): number | null {
+  return salesCents > 0 ? Math.round((profitCents * 10_000) / salesCents) : null;
+}
+
+export function emptyMarginMeasures(): MarginMeasures {
+  return { unitsSold: 0, unitsReturned: 0, netSalesCents: 0, costedNetSalesCents: 0, uncostedNetSalesCents: 0, cogsCents: 0, grossProfitCents: 0, marginBp: null };
+}
+
+/** Adds `b` into `a` (in place) and works out gross profit and margin again. Returns `a`. */
+export function addMarginMeasures(a: MarginMeasures, b: Omit<MarginMeasures, 'grossProfitCents' | 'marginBp'>): MarginMeasures {
+  a.unitsSold += b.unitsSold;
+  a.unitsReturned += b.unitsReturned;
+  a.netSalesCents += b.netSalesCents;
+  a.costedNetSalesCents += b.costedNetSalesCents;
+  a.uncostedNetSalesCents += b.uncostedNetSalesCents;
+  a.cogsCents += b.cogsCents;
+  a.grossProfitCents = a.costedNetSalesCents - a.cogsCents;
+  a.marginBp = marginBasisPoints(a.grossProfitCents, a.costedNetSalesCents);
+  return a;
+}
+
 // ---------- Labels ----------
 
 export const LabelRequestSchema = z.object({
