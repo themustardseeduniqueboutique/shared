@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ROLES } from './roles.js';
 import { TENDER_TYPES } from './tender.js';
 import { ReceiptTemplateSchema } from './receipt.js';
 import { PromotionSchema } from './promotions.js';
@@ -19,16 +20,8 @@ const isoDate = z.iso.datetime({ offset: true });
 
 // ---------- Roles and auth ----------
 
-export const ROLES = ['cashier', 'manager', 'admin'] as const;
+export { ROLES, ROLE_RANK, roleAtLeast, type Role } from './roles.js';
 export const RoleSchema = z.enum(ROLES);
-export type Role = z.infer<typeof RoleSchema>;
-
-/** Higher number = more permissions. */
-export const ROLE_RANK: Record<Role, number> = { cashier: 1, manager: 2, admin: 3 };
-
-export function roleAtLeast(role: Role, required: Role): boolean {
-  return ROLE_RANK[role] >= ROLE_RANK[required];
-}
 
 export const PasswordLoginSchema = z.object({
   email: z.email(),
