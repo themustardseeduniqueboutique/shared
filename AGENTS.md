@@ -23,7 +23,12 @@ back office (`backoffice`). The full project plan lives in the `pos` repo at `do
   Prefer adding optional fields over renaming or removing.
 - Consumers pin this repo to a specific commit. After merging a change, update the pin in
   each consumer on purpose; nothing updates automatically.
+- A change here must never stop api, pos or backoffice building against shared `main`. Adding a
+  member to a union, list or `Record` that a consumer handles exhaustively breaks it as surely as a
+  rename: land those together with the consumer change.
 
 ## Before you commit
 - `npm run typecheck && npm test` must pass. Add tests for any math change.
+- `npm run check:consumers` must pass (exit 0) when the api, pos and backoffice checkouts sit next to
+  this one: it builds this repo and typechecks each of them against it, then restores their install.
 - Verify vendor/API behavior against real docs; if unverified, say so in a comment.

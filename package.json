@@ -24,6 +24,7 @@
     "build": "tsc -p tsconfig.build.json",
     "prepare": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "check:consumers": "node scripts/check-consumers.mjs",
     "test": "vitest run"
   },
   "dependencies": {
