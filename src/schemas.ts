@@ -224,6 +224,13 @@ export const SaleLineSchema = z.object({
   returnReason: z.string().max(60).nullable().default(null),
   /** The promotion that set this line's discount (null = none, or a manual discount). See promotions.ts. */
   promotionId: id.nullable().default(null),
+  /**
+   * On a line that took a promotion: what the cashier's discounts on it would have saved (its own
+   * discount plus its share of the order discount, as the register weighed them against the
+   * promotion, `manualDiscountCents`). The server counts a spend $X threshold after them (QC Q60).
+   * Optional: older registers leave it out.
+   */
+  replacedDiscountCents: nonNegCents.optional(),
   /** What the line discount is called on the receipt, e.g. the promotion's name (null = "Discount"). */
   discountLabel: z.string().max(60).nullable().default(null),
   /**

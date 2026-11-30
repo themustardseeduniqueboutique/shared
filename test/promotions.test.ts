@@ -518,3 +518,27 @@ describe('"No discounts" items (PRO-09): a set price still applies, discount pro
     expect(run([...tops, { ...scarf, lineId: 'scarf2' }], [b2g1])).toEqual([]);
   });
 });
+
+describe('what a promotion replaced on a line (QC Q60)', () => {
+  it('a promoted line may say what the cashier’s discounts would have saved; never negative; optional', () => {
+    const base = {
+      id: '11111111-1111-4111-8111-111111111160',
+      kind: 'sale',
+      registerId: 'r1',
+      receiptNumber: 'R1-000060',
+      staffUserId: 'u1',
+      completedAt: '2026-11-30T12:00:00.000Z',
+      taxes: [],
+      subtotalCents: 6000,
+      discountTotalCents: 500,
+      taxTotalCents: 0,
+      totalCents: 5500,
+      tenders: [{ id: 't1', type: 'cash', amountCents: 5500 }],
+      changeDueCents: 0,
+    };
+    const line = { lineId: 'l1', variantId: 'v1', sku: 'S', description: 'd', quantity: 1, unitPriceCents: 6000, taxClassId: null, grossCents: 6000, lineDiscountCents: 500, cartDiscountCents: 0, netCents: 5500, taxCents: 0, totalCents: 5500, promotionId: 'p-spend' };
+    expect(SaleRecordSchema.parse({ ...base, lines: [{ ...line, replacedDiscountCents: 800 }] }).lines[0]!.replacedDiscountCents).toBe(800);
+    expect(SaleRecordSchema.parse({ ...base, lines: [line] }).lines[0]!.replacedDiscountCents).toBeUndefined();
+    expect(SaleRecordSchema.safeParse({ ...base, lines: [{ ...line, replacedDiscountCents: -1 }] }).success).toBe(false);
+  });
+});
