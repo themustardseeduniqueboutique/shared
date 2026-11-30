@@ -32,3 +32,4 @@ export * from './quick-keys.js';
 export * from './bulk-edit.js';
 export * from './help.js';
 export * from './help-register.js';
+export * from './voids.js';

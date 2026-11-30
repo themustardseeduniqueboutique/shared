@@ -4,6 +4,7 @@ import { formatUsd } from './money.js';
 import type { SaleRecord } from './schemas.js';
 import { returnedLines, soldLines } from './exchange.js';
 import { IMAGE_DATA_URL_PATTERN, MAX_IMAGE_DATA_URL_CHARS } from './receipt-image.js';
+import { isVoidRecord } from './voids.js';
 
 /**
  * Customizable receipts.
@@ -249,6 +250,13 @@ export interface ReceiptOptions {
    * blank), headed GIFT RECEIPT. The receipt barcode stays so the gift can be returned.
    */
   gift?: boolean;
+  /**
+   * Voids (SELL-19, voids.ts). A void's own receipt is headed VOID instead of RETURN (the
+   * template's return-only blocks are left out) and `voidOf` names the sale it voided. A voided
+   * sale's receipt (reprints) is headed VOIDED when `voided` names its void.
+   */
+  voidOf?: { receiptNumber: string } | null;
+  voided?: { receiptNumber: string } | null;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -331,7 +339,7 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'store.footer': (store.footerLines ?? []).join('\n'),
     'store.returnPolicy': store.returnPolicy ?? '',
     'receipt.number': sale.receiptNumber,
-    'receipt.type': sale.kind === 'return' ? 'Return' : sale.kind === 'exchange' ? 'Exchange' : 'Sale',
+    'receipt.type': isVoidRecord(sale) ? 'Void' : sale.kind === 'return' ? 'Return' : sale.kind === 'exchange' ? 'Exchange' : 'Sale',
     date: at.toLocaleDateString('en-US', { timeZone: tz, year: '2-digit', month: 'numeric', day: 'numeric' }),
     time: at.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }),
     cashier: opts.staffName ?? '',
@@ -368,7 +376,8 @@ function visible(block: ReceiptBlock, sale: SaleRecord, reprint: boolean): boole
     case 'sales':
       return sale.kind === 'sale' || sale.kind === 'exchange';
     case 'returns':
-      return sale.kind === 'return';
+      // A void is headed VOID (renderReceipt), not by the store's return blocks.
+      return sale.kind === 'return' && !isVoidRecord(sale);
     case 'exchanges':
       return sale.kind === 'exchange';
     case 'reprints':
@@ -394,6 +403,13 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
   const out: ReceiptLine[] = [];
   const text = (t: string, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) => out.push({ kind: 'text', text: t, ...extra });
   if (gift) text('GIFT RECEIPT', { align: 'center', bold: true, size: 'large' });
+  if (isVoidRecord(sale)) {
+    text('VOID', { align: 'center', bold: true, size: 'large' });
+    text(opts.voidOf ? `Sale ${opts.voidOf.receiptNumber} voided` : 'Sale voided', { align: 'center' });
+  } else if (opts.voided) {
+    text('*** VOIDED ***', { align: 'center', bold: true, size: 'large' });
+    text(`Voided on receipt ${opts.voided.receiptNumber}`, { align: 'center' });
+  }
 
   for (const block of template.blocks) {
     if (!visible(block, sale, reprint)) continue;

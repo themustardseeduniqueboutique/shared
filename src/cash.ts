@@ -6,6 +6,7 @@ import { isReturnedLine } from './customers.js';
 import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
 import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 import { wrap, type ReceiptLine } from './receipt.js';
+import { isVoidRecord } from './voids.js';
 
 /**
  * Cash office: opening and closing the register day ("shift"), cash in / cash out / drops
@@ -162,8 +163,14 @@ export const ZReportSchema = z.object({
   checks: z.array(z.object({ reference: z.string().max(40).nullable(), amountCents: cents, at: isoDate, receiptNumber: z.string().max(40) })).default([]),
   /** Times the drawer was opened without a sale. */
   noSaleCount: z.int().min(0),
-  /** Voided sales. The register has no void feature yet (feature plan P2), so this stays 0 until it does. */
+  /** Voided sales (SELL-19): the same number as voids.count (kept for older readers). */
   voidCount: z.int().min(0),
+  /**
+   * Voids (SELL-19, shared voids.ts): how many and what they refunded (with tax). A void is a return,
+   * so it is ALSO counted in returns, tenders and the cash math (the money really went back); this
+   * is extra information. Reports from older registers have none.
+   */
+  voids: z.object({ count: z.int().min(0), totalCents: nonNegCents }).default({ count: 0, totalCents: 0 }),
 });
 export type ZReport = z.infer<typeof ZReportSchema>;
 
@@ -289,6 +296,8 @@ export const DayClosingSchema = z.object({
   cashOutCents: nonNegCents,
   dropsCents: nonNegCents,
   noSaleCount: z.int().min(0),
+  /** Voids (SELL-19) in the cloud's report for this day: how many and what they refunded. */
+  voids: z.object({ count: z.int().min(0), totalCents: nonNegCents }).default({ count: 0, totalCents: 0 }),
   /** Transactions the cloud has for this day, and how many the register counted at closing. */
   transactions: z.object({ received: z.int().min(0), atRegister: z.int().min(0).nullable() }),
   netSalesCents: cents,
@@ -362,7 +371,13 @@ export function summarizeShift(input: ShiftSummaryInput): ZReport {
 
   const giftCards = { count: 0, soldCents: 0, refundedCents: 0 };
   const deposits = { count: 0, takenCents: 0, refundedCents: 0 };
+  const voids = { count: 0, totalCents: 0 };
   for (const r of input.records) {
+    // A void stays in the sums below like any return; it is also counted on its own.
+    if (isVoidRecord(r)) {
+      voids.count++;
+      voids.totalCents += r.totalCents;
+    }
     let sold = false;
     let ret = false;
     for (const l of r.lines) {
@@ -460,7 +475,8 @@ export function summarizeShift(input: ShiftSummaryInput): ZReport {
       .flatMap((r) => r.tenders.filter((t) => t.type === 'check' && t.amountCents !== 0).map((t) => ({ reference: t.reference?.trim() || null, amountCents: t.amountCents, at: r.completedAt, receiptNumber: r.receiptNumber })))
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
     noSaleCount: input.events.filter((e) => e.type === 'no_sale').length,
-    voidCount: 0,
+    voidCount: voids.count,
+    voids,
   };
 }
 
@@ -475,6 +491,8 @@ export function verifyZReport(r: ZReport): string[] {
   if ((cash?.inCents ?? 0) !== c.salesCents || (cash?.outCents ?? 0) !== c.refundsCents) p.push('cash sales/refunds do not match the cash payments');
   for (const t of r.tenders) if (t.netCents !== t.inCents - t.outCents) p.push(`${t.type} payments do not add up`);
   if (r.net.totalCents !== r.sales.totalCents - r.returns.totalCents) p.push('net total is wrong');
+  if (r.voidCount !== r.voids.count) p.push('void count does not match the voids');
+  if (r.voids.totalCents > r.returns.totalCents + r.giftCards.refundedCents + r.deposits.refundedCents) p.push('voids are more than everything returned');
   if (r.type === 'z') {
     if (c.countedCents === null || c.leftInDrawerCents === null || c.overShortCents === null || c.depositCents === null) p.push('a Z report needs the closing count');
     else {
@@ -560,6 +578,7 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
   row('  Tax', formatUsd(r.sales.taxCents));
   row(`Returns (${r.returns.count})`, formatUsd(-r.returns.totalCents), true);
   if (r.returns.count) row('  Tax refunded', formatUsd(-r.returns.taxCents));
+  if (r.voids.count) row(`  Voids (${r.voids.count})`, formatUsd(-r.voids.totalCents));
   row('NET SALES', formatUsd(r.net.totalCents), true);
   if (r.giftCards.count || r.giftCards.refundedCents) {
     row(`Gift cards sold (${r.giftCards.count})`, formatUsd(r.giftCards.soldCents));
@@ -616,7 +635,7 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
   }
   rule();
   row('No-sale drawer opens', String(r.noSaleCount));
-  row('Voids', String(r.voidCount));
+  row('Voids', r.voids.count ? `${r.voids.count} (${formatUsd(r.voids.totalCents)})` : '0');
   if (r.type === 'z') {
     out.push({ kind: 'feed', lines: 1 });
     text('Counted by: ______________________');
