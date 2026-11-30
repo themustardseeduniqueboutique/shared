@@ -10,6 +10,7 @@ import {
   lineQualifiesForHoliday,
   priceCart,
   priceCartWithHolidays,
+  quoteReturnLines,
   receiptToText,
   taxHolidayRunsOn,
   taxHolidaysOn,
@@ -113,6 +114,31 @@ describe('pricing with a tax holiday', () => {
     expect(holidayLineProblem(OK2027, { ...ok, categoryId: 'cat-gifts' }, '2027-08-07')).toContain('category');
     expect(holidayLineProblem(OK2027, { ...ok, netCents: 10_000 }, '2027-08-07')).toContain('at least the limit');
     expect(holidayLineProblem(null, ok, '2027-08-07')).toContain('does not exist');
+  });
+});
+
+describe('returns of holiday items', () => {
+  it('refund the tax actually charged ($0), even after the holiday, and keep the holiday for the report', () => {
+    const { priced, holidayByLine } = priceCartWithHolidays([line('l-shirts', 'shirt', 6_000, 2), line('l-candle', 'candle', 2_000)], rates, null, onHoliday);
+    const sale = SaleRecordSchema.parse({
+      id: '00000000-0000-4000-8000-000000000002',
+      kind: 'sale',
+      registerId: 'reg-1',
+      receiptNumber: 'R1-000002',
+      staffUserId: 'u1',
+      completedAt: '2027-08-07T16:00:00.000Z',
+      lines: priced.lines.map((l) => ({ ...l, sku: l.variantId, description: l.variantId, taxHolidayId: holidayByLine.get(l.lineId) ?? null })),
+      taxes: priced.taxes,
+      ...priced.totals,
+      tenders: [{ id: 't', type: 'cash', amountCents: priced.totals.totalCents }],
+      changeDueCents: 0,
+    });
+    const back = quoteReturnLines(sale, [{ originalLineId: 'l-shirts', quantity: 1 }, { originalLineId: 'l-candle', quantity: 1 }], new Map());
+    const shirt = back.lines.find((l) => l.originalLineId === 'l-shirts')!;
+    const candle = back.lines.find((l) => l.originalLineId === 'l-candle')!;
+    expect(shirt).toMatchObject({ netCents: 6_000, taxCents: 0, taxHolidayId: 'h-2027' });
+    expect(candle.taxCents).toBe(170);
+    expect('taxHolidayId' in candle).toBe(false);
   });
 });
 

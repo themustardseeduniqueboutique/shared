@@ -236,6 +236,9 @@ export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPic
       // Same promotion as when it was bought, so promotion reports net the return out.
       promotionId: ol.promotionId,
       discountLabel: ol.discountLabel,
+      // Bought tax-free on a sales tax holiday: it refunds no tax (its breakdown is empty), and the
+      // holiday report nets it out (tax-holiday.ts).
+      ...(ol.taxHolidayId ? { taxHolidayId: ol.taxHolidayId } : {}),
     });
   }
   if (!lines.length) throw new Error('Choose at least one item to return.');
