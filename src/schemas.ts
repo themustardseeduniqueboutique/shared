@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { TENDER_TYPES } from './tender.js';
 import { ReceiptTemplateSchema } from './receipt.js';
 import { PromotionSchema } from './promotions.js';
+import { SaleTaxExemptionSchema } from './tax-exempt.js';
+import { ShipToSchema } from './nexus.js';
 
 /**
  * API contract between the register (pos), the cloud API (api), and the back office.
@@ -252,6 +254,13 @@ export const SaleRecordSchema = z.object({
     .array(z.object({ action: z.string().max(40), approvedBy: id, reason: z.string().max(300).nullable().default(null) }))
     .max(20)
     .default([]),
+  /**
+   * Tax-exempt sale: the certificate it was rung up with (tax-exempt.ts). Items sold carry no tax.
+   * Optional (no default) so code that builds records needs no change.
+   */
+  taxExemption: SaleTaxExemptionSchema.nullable().optional(),
+  /** Web orders: where the order was shipped, state and ZIP only (nexus.ts, the sales-by-state report). */
+  shipTo: ShipToSchema.nullable().optional(),
 });
 export type SaleRecord = z.infer<typeof SaleRecordSchema>;
 export type SaleApproval = SaleRecord['approvals'][number];
