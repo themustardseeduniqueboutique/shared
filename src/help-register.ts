@@ -92,8 +92,8 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'discount',
         title: 'Give a discount or change a price',
         steps: [
-          'Whole sale: tap Discount (F8) and type a percent like 20% or an amount like 5.00.',
-          'One item: tap Discount on its line.',
+          'Whole sale: tap Discount (F8) and tap a percent, or type one like 15% or an amount like 5.00.',
+          'One item: tap Discount on its line. Pick why first if you like (Damaged, Price match, Staff, Loyalty, or Other and type it): it shows in the Discounts report.',
           'Wrong price on the tag: tap Price on the line, type the new price and the reason.',
           'A manager approves discounts and price changes with their PIN.',
         ],
@@ -113,6 +113,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Finish and print',
         steps: [
           'When nothing is left to pay, the sale finishes and the receipt prints.',
+          'If the store records who sold each sale, Sold by shows above the payment buttons: tap it before paying to credit another staff member (it starts as you).',
           'Gift receipt prints one without prices.',
           'Tap Next customer to start the next sale.',
         ],
@@ -300,7 +301,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'note-drawer',
         title: 'Notes, the drawer and reprints',
         steps: [
-          "Note: a note on this sale's receipt.",
+          'Note: a note on this sale. Tick Print on receipt to print it; otherwise only staff see it (Receipts, back office).',
           'Open drawer (manager): opens the cash drawer without a sale (counted as a no-sale).',
           'Reprint last receipt, or Gift receipt (last sale).',
         ],
