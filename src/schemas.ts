@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { TENDER_TYPES } from './tender.js';
 import { ReceiptTemplateSchema } from './receipt.js';
 import { PromotionSchema } from './promotions.js';
+import { StoreDetailsSchema } from './store-details.js';
 import { SaleTaxExemptionSchema } from './tax-exempt.js';
 import { ShipToSchema } from './nexus.js';
 
@@ -136,6 +137,12 @@ export const CatalogChangesSchema = z.object({
   receiptDocuments: z.record(z.string(), z.unknown()).optional(),
   /** Promotions changed since the cursor, including switched-off ones (registers keep them all). */
   promotions: z.array(PromotionSchema).default([]),
+  /**
+   * The store's details (name, address, phone, return policy) when they changed since the cursor;
+   * absent = unchanged. Registers print this header, falling back to their own settings
+   * (store-details.ts `storeInfoFromDetails`).
+   */
+  store: StoreDetailsSchema.nullable().optional(),
 });
 export type CatalogChanges = z.infer<typeof CatalogChangesSchema>;
 

@@ -27,3 +27,4 @@ export * from './nexus.js';
 export * from './archive.js';
 export * from './archive-returns.js';
 export * from './open-price.js';
+export * from './store-details.js';
