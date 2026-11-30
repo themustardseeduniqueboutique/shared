@@ -91,6 +91,13 @@ describe('custom templates', () => {
     expect(receiptToText(lines, 32)).not.toContain('Thanks for your return');
   });
 
+  it('shows the discount total only when a discount was given', () => {
+    const noDiscount = { ...sale(), discountTotalCents: 0, lines: sale().lines.map((l) => ({ ...l, lineDiscountCents: 0, cartDiscountCents: 0 })) };
+    expect(receiptToText(buildReceipt(noDiscount, store))).not.toContain('Total discounts');
+    const always = ReceiptTemplateSchema.parse({ blocks: [{ type: 'discountTotal', hideWhenZero: false }] });
+    expect(receiptToText(renderReceipt(always, noDiscount, store))).toMatch(/Total discounts\s+\$0\.00/);
+  });
+
   it('hides text blocks whose placeholders are all empty', () => {
     const lines = buildReceipt(sale(), { name: 'S', addressLines: [] });
     expect(lines.filter((l) => l.kind === 'text' && l.text === '')).toHaveLength(0);

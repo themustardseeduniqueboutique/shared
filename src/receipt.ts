@@ -13,7 +13,8 @@ import type { SaleRecord } from './schemas.js';
  * Rendering produces device-neutral ReceiptLines. The register turns them into ESC/POS
  * printer commands; receiptToText / receiptToHtml make previews and browser printouts.
  *
- * The "Total discounts" block is required in every template (Erply pain point #1).
+ * The "Total discounts" block is required in every template (Erply pain point #1); it
+ * prints whenever a discount was given (hidden at $0.00 unless the store turns that off).
  */
 
 // ---------------------------------------------------------------- template schema
@@ -67,6 +68,8 @@ export const ReceiptBlockSchema = z.discriminatedUnion('type', [
     label: z.string().min(1).max(40).default('Total discounts'),
     returnLabel: z.string().min(1).max(40).default('Discounts reversed'),
     bold: z.boolean().default(true),
+    /** Owner decision 2026-11-30: show the line only when a discount was given. */
+    hideWhenZero: z.boolean().default(true),
   }),
   z.object({
     ...base,
@@ -341,7 +344,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         if (block.showChange && sale.changeDueCents > 0) text(twoCol('Change', formatUsd(sale.changeDueCents), width));
         break;
       case 'discountTotal':
-        // Always printed, even when zero, so staff and customers can rely on it.
+        // Printed whenever a discount was given (and, if the store chooses, even when zero).
+        if (block.hideWhenZero && sale.discountTotalCents === 0) break;
         text(twoCol(sale.kind === 'return' ? block.returnLabel : block.label, formatUsd(sale.discountTotalCents), width), { bold: block.bold });
         break;
       case 'table': {
