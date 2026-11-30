@@ -42,6 +42,8 @@ export interface CartLineInput {
    * an amount discount is capped at what those lines are worth.
    */
   excludeFromCartDiscount?: boolean;
+  /** Tax rates that don't apply to this line even though its tax class has them (a tax holiday, tax-holiday.ts). */
+  untaxedRateIds?: readonly string[];
 }
 
 export interface TaxRate {
@@ -156,7 +158,7 @@ export function priceCart(
   const taxes: TaxLine[] = [];
   for (const rate of taxRates) {
     const applies = lineInputs.map(
-      (l) => l.taxClassId !== null && rate.taxClassIds.includes(l.taxClassId),
+      (l) => l.taxClassId !== null && rate.taxClassIds.includes(l.taxClassId) && !l.untaxedRateIds?.includes(rate.id),
     );
     const weights = net.map((n, i) => (applies[i] ? n : 0));
     const taxable = weights.reduce((a, b) => a + b, 0);

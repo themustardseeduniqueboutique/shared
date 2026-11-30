@@ -23,6 +23,7 @@ export * from './code128-auto.js';
 export * from './qr-svg.js';
 export * from './loyalty-receipt.js';
 export * from './tax-exempt.js';
+export * from './tax-holiday.js';
 export * from './nexus.js';
 export * from './archive.js';
 export * from './archive-returns.js';
