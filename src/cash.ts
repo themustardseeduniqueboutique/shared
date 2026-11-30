@@ -246,11 +246,12 @@ const staffRef = z.object({ id, name: z.string() });
  *  - not_synced: the register counted more transactions for the day than the cloud has received;
  *  - numbers_differ: everything arrived, yet the register's expected cash differs from the cloud's;
  *  - opening_differs: the opening count differs from what the last close left in the drawer;
- *  - unapproved_movement: a cashier's cash in/out/drop has no manager approval;
+ *  - unapproved_movement: a cashier's cash in/out/drop has no approval from a manager;
+ *  - unapproved_close: a cashier closed the day without a manager's approval;
  *  - open_overnight: the day is still open from an earlier date;
  *  - never_closed: a newer day was opened on the same register without closing this one.
  */
-export const DAY_CLOSING_FLAGS = ['not_synced', 'numbers_differ', 'opening_differs', 'unapproved_movement', 'open_overnight', 'never_closed'] as const;
+export const DAY_CLOSING_FLAGS = ['not_synced', 'numbers_differ', 'opening_differs', 'unapproved_movement', 'unapproved_close', 'open_overnight', 'never_closed'] as const;
 export type DayClosingFlag = (typeof DAY_CLOSING_FLAGS)[number];
 
 export const DayClosingSchema = z.object({
@@ -322,7 +323,8 @@ export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
   not_synced: 'Some transactions from this day have not reached the cloud yet. The numbers update when the register syncs.',
   numbers_differ: "The register's expected cash differs from the cloud's for the same transactions. Check the register.",
   opening_differs: 'The opening count was different from what the last close left in the drawer.',
-  unapproved_movement: 'A cash in/out or drop by a cashier has no manager approval.',
+  unapproved_movement: 'A cash in/out or drop by a cashier has no approval from a manager.',
+  unapproved_close: "A cashier closed this day without a manager's approval.",
   open_overnight: 'This day is still open from an earlier date. Close it at the register.',
   never_closed: 'A newer day was opened on this register without closing this one.',
 };
