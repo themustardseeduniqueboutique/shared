@@ -1,0 +1,271 @@
+import { z } from 'zod';
+import { percentOf } from './money.js';
+
+/**
+ * Promotions: automatic discounts the store sets up once in the back office, which every
+ * register then applies by itself (offline too). Three kinds cover what the store runs in
+ * Erply today (campaigns and price lists, see pos `docs/erply-data-inventory.md` §4):
+ *
+ *   - percent_off  X% off each matching item          ("25% off Holiday Fragrance")
+ *   - amount_off   $X off each matching unit           ("$10 off every jacket")
+ *   - sale_price   listed items sell for a set price   ("Clearance", "40% Off Fall Fragrance" price list)
+ *
+ * Matching items: everything in the store, or the selected products / variants / categories /
+ * brands, minus excluded products / variants. Dates are store-local calendar days (inclusive).
+ *
+ * Trigger: 'automatic' promotions apply on their own during their dates; 'cashier' promotions
+ * apply only when the cashier adds them to the sale (Erply's POS-triggered "coupons"), by
+ * picking them or typing their optional code.
+ *
+ * NEVER STACKS (owner decision 2026-11-29): each item gets at most ONE promotion, the one that
+ * saves the customer the most; an item with a promotion gets no order discount; a manual
+ * discount on a line replaces its promotion (the caller marks such lines not eligible).
+ *
+ * Money is integer cents. A promotion's discount on a line is computed here once and applied
+ * as a fixed line discount, so every register, the API's checks and the receipts agree.
+ */
+
+export const PROMOTION_KINDS = ['percent_off', 'amount_off', 'sale_price'] as const;
+export type PromotionKind = (typeof PROMOTION_KINDS)[number];
+export const PROMOTION_TRIGGERS = ['automatic', 'cashier'] as const;
+export type PromotionTrigger = (typeof PROMOTION_TRIGGERS)[number];
+export const PROMOTION_SCOPES = ['everything', 'selected'] as const;
+
+export const PROMOTION_KIND_LABELS: Record<PromotionKind, string> = {
+  percent_off: 'Percent off',
+  amount_off: 'Amount off each item',
+  sale_price: 'Sale prices',
+};
+
+/** Large enough for the store's clearance list (4,846 products in Erply), small enough to sync. */
+export const MAX_PROMOTION_ITEMS = 20_000;
+
+const id = z.string().min(1).max(64);
+const ids = (max = MAX_PROMOTION_ITEMS) => z.array(id).max(max).default([]);
+const day = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD')
+  .refine((s) => {
+    const [y, m, d] = s.split('-').map(Number) as [number, number, number];
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  }, 'is not a real date');
+
+const PromotionFields = z.object({
+  /** Shown to cashiers and printed on receipts next to the saving, e.g. "Holiday 25% off". */
+  name: z.string().trim().min(1, 'needs a name').max(60),
+  kind: z.enum(PROMOTION_KINDS),
+  /** percent_off: 1–10000 basis points (0.01%–100%). */
+  percentBasisPoints: z.int().min(1).max(10_000).nullable().default(null),
+  /** amount_off: cents off each unit (never more than the item's price). */
+  amountCents: z.int().min(1).max(10_000_000).nullable().default(null),
+  /** sale_price: what each listed item sells for. Items priced at or below it are unaffected. */
+  salePrices: z
+    .array(z.object({ variantId: id, priceCents: z.int().min(0).max(100_000_000) }))
+    .max(MAX_PROMOTION_ITEMS)
+    .default([]),
+  trigger: z.enum(PROMOTION_TRIGGERS).default('automatic'),
+  /** Cashier promotions only: a code the cashier can type or scan (letters, digits, dashes). */
+  code: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9-]{3,32}$/, 'use 3–32 letters, digits or dashes')
+    .nullable()
+    .default(null),
+  /** First and last day it runs (store time, inclusive). null = no limit. */
+  startDate: day.nullable().default(null),
+  endDate: day.nullable().default(null),
+  /** 'everything' = every item in the store; 'selected' = the listed products/variants/categories/brands. */
+  appliesTo: z.enum(PROMOTION_SCOPES).default('selected'),
+  productIds: ids(),
+  variantIds: ids(),
+  categoryIds: ids(1000),
+  brandIds: ids(1000),
+  excludeProductIds: ids(),
+  excludeVariantIds: ids(),
+  /** Don't apply to items that already have a sale price (from a sale_price promotion running now). */
+  skipItemsOnSale: z.boolean().default(false),
+  /** Switched off promotions never apply, whatever their dates. */
+  active: z.boolean().default(true),
+});
+
+type PromotionFieldsOut = z.infer<typeof PromotionFields>;
+
+/** Rules a promotion must follow (shared by the input and stored shapes). */
+function checkPromotion(p: PromotionFieldsOut, ctx: z.RefinementCtx): void {
+  const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+  if (p.kind === 'percent_off' && p.percentBasisPoints === null) issue('percentBasisPoints', 'a percent-off promotion needs a percent');
+  if (p.kind === 'amount_off' && p.amountCents === null) issue('amountCents', 'an amount-off promotion needs an amount');
+  if (p.kind === 'sale_price') {
+    if (!p.salePrices.length) issue('salePrices', 'a sale-price promotion needs at least one item and price');
+    if (p.appliesTo !== 'selected') issue('appliesTo', 'a sale-price promotion applies to the items it lists');
+    const seen = new Set<string>();
+    for (const s of p.salePrices) {
+      if (seen.has(s.variantId)) issue('salePrices', `item ${s.variantId} is listed twice`);
+      seen.add(s.variantId);
+    }
+  } else if (p.appliesTo === 'selected' && !p.productIds.length && !p.variantIds.length && !p.categoryIds.length && !p.brandIds.length) {
+    issue('appliesTo', 'choose the items it applies to, or "everything"');
+  }
+  if (p.kind !== 'percent_off' && p.percentBasisPoints !== null) issue('percentBasisPoints', 'only percent-off promotions have a percent');
+  if (p.kind !== 'amount_off' && p.amountCents !== null) issue('amountCents', 'only amount-off promotions have an amount');
+  if (p.kind !== 'sale_price' && p.salePrices.length) issue('salePrices', 'only sale-price promotions list prices');
+  if (p.code !== null && p.trigger !== 'cashier') issue('code', 'only cashier promotions have a code');
+  if (p.startDate && p.endDate && p.endDate < p.startDate) issue('endDate', 'the last day is before the first day');
+}
+
+/** What the back office sends to create or replace a promotion. */
+export const PromotionInputSchema = PromotionFields.superRefine(checkPromotion);
+export type PromotionInput = z.input<typeof PromotionInputSchema>;
+
+/** A stored promotion, as the API returns it and registers receive it in the catalog pull. */
+export const PromotionSchema = PromotionFields.extend({
+  id,
+  updatedAt: z.iso.datetime({ offset: true }),
+}).superRefine(checkPromotion);
+export type Promotion = z.infer<typeof PromotionSchema>;
+
+export type PromotionStatus = 'running' | 'scheduled' | 'ended' | 'off';
+
+/** Whether a promotion runs on `today` (YYYY-MM-DD, store time). */
+export function promotionRunsOn(p: Pick<Promotion, 'active' | 'startDate' | 'endDate'>, today: string): boolean {
+  return p.active && (p.startDate === null || p.startDate <= today) && (p.endDate === null || today <= p.endDate);
+}
+
+export function promotionStatus(p: Pick<Promotion, 'active' | 'startDate' | 'endDate'>, today: string): PromotionStatus {
+  if (!p.active) return 'off';
+  if (p.startDate !== null && today < p.startDate) return 'scheduled';
+  if (p.endDate !== null && today > p.endDate) return 'ended';
+  return 'running';
+}
+
+/** A device's local calendar date (registers are in the store, so this is store time). */
+export function localDate(at: Date = new Date()): string {
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+}
+
+/** A cart line as the promotion engine sees it. */
+export interface PromotionLine {
+  lineId: string;
+  variantId: string;
+  quantity: number;
+  unitPriceCents: number;
+  productId?: string | null;
+  categoryId?: string | null;
+  brandId?: string | null;
+  /**
+   * False for lines that can't take a promotion: a manual discount or price change on the line,
+   * returned items, gift cards, deposits, custom items. The caller decides.
+   */
+  eligible: boolean;
+}
+
+export interface AppliedPromotion {
+  lineId: string;
+  promotionId: string;
+  /** The promotion's name, printed on the receipt as the line discount's label. */
+  name: string;
+  discountCents: number;
+}
+
+interface PromotionIndex {
+  variants: Set<string>;
+  products: Set<string>;
+  categories: Set<string>;
+  brands: Set<string>;
+  excludeVariants: Set<string>;
+  excludeProducts: Set<string>;
+  prices: Map<string, number>;
+}
+
+const indexes = new WeakMap<object, PromotionIndex>();
+function indexOf(p: Promotion): PromotionIndex {
+  let ix = indexes.get(p);
+  if (!ix) {
+    ix = {
+      variants: new Set(p.variantIds),
+      products: new Set(p.productIds),
+      categories: new Set(p.categoryIds),
+      brands: new Set(p.brandIds),
+      excludeVariants: new Set(p.excludeVariantIds),
+      excludeProducts: new Set(p.excludeProductIds),
+      prices: new Map(p.salePrices.map((s) => [s.variantId, s.priceCents])),
+    };
+    indexes.set(p, ix);
+  }
+  return ix;
+}
+
+/**
+ * How much `p` takes off this line (0 if it doesn't apply). Ignores dates and the trigger:
+ * callers decide which promotions are in play (see `applyPromotions`).
+ */
+export function promotionDiscountFor(p: Promotion, line: Omit<PromotionLine, 'eligible' | 'lineId'>): number {
+  const ix = indexOf(p);
+  if (ix.excludeVariants.has(line.variantId) || (line.productId && ix.excludeProducts.has(line.productId))) return 0;
+  const gross = line.unitPriceCents * line.quantity;
+  if (!Number.isSafeInteger(gross) || gross <= 0) return 0;
+  if (p.kind === 'sale_price') {
+    const price = ix.prices.get(line.variantId);
+    return price !== undefined && price < line.unitPriceCents ? (line.unitPriceCents - price) * line.quantity : 0;
+  }
+  const matches =
+    p.appliesTo === 'everything' ||
+    ix.variants.has(line.variantId) ||
+    (!!line.productId && ix.products.has(line.productId)) ||
+    (!!line.categoryId && ix.categories.has(line.categoryId)) ||
+    (!!line.brandId && ix.brands.has(line.brandId));
+  if (!matches) return 0;
+  if (p.kind === 'percent_off') return Math.min(percentOf(gross, p.percentBasisPoints ?? 0), gross);
+  return Math.min((p.amountCents ?? 0) * line.quantity, gross);
+}
+
+/** The promotions in play on `today`: automatic ones running, plus the cashier ones added to this sale. */
+export function promotionsInPlay(promotions: readonly Promotion[], today: string, cashierPromotionIds: readonly string[] = []): Promotion[] {
+  const chosen = new Set(cashierPromotionIds);
+  return promotions.filter((p) => promotionRunsOn(p, today) && (p.trigger === 'automatic' || chosen.has(p.id)));
+}
+
+/**
+ * Picks each eligible line's best promotion (never more than one). Ties go to the promotion
+ * whose id sorts first, so every device makes the same choice. Returns only lines that got one.
+ */
+export function applyPromotions(
+  lines: readonly PromotionLine[],
+  promotions: readonly Promotion[],
+  opts: { today: string; cashierPromotionIds?: readonly string[] },
+): AppliedPromotion[] {
+  const inPlay = promotionsInPlay(promotions, opts.today, opts.cashierPromotionIds).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  if (!inPlay.length) return [];
+  const salePromos = inPlay.filter((p) => p.kind === 'sale_price');
+  const out: AppliedPromotion[] = [];
+  for (const line of lines) {
+    if (!line.eligible) continue;
+    const onSale = salePromos.some((p) => promotionDiscountFor(p, line) > 0);
+    let best: AppliedPromotion | null = null;
+    for (const p of inPlay) {
+      if (p.skipItemsOnSale && onSale && p.kind !== 'sale_price') continue;
+      const cents = promotionDiscountFor(p, line);
+      if (cents > 0 && (!best || cents > best.discountCents)) best = { lineId: line.lineId, promotionId: p.id, name: p.name, discountCents: cents };
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}
+
+/**
+ * Puts applied promotions onto cart lines for `priceCart`: each promoted line gets its
+ * promotion's saving as a fixed line discount and takes no share of an order discount.
+ * Lines without a promotion are returned unchanged.
+ */
+export function withPromotions<L extends { lineId: string }>(
+  lines: readonly L[],
+  applied: readonly AppliedPromotion[],
+): (L & { discount?: { kind: 'amount'; cents: number; reason?: string } | null; excludeFromCartDiscount?: boolean })[] {
+  const byLine = new Map(applied.map((a) => [a.lineId, a]));
+  return lines.map((l) => {
+    const a = byLine.get(l.lineId);
+    return a ? { ...l, discount: { kind: 'amount' as const, cents: a.discountCents, reason: a.name }, excludeFromCartDiscount: true } : l;
+  });
+}

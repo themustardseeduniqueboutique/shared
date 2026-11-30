@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { TENDER_TYPES } from './tender.js';
 import { ReceiptTemplateSchema } from './receipt.js';
+import { PromotionSchema } from './promotions.js';
 
 /**
  * API contract between the register (pos), the cloud API (api), and the back office.
@@ -108,6 +109,8 @@ export const CatalogChangesSchema = z.object({
   staff: z.array(StaffUserSchema.extend({ pinHash: z.string().nullable() })),
   /** The store's receipt design, when it changed since the cursor (null = use the built-in default). */
   receiptTemplate: ReceiptTemplateSchema.nullable().optional(),
+  /** Promotions changed since the cursor, including switched-off ones (registers keep them all). */
+  promotions: z.array(PromotionSchema).default([]),
 });
 export type CatalogChanges = z.infer<typeof CatalogChangesSchema>;
 
@@ -143,6 +146,10 @@ export const SaleLineSchema = z.object({
   originalUnitPriceCents: nonNegCents.nullable().default(null),
   /** Layaway / special order this line belongs to, when applicable. */
   orderId: id.nullable().default(null),
+  /** The promotion that set this line's discount (null = none, or a manual discount). See promotions.ts. */
+  promotionId: id.nullable().default(null),
+  /** What the line discount is called on the receipt, e.g. the promotion's name (null = "Discount"). */
+  discountLabel: z.string().max(60).nullable().default(null),
 });
 export type SaleLine = z.infer<typeof SaleLineSchema>;
 

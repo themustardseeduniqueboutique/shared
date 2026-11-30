@@ -1,0 +1,263 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CatalogChangesSchema,
+  PromotionInputSchema,
+  PromotionSchema,
+  SaleRecordSchema,
+  applyPromotions,
+  buildReceipt,
+  localDate,
+  priceCart,
+  promotionDiscountFor,
+  promotionRunsOn,
+  promotionStatus,
+  promotionsInPlay,
+  receiptToText,
+  verifySaleRecord,
+  withPromotions,
+  type Promotion,
+  type PromotionInput,
+  type PromotionLine,
+} from '../src/index.js';
+
+const UPDATED = '2026-11-30T12:00:00.000Z';
+let seq = 0;
+function promo(fields: PromotionInput, id = `p${++seq}`): Promotion {
+  return PromotionSchema.parse({ id, updatedAt: UPDATED, ...fields });
+}
+const line = (l: Partial<PromotionLine> & { lineId: string; variantId: string; unitPriceCents: number }): PromotionLine => ({ quantity: 1, eligible: true, productId: null, ...l });
+const RATES = [{ id: 'tax', name: 'Sales tax', ratePpm: 95_000, taxClassIds: ['general'] }];
+
+describe('promotion rules (schema)', () => {
+  const ok = (p: PromotionInput) => PromotionInputSchema.safeParse(p).success;
+  const why = (p: PromotionInput) => {
+    const r = PromotionInputSchema.safeParse(p);
+    return r.success ? [] : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+  };
+
+  it('accepts each kind with what it needs', () => {
+    expect(ok({ name: 'Holiday 25% off', kind: 'percent_off', percentBasisPoints: 2500, appliesTo: 'everything' })).toBe(true);
+    expect(ok({ name: '$10 off jackets', kind: 'amount_off', amountCents: 1000, categoryIds: ['jackets'] })).toBe(true);
+    expect(ok({ name: 'Clearance', kind: 'sale_price', salePrices: [{ variantId: 'v1', priceCents: 1999 }] })).toBe(true);
+  });
+
+  it('refuses incomplete or contradictory promotions with readable reasons', () => {
+    expect(why({ name: 'x', kind: 'percent_off', appliesTo: 'everything' })).toContain('percentBasisPoints: a percent-off promotion needs a percent');
+    expect(why({ name: 'x', kind: 'amount_off', appliesTo: 'everything' })).toContain('amountCents: an amount-off promotion needs an amount');
+    expect(why({ name: 'x', kind: 'sale_price' })).toContain('salePrices: a sale-price promotion needs at least one item and price');
+    expect(why({ name: 'x', kind: 'percent_off', percentBasisPoints: 1000 })).toContain('appliesTo: choose the items it applies to, or "everything"');
+    expect(why({ name: 'x', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything', code: 'SAVE10' })).toContain('code: only cashier promotions have a code');
+    expect(why({ name: 'x', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything', startDate: '2026-12-10', endDate: '2026-12-01' })).toContain('endDate: the last day is before the first day');
+    expect(why({ name: 'x', kind: 'sale_price', salePrices: [{ variantId: 'v1', priceCents: 1 }, { variantId: 'v1', priceCents: 2 }] })).toContain('salePrices: item v1 is listed twice');
+    expect(why({ name: 'x', kind: 'percent_off', percentBasisPoints: 1000, amountCents: 5, appliesTo: 'everything' })).toContain('amountCents: only amount-off promotions have an amount');
+    expect(ok({ name: 'x', kind: 'percent_off', percentBasisPoints: 10_001, appliesTo: 'everything' })).toBe(false);
+    expect(ok({ name: '  ', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything' })).toBe(false);
+    expect(ok({ name: 'x', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything', startDate: '2026-02-30' })).toBe(false);
+  });
+
+  it('normalizes cashier codes to upper case', () => {
+    const p = PromotionInputSchema.parse({ name: 'Joy Susan 25% off', kind: 'percent_off', percentBasisPoints: 2500, brandIds: ['joy-susan'], trigger: 'cashier', code: ' joy-25 ' });
+    expect(p.code).toBe('JOY-25');
+    expect(PromotionInputSchema.safeParse({ name: 'x', kind: 'percent_off', percentBasisPoints: 1, appliesTo: 'everything', trigger: 'cashier', code: 'no spaces' }).success).toBe(false);
+  });
+});
+
+describe('dates and status (store-local days, inclusive)', () => {
+  const p = promo({ name: 'Weekend', kind: 'percent_off', percentBasisPoints: 2000, appliesTo: 'everything', startDate: '2026-12-04', endDate: '2026-12-06' });
+  it('runs from the first day through the last day', () => {
+    expect(['2026-12-03', '2026-12-04', '2026-12-06', '2026-12-07'].map((d) => promotionRunsOn(p, d))).toEqual([false, true, true, false]);
+    expect(['2026-12-03', '2026-12-05', '2026-12-07'].map((d) => promotionStatus(p, d))).toEqual(['scheduled', 'running', 'ended']);
+  });
+  it('switched off never runs; open-ended runs forever', () => {
+    expect(promotionStatus({ ...p, active: false }, '2026-12-05')).toBe('off');
+    expect(promotionRunsOn({ active: true, startDate: null, endDate: null }, '2099-01-01')).toBe(true);
+  });
+  it('reads a device date as its local calendar day', () => {
+    expect(localDate(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05');
+  });
+});
+
+describe('discount for one line', () => {
+  it('percent off rounds half up to the cent and never exceeds the price', () => {
+    const p = promo({ name: '15%', kind: 'percent_off', percentBasisPoints: 1500, appliesTo: 'everything' });
+    expect(promotionDiscountFor(p, { variantId: 'v', quantity: 1, unitPriceCents: 1999 })).toBe(300); // 299.85 -> 300
+    expect(promotionDiscountFor(p, { variantId: 'v', quantity: 3, unitPriceCents: 1999 })).toBe(900); // 5997 * 15% = 899.55
+    const all = promo({ name: '100%', kind: 'percent_off', percentBasisPoints: 10_000, appliesTo: 'everything' });
+    expect(promotionDiscountFor(all, { variantId: 'v', quantity: 2, unitPriceCents: 500 })).toBe(1000);
+  });
+  it('amount off is per unit and capped at the line', () => {
+    const p = promo({ name: '$10 off', kind: 'amount_off', amountCents: 1000, appliesTo: 'everything' });
+    expect(promotionDiscountFor(p, { variantId: 'v', quantity: 2, unitPriceCents: 4800 })).toBe(2000);
+    expect(promotionDiscountFor(p, { variantId: 'v', quantity: 2, unitPriceCents: 600 })).toBe(1200);
+  });
+  it('sale price only lowers a price', () => {
+    const p = promo({ name: 'Clearance', kind: 'sale_price', salePrices: [{ variantId: 'v1', priceCents: 2999 }, { variantId: 'v2', priceCents: 5000 }] });
+    expect(promotionDiscountFor(p, { variantId: 'v1', quantity: 2, unitPriceCents: 4800 })).toBe(3602);
+    expect(promotionDiscountFor(p, { variantId: 'v2', quantity: 1, unitPriceCents: 4800 })).toBe(0);
+    expect(promotionDiscountFor(p, { variantId: 'v3', quantity: 1, unitPriceCents: 4800 })).toBe(0);
+  });
+  it('matches by variant, product, category or brand, minus exclusions', () => {
+    const p = promo({ name: 'Mix', kind: 'percent_off', percentBasisPoints: 1000, variantIds: ['v1'], productIds: ['p2'], categoryIds: ['c3'], brandIds: ['b4'], excludeVariantIds: ['v9'], excludeProductIds: ['p8'] });
+    const at = (l: Partial<PromotionLine>) => promotionDiscountFor(p, { variantId: 'x', quantity: 1, unitPriceCents: 1000, ...l });
+    expect([at({ variantId: 'v1' }), at({ productId: 'p2' }), at({ categoryId: 'c3' }), at({ brandId: 'b4' }), at({ productId: 'p5' })]).toEqual([100, 100, 100, 100, 0]);
+    expect([at({ variantId: 'v9', productId: 'p2' }), at({ productId: 'p8', categoryId: 'c3' })]).toEqual([0, 0]);
+    const everything = promo({ name: 'All', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything', excludeProductIds: ['p8'] });
+    expect(promotionDiscountFor(everything, { variantId: 'x', productId: 'p8', quantity: 1, unitPriceCents: 1000 })).toBe(0);
+    expect(promotionDiscountFor(everything, { variantId: 'x', productId: 'p1', quantity: 1, unitPriceCents: 0 })).toBe(0);
+  });
+});
+
+describe('applying promotions to a cart (never stacks)', () => {
+  const today = '2026-12-05';
+  const twenty = promo({ name: '20% off everything', kind: 'percent_off', percentBasisPoints: 2000, appliesTo: 'everything' }, 'b-twenty');
+  const thirtyDresses = promo({ name: 'Dresses 30% off', kind: 'percent_off', percentBasisPoints: 3000, categoryIds: ['dresses'] }, 'c-dresses');
+  const tenOff = promo({ name: '$10 off', kind: 'amount_off', amountCents: 1000, appliesTo: 'everything' }, 'a-ten');
+
+  it('gives each item only its best promotion', () => {
+    const applied = applyPromotions(
+      [line({ lineId: 'l1', variantId: 'v1', unitPriceCents: 6000, categoryId: 'dresses' }), line({ lineId: 'l2', variantId: 'v2', unitPriceCents: 4000 }), line({ lineId: 'l3', variantId: 'v3', unitPriceCents: 3000 })],
+      [twenty, thirtyDresses, tenOff],
+      { today },
+    );
+    expect(applied).toEqual([
+      { lineId: 'l1', promotionId: 'c-dresses', name: 'Dresses 30% off', discountCents: 1800 },
+      // 20% of 40.00 = 8.00 < $10 off
+      { lineId: 'l2', promotionId: 'a-ten', name: '$10 off', discountCents: 1000 },
+      // 20% of 30.00 = 6.00 < $10: $10 again
+      { lineId: 'l3', promotionId: 'a-ten', name: '$10 off', discountCents: 1000 },
+    ]);
+  });
+
+  it('breaks ties the same way on every device (promotion id order)', () => {
+    const a = promo({ name: 'A', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything' }, 'zz');
+    const b = promo({ name: 'B', kind: 'amount_off', amountCents: 100, appliesTo: 'everything' }, 'aa');
+    const pick = (ps: Promotion[]) => applyPromotions([line({ lineId: 'l', variantId: 'v', unitPriceCents: 1000 })], ps, { today })[0]!.promotionId;
+    expect(pick([a, b])).toBe('aa');
+    expect(pick([b, a])).toBe('aa');
+  });
+
+  it('skips lines that are not eligible (manual discounts, returns, gift cards)', () => {
+    expect(applyPromotions([line({ lineId: 'l', variantId: 'v', unitPriceCents: 1000, eligible: false })], [twenty], { today })).toEqual([]);
+  });
+
+  it('applies cashier promotions only when the cashier adds them', () => {
+    const coupon = promo({ name: 'Joy Susan 25% off', kind: 'percent_off', percentBasisPoints: 2500, brandIds: ['joy'], trigger: 'cashier', code: 'JOY25' }, 'coupon');
+    const cart = [line({ lineId: 'l', variantId: 'v', unitPriceCents: 8000, brandId: 'joy' })];
+    expect(applyPromotions(cart, [coupon], { today })).toEqual([]);
+    expect(applyPromotions(cart, [coupon], { today, cashierPromotionIds: ['coupon'] })).toEqual([{ lineId: 'l', promotionId: 'coupon', name: 'Joy Susan 25% off', discountCents: 2000 }]);
+    expect(promotionsInPlay([coupon, twenty], today, ['coupon']).map((p) => p.id)).toEqual(['coupon', 'b-twenty']);
+  });
+
+  it('keeps items on sale at their sale price when a promotion skips items on sale, even if it would save more', () => {
+    const sale = promo({ name: 'Markdown', kind: 'sale_price', salePrices: [{ variantId: 'v', priceCents: 2400 }] }, 'markdown');
+    const everything = promo({ name: '20% off', kind: 'percent_off', percentBasisPoints: 2000, appliesTo: 'everything', skipItemsOnSale: true }, 'all20');
+    const cart = [line({ lineId: 'l', variantId: 'v', unitPriceCents: 2600 }), line({ lineId: 'm', variantId: 'w', unitPriceCents: 2600 })];
+    expect(applyPromotions(cart, [sale, everything], { today })).toEqual([
+      { lineId: 'l', promotionId: 'markdown', name: 'Markdown', discountCents: 200 }, // not 20% (5.20): it's on sale
+      { lineId: 'm', promotionId: 'all20', name: '20% off', discountCents: 520 },
+    ]);
+    // Without the setting, the bigger saving wins.
+    const plain = promo({ name: '20% off', kind: 'percent_off', percentBasisPoints: 2000, appliesTo: 'everything' }, 'all20');
+    expect(applyPromotions(cart, [sale, plain], { today })[0]).toMatchObject({ promotionId: 'all20', discountCents: 520 });
+  });
+
+  it('ignores promotions that are off or outside their dates', () => {
+    const off = promo({ name: 'Off', kind: 'percent_off', percentBasisPoints: 9000, appliesTo: 'everything', active: false });
+    const later = promo({ name: 'Later', kind: 'percent_off', percentBasisPoints: 9000, appliesTo: 'everything', startDate: '2026-12-24' });
+    const cart = [line({ lineId: 'l', variantId: 'v', unitPriceCents: 1000 })];
+    expect(applyPromotions(cart, [off, later, twenty], { today })).toEqual([{ lineId: 'l', promotionId: 'b-twenty', name: '20% off everything', discountCents: 200 }]);
+  });
+
+  it('models the store’s Erply campaigns: clearance prices, 20% off everything except some products and items on sale', () => {
+    // CLEARANCE FINAL SALE price list, Small Business Saturday 20% (cashier-triggered, excludes 84
+    // products and discounted items), 25% off Holiday Fragrance (automatic, selected products).
+    const clearance = promo({ name: 'Clearance', kind: 'sale_price', salePrices: [{ variantId: 'clear-1', priceCents: 1499 }] }, 'clearance');
+    const saturday = promo({ name: 'Small Business Saturday', kind: 'percent_off', percentBasisPoints: 2000, appliesTo: 'everything', excludeProductIds: ['candle'], skipItemsOnSale: true, trigger: 'cashier' }, 'sbs');
+    const fragrance = promo({ name: 'Holiday Fragrance 25% off', kind: 'percent_off', percentBasisPoints: 2500, productIds: ['perfume'], endDate: '2026-12-25' }, 'frag');
+    const applied = applyPromotions(
+      [
+        line({ lineId: 'clear', variantId: 'clear-1', productId: 'tee', unitPriceCents: 2600 }),
+        line({ lineId: 'candle', variantId: 'candle-1', productId: 'candle', unitPriceCents: 1800 }),
+        line({ lineId: 'perfume', variantId: 'perfume-1', productId: 'perfume', unitPriceCents: 6400 }),
+        line({ lineId: 'dress', variantId: 'dress-1', productId: 'dress', unitPriceCents: 5000 }),
+      ],
+      [clearance, saturday, fragrance],
+      { today, cashierPromotionIds: ['sbs'] },
+    );
+    expect(applied).toEqual([
+      { lineId: 'clear', promotionId: 'clearance', name: 'Clearance', discountCents: 1101 }, // sale price wins; 20% skipped (on sale)
+      { lineId: 'perfume', promotionId: 'frag', name: 'Holiday Fragrance 25% off', discountCents: 1600 }, // 25% beats 20%
+      { lineId: 'dress', promotionId: 'sbs', name: 'Small Business Saturday', discountCents: 1000 },
+    ]);
+  });
+});
+
+describe('pricing with promotions', () => {
+  const today = '2026-12-05';
+  const items = [
+    { lineId: 'l1', variantId: 'v1', quantity: 1, unitPriceCents: 6000, taxClassId: 'general' },
+    { lineId: 'l2', variantId: 'v2', quantity: 2, unitPriceCents: 2000, taxClassId: 'general' },
+  ];
+  const holiday = promo({ name: 'Holiday 25% off', kind: 'percent_off', percentBasisPoints: 2500, variantIds: ['v1'] }, 'holiday');
+  const applied = applyPromotions(items.map((i) => ({ ...i, eligible: true })), [holiday], { today });
+  const lines = withPromotions(items, applied);
+
+  it('turns a promotion into a fixed line discount that skips the order discount', () => {
+    expect(lines[0]).toMatchObject({ discount: { kind: 'amount', cents: 1500, reason: 'Holiday 25% off' }, excludeFromCartDiscount: true });
+    expect(lines[1]).toEqual(items[1]);
+    const priced = priceCart(lines, RATES, { kind: 'percent', basisPoints: 1000 });
+    expect(priced.lines.map((l) => [l.lineDiscountCents, l.cartDiscountCents])).toEqual([
+      [1500, 0], // promotion only: never stacks with the 10% order discount
+      [0, 400], // 10% of 40.00
+    ]);
+    expect(priced.totals.discountTotalCents).toBe(1900);
+  });
+
+  it('caps an amount order discount at what the other lines are worth; nothing when every line is promoted', () => {
+    expect(priceCart(lines, RATES, { kind: 'amount', cents: 10_000 }).lines.map((l) => l.cartDiscountCents)).toEqual([0, 4000]);
+    const allPromoted = lines.map((l) => ({ ...l, excludeFromCartDiscount: true }));
+    const priced = priceCart(allPromoted, RATES, { kind: 'percent', basisPoints: 5000 });
+    expect(priced.totals.cartDiscountCents).toBe(0);
+  });
+
+  it('builds a sale record the API accepts, and the receipt names the promotion', () => {
+    const priced = priceCart(lines, RATES, null);
+    const sale = SaleRecordSchema.parse({
+      id: '7f2c1d3e-1111-4111-8111-111111111111',
+      kind: 'sale',
+      registerId: 'r1',
+      receiptNumber: 'R1-000001',
+      staffUserId: 's1',
+      completedAt: '2026-12-05T18:00:00.000Z',
+      lines: priced.lines.map((l) => {
+        const a = applied.find((x) => x.lineId === l.lineId);
+        return { ...l, sku: l.variantId.toUpperCase(), description: l.lineId === 'l1' ? 'Velvet dress' : 'Scarf', promotionId: a?.promotionId ?? null, discountLabel: a?.name ?? null };
+      }),
+      taxes: priced.taxes,
+      subtotalCents: priced.totals.subtotalCents,
+      discountTotalCents: priced.totals.discountTotalCents,
+      taxTotalCents: priced.totals.taxTotalCents,
+      totalCents: priced.totals.totalCents,
+      tenders: [{ id: 't1', type: 'cash', amountCents: priced.totals.totalCents }],
+      changeDueCents: 0,
+    });
+    expect(verifySaleRecord(sale)).toEqual([]);
+    expect(sale.lines[0]).toMatchObject({ promotionId: 'holiday', discountLabel: 'Holiday 25% off' });
+    expect(sale.lines[1]).toMatchObject({ promotionId: null, discountLabel: null });
+    const text = receiptToText(buildReceipt(sale, { name: 'Test Store', addressLines: [], footerLines: [] }, { width: 42 }), 42);
+    expect(text).toContain('  Holiday 25% off');
+    expect(text).toContain('-$15.00');
+    // A line discount without a label still says "Discount".
+    const plain = { ...sale, lines: sale.lines.map((l) => ({ ...l, discountLabel: null })) };
+    expect(receiptToText(buildReceipt(plain, { name: 'Test Store', addressLines: [], footerLines: [] }, { width: 42 }), 42)).toContain('  Discount');
+  });
+});
+
+describe('catalog pull', () => {
+  it('carries promotions, and older servers that send none still parse', () => {
+    const base = { cursor: '5', products: [], variants: [], taxClasses: [], taxRates: [], staff: [] };
+    expect(CatalogChangesSchema.parse(base).promotions).toEqual([]);
+    const p = promo({ name: 'Weekend', kind: 'percent_off', percentBasisPoints: 2000, appliesTo: 'everything' });
+    expect(CatalogChangesSchema.parse({ ...base, promotions: [p] }).promotions[0]!.name).toBe('Weekend');
+  });
+});
