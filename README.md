@@ -8,7 +8,8 @@ Shared TypeScript code for the boutique POS system:
 - `payments.ts`: processor-neutral `PaymentTerminal` interface (TSYS Genius adapter to come)
 - `schemas.ts`: API contract (zod schemas) for catalog, staff, auth, and sale sync
 - `verify.ts`: arithmetic checks the API runs on every synced sale
-- `receipt.ts`: receipt layout, which always includes a "Total discounts" line
+- `receipt.ts`: customizable receipt templates (text with placeholders, images, tables, items, totals, payments, barcodes, QR codes) and the renderer; "Total discounts" is required
+- `receipt-html.ts`, `code128.ts`: HTML preview / browser printout with real barcodes and QR codes
 
 ## Use from another repo
 

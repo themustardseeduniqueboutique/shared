@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { priceCart } from '../src/pricing.js';
+import { SaleRecordSchema, type SaleRecord } from '../src/schemas.js';
+import {
+  DEFAULT_RECEIPT_TEMPLATE,
+  ReceiptTemplateSchema,
+  buildReceipt,
+  fillPlaceholders,
+  layoutTable,
+  receiptToText,
+  renderReceipt,
+  wrap,
+  type ReceiptTemplate,
+} from '../src/receipt.js';
+import { CODE128_PATTERNS, code128Modules, code128Values } from '../src/code128.js';
+import { receiptToHtml } from '../src/receipt-html.js';
+
+const store = { name: 'The Mustard Seed', addressLines: ['123 Main St', 'Tahlequah, OK'], phone: '918-555-0100', footerLines: ['Thank you!'] };
+
+function sale(kind: 'sale' | 'return' = 'sale'): SaleRecord {
+  const p = priceCart(
+    [{ lineId: 'l1', variantId: 'v1', quantity: 2, unitPriceCents: 2400, taxClassId: 'g', discount: { kind: 'percent', basisPoints: 2500 } }],
+    [{ id: 't', name: 'State', ratePpm: 45000, taxClassIds: ['g'] }],
+  );
+  const total = p.totals.totalCents;
+  return SaleRecordSchema.parse({
+    id: '6f1d2b1e-6a59-4d55-9a49-6a2a2a1d9b11',
+    kind,
+    registerId: 'r',
+    receiptNumber: 'R1-000042',
+    staffUserId: 'u',
+    originalSaleId: kind === 'return' ? '6f1d2b1e-6a59-4d55-9a49-6a2a2a1d9b12' : null,
+    completedAt: '2026-11-30T20:15:00.000Z',
+    lines: p.lines.map((l) => ({ ...l, sku: 'LD-S', description: 'Linen Dress (S)', originalLineId: kind === 'return' ? 'x' : null })),
+    taxes: p.taxes,
+    ...p.totals,
+    tenders: [{ id: 't1', type: 'cash', amountCents: kind === 'return' ? -total : total }],
+    changeDueCents: 0,
+    note: kind === 'return' ? 'Reason: Wrong size' : null,
+  });
+}
+
+describe('default receipt', () => {
+  it('prints the store, items, totals and the discount total', () => {
+    const text = receiptToText(buildReceipt(sale(), store, { staffName: 'Casey' }));
+    expect(text).toContain('The Mustard Seed');
+    expect(text).toContain('Tahlequah, OK');
+    expect(text).toMatch(/Receipt R1-000042\s+11\/30\/26 2:15 PM/);
+    expect(text).toContain('Cashier: Casey');
+    expect(text).toMatch(/2 @ \$24\.00/);
+    expect(text).toMatch(/Total discounts\s+\$12\.00/);
+    expect(text).toContain('||| R1-000042 |||'); // barcode on originals
+  });
+
+  it('marks reprints and returns and skips the barcode on reprints', () => {
+    const reprint = receiptToText(buildReceipt(sale(), store, { reprint: true }));
+    expect(reprint).toContain('*** REPRINT ***');
+    expect(reprint).not.toContain('|||');
+    const ret = receiptToText(buildReceipt(sale('return'), store));
+    expect(ret).toContain('RETURN');
+    expect(ret).toMatch(/REFUND TOTAL\s+-\$37\.62/);
+    expect(ret).toMatch(/Discounts reversed\s+\$12\.00/);
+  });
+});
+
+describe('custom templates', () => {
+  it('requires the "Total discounts" block', () => {
+    expect(() => ReceiptTemplateSchema.parse({ blocks: [{ type: 'items' }] })).toThrow(/Total discounts/);
+    expect(() => ReceiptTemplateSchema.parse({ blocks: [{ type: 'discountTotal', showOn: 'returns' }] })).toThrow();
+  });
+
+  it('renders text with placeholders, tables, QR codes, images and conditions', () => {
+    const t: ReceiptTemplate = ReceiptTemplateSchema.parse({
+      blocks: [
+        { type: 'image', image: { width: 16, height: 2, data: Buffer.from([0xff, 0x00, 0x0f, 0xf0]).toString('base64') } },
+        { type: 'text', text: 'Hi from {{store.name}}!\nItems: {{items.count}}  {{nonsense}}', align: 'center' },
+        { type: 'table', headerRow: true, columns: [{ width: 0 }, { width: 8, align: 'right' }], rows: [['Policy', 'Days'], ['Returns', '30'], ['Exchanges', '60']] },
+        { type: 'qr', value: 'https://shopthemustardseed.com/r/{{receipt.number}}' },
+        { type: 'text', text: 'Thanks for your return', showOn: 'returns' },
+        { type: 'discountTotal', label: 'You saved' },
+      ],
+    });
+    const lines = renderReceipt(t, sale(), store, { width: 32 });
+    expect(lines[0]).toMatchObject({ kind: 'image' });
+    expect(lines[1]).toMatchObject({ kind: 'text', text: 'Hi from The Mustard Seed!', align: 'center' });
+    expect(lines[2]).toMatchObject({ text: 'Items: 2' }); // unknown placeholder becomes empty
+    expect(lines[3]).toMatchObject({ text: 'Policy                      Days', bold: true });
+    expect(lines.find((l) => l.kind === 'qr')).toMatchObject({ value: 'https://shopthemustardseed.com/r/R1-000042' });
+    expect(receiptToText(lines, 32)).toMatch(/You saved\s+\$12\.00/);
+    expect(receiptToText(lines, 32)).not.toContain('Thanks for your return');
+  });
+
+  it('hides text blocks whose placeholders are all empty', () => {
+    const lines = buildReceipt(sale(), { name: 'S', addressLines: [] });
+    expect(lines.filter((l) => l.kind === 'text' && l.text === '')).toHaveLength(0);
+  });
+});
+
+describe('layout helpers', () => {
+  it('wraps long lines at word boundaries', () => {
+    expect(wrap('Returns accepted within thirty days with receipt', 20)).toEqual(['Returns accepted', 'within thirty days', 'with receipt']);
+    expect(wrap('x'.repeat(25), 10)).toEqual(['xxxxxxxxxx', 'xxxxxxxxxx', 'xxxxx']);
+  });
+  it('lays out table columns to the paper width', () => {
+    expect(layoutTable([['a', 'b', 'c']], [{ width: 0, align: 'left' }, { width: 5, align: 'center' }, { width: 0, align: 'right' }], 21)).toEqual(['a         b         c']);
+  });
+  it('fills placeholders', () => {
+    expect(fillPlaceholders('{{ a }}-{{b}}', { a: '1' })).toBe('1-');
+  });
+});
+
+describe('Code 128', () => {
+  const ref = JSON.parse(readFileSync(new URL('./fixtures/code128-reference.json', import.meta.url), 'utf8')) as { codes: string[]; sample: { text: string; bits: string } };
+  const toBits = (widths: string) => [...widths].map((w, i) => (i % 2 === 0 ? '1' : '0').repeat(Number(w))).join('');
+
+  it('matches an independent Code 128 table (python-barcode)', () => {
+    const mine = CODE128_PATTERNS.map(toBits);
+    expect(mine.slice(0, 106)).toEqual(ref.codes.slice(0, 106));
+    // python-barcode keeps the final 2-module termination bar separate from STOP.
+    expect(mine[106]).toBe(`${ref.codes[106]}11`);
+  });
+
+  it('adds start B, a mod-103 checksum and stop', () => {
+    const v = code128Values('AB');
+    expect(v[0]).toBe(104);
+    expect(v.slice(1, 3)).toEqual([33, 34]);
+    expect(v[3]).toBe((104 + 33 * 1 + 34 * 2) % 103);
+    expect(v.at(-1)).toBe(106);
+    expect(code128Modules('AB').reduce((a, b) => a + b, 0)).toBe(11 * 4 + 13);
+  });
+});
+
+describe('HTML preview', () => {
+  it('renders text, barcode, QR and image', () => {
+    const t = ReceiptTemplateSchema.parse({
+      blocks: [
+        { type: 'image', image: { width: 8, height: 1, data: Buffer.from([0xaa]).toString('base64') } },
+        { type: 'text', text: '<b>{{store.name}}</b>' },
+        { type: 'qr', value: 'hello' },
+        { type: 'discountTotal' },
+        { type: 'barcode' },
+      ],
+    });
+    const html = receiptToHtml(renderReceipt(t, sale(), store));
+    expect(html).toContain('&lt;b&gt;The Mustard Seed&lt;/b&gt;'); // escaped
+    expect(html.match(/<svg/g)?.length).toBeGreaterThanOrEqual(2); // barcode + QR
+    expect(html).toContain('data:image/svg+xml');
+  });
+
+  it('the default template is valid', () => {
+    expect(DEFAULT_RECEIPT_TEMPLATE.blocks.length).toBeGreaterThan(5);
+  });
+});

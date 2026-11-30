@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TENDER_TYPES } from './tender.js';
+import { ReceiptTemplateSchema } from './receipt.js';
 
 /**
  * API contract between the register (pos), the cloud API (api), and the back office.
@@ -105,6 +106,8 @@ export const CatalogChangesSchema = z.object({
   taxRates: z.array(TaxRateSchema),
   /** Staff who may log in at the register (PIN hashes are only sent to registers). */
   staff: z.array(StaffUserSchema.extend({ pinHash: z.string().nullable() })),
+  /** The store's receipt design, when it changed since the cursor (null = use the built-in default). */
+  receiptTemplate: ReceiptTemplateSchema.nullable().optional(),
 });
 export type CatalogChanges = z.infer<typeof CatalogChangesSchema>;
 

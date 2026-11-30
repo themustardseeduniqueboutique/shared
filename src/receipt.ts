@@ -1,14 +1,164 @@
+import { z } from 'zod';
 import { formatUsd } from './money.js';
 import type { SaleRecord } from './schemas.js';
 
 /**
- * Receipt layout as plain text lines. The register turns these into ESC/POS bytes;
- * the back office can show the same lines for reprints. Keeping layout here means
- * every receipt, wherever it's printed, shows the discount total.
+ * Customizable receipts.
  *
- * Column width depends on the printer and font. 42 is a common default for 80mm
- * paper, but the TM-T88V / TM-H6000IV setting is UNVERIFIED until Spike B.
+ * A receipt is a TEMPLATE: an ordered list of blocks (text with placeholders, images,
+ * tables, the item list, totals, payments, barcodes, QR codes, lines and spacing).
+ * The back office edits the template; registers get it with the catalog and render it
+ * here, so every printout, preview and reprint uses the same code.
+ *
+ * Rendering produces device-neutral ReceiptLines. The register turns them into ESC/POS
+ * printer commands; receiptToText / receiptToHtml make previews and browser printouts.
+ *
+ * The "Total discounts" block is required in every template (Erply pain point #1).
  */
+
+// ---------------------------------------------------------------- template schema
+
+const align = z.enum(['left', 'center', 'right']).default('left');
+/** Which receipts a block appears on. */
+const showOn = z.enum(['always', 'sales', 'returns', 'reprints', 'originals']).default('always');
+const base = { showOn, id: z.string().max(40).optional() };
+
+export const RasterImageSchema = z.object({
+  /** Width in printer dots (80 mm Epson paper is about 512 dots wide; UNVERIFIED per model). */
+  width: z.int().min(8).max(576),
+  height: z.int().min(1).max(1200),
+  /** 1 bit per dot, rows padded to whole bytes, most significant bit = leftmost dot. Base64. */
+  data: z.string().max(200_000),
+});
+export type RasterImage = z.infer<typeof RasterImageSchema>;
+
+export const ReceiptBlockSchema = z.discriminatedUnion('type', [
+  z.object({
+    ...base,
+    type: z.literal('text'),
+    /** Free text with {{placeholders}}; new lines start new receipt lines; long lines wrap. */
+    text: z.string().max(2000),
+    align,
+    bold: z.boolean().default(false),
+    size: z.enum(['normal', 'large', 'wide', 'tall']).default('normal'),
+  }),
+  z.object({ ...base, type: z.literal('image'), image: RasterImageSchema, dataUrl: z.string().max(400_000).optional(), align: align.default('center') }),
+  z.object({ ...base, type: z.literal('rule'), char: z.enum(['-', '=', '*', '.', '_']).default('-') }),
+  z.object({ ...base, type: z.literal('feed'), lines: z.int().min(1).max(6).default(1) }),
+  z.object({
+    ...base,
+    type: z.literal('items'),
+    showSku: z.boolean().default(true),
+    showQuantityLine: z.boolean().default(true),
+    showLineDiscounts: z.boolean().default(true),
+  }),
+  z.object({
+    ...base,
+    type: z.literal('totals'),
+    showSubtotal: z.boolean().default(true),
+    showOrderDiscount: z.boolean().default(true),
+    showTaxLines: z.boolean().default(true),
+    totalLabel: z.string().max(30).default('TOTAL'),
+  }),
+  z.object({ ...base, type: z.literal('tenders'), showAuthCode: z.boolean().default(true), showChange: z.boolean().default(true) }),
+  z.object({
+    ...base,
+    type: z.literal('discountTotal'),
+    label: z.string().min(1).max(40).default('Total discounts'),
+    returnLabel: z.string().min(1).max(40).default('Discounts reversed'),
+    bold: z.boolean().default(true),
+  }),
+  z.object({
+    ...base,
+    type: z.literal('table'),
+    /** Column widths in characters (0 = share the remaining width) and alignment. */
+    columns: z.array(z.object({ width: z.int().min(0).max(56).default(0), align })).min(1).max(6),
+    /** Cells may contain {{placeholders}}. */
+    rows: z.array(z.array(z.string().max(200)).max(6)).max(30),
+    headerRow: z.boolean().default(false),
+  }),
+  z.object({
+    ...base,
+    type: z.literal('barcode'),
+    /** CODE128. Default is the receipt number, so returns can scan the receipt. */
+    value: z.string().min(1).max(80).default('{{receipt.number}}'),
+    height: z.int().min(24).max(200).default(60),
+    showText: z.boolean().default(true),
+    align: align.default('center'),
+  }),
+  z.object({ ...base, type: z.literal('qr'), value: z.string().min(1).max(400), size: z.int().min(2).max(10).default(5), align: align.default('center') }),
+]);
+export type ReceiptBlock = z.infer<typeof ReceiptBlockSchema>;
+export type ReceiptBlockInput = z.input<typeof ReceiptBlockSchema>;
+
+export const ReceiptTemplateSchema = z
+  .object({
+    version: z.literal(1).default(1),
+    blocks: z.array(ReceiptBlockSchema).min(1).max(80),
+  })
+  .refine((t) => t.blocks.some((b) => b.type === 'discountTotal' && b.showOn === 'always'), {
+    message: 'Every receipt must show the "Total discounts" block.',
+    path: ['blocks'],
+  });
+export type ReceiptTemplate = z.infer<typeof ReceiptTemplateSchema>;
+
+/** The built-in layout (used until the store saves its own). */
+export const DEFAULT_RECEIPT_TEMPLATE: ReceiptTemplate = ReceiptTemplateSchema.parse({
+  blocks: [
+    { type: 'text', text: '{{store.name}}', align: 'center', bold: true, size: 'large' },
+    { type: 'text', text: '{{store.address}}', align: 'center' },
+    { type: 'text', text: '{{store.phone}}', align: 'center' },
+    { type: 'feed', lines: 1 },
+    { type: 'text', text: '*** REPRINT ***', align: 'center', bold: true, showOn: 'reprints' },
+    { type: 'text', text: 'RETURN', align: 'center', bold: true, size: 'large', showOn: 'returns' },
+    { type: 'table', columns: [{ width: 0 }, { width: 0, align: 'right' }], rows: [['Receipt {{receipt.number}}', '{{date}} {{time}}']] },
+    { type: 'text', text: 'Cashier: {{cashier}}' },
+    { type: 'rule' },
+    { type: 'items' },
+    { type: 'rule' },
+    { type: 'totals' },
+    { type: 'feed', lines: 1 },
+    { type: 'tenders' },
+    { type: 'rule' },
+    { type: 'discountTotal' },
+    { type: 'feed', lines: 1 },
+    { type: 'text', text: '{{store.footer}}', align: 'center' },
+    { type: 'barcode', showOn: 'originals' },
+    { type: 'feed', lines: 2 },
+  ],
+});
+
+/** Placeholders available in text, tables, barcodes and QR codes (for the designer's help list). */
+export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
+  { key: 'store.name', description: 'Store name' },
+  { key: 'store.address', description: 'Store address (several lines)' },
+  { key: 'store.phone', description: 'Store phone' },
+  { key: 'store.footer', description: 'Footer text from register settings' },
+  { key: 'receipt.number', description: 'Receipt number, e.g. R1-000042' },
+  { key: 'receipt.type', description: '"Sale" or "Return"' },
+  { key: 'date', description: 'Date, e.g. 11/30/26' },
+  { key: 'time', description: 'Time, e.g. 2:15 PM' },
+  { key: 'cashier', description: 'Cashier name' },
+  { key: 'register', description: 'Register name' },
+  { key: 'items.count', description: 'Number of items' },
+  { key: 'totals.subtotal', description: 'Subtotal before discounts' },
+  { key: 'totals.discounts', description: 'Total discounts' },
+  { key: 'totals.tax', description: 'Total tax' },
+  { key: 'totals.total', description: 'Total' },
+  { key: 'change', description: 'Cash change given' },
+  { key: 'note', description: 'Sale note / return reason' },
+];
+
+// ---------------------------------------------------------------- render output
+
+export type Align = 'left' | 'center' | 'right';
+export type ReceiptLine =
+  | { kind: 'text'; text: string; align?: Align; bold?: boolean; size?: 'normal' | 'large' | 'wide' | 'tall'; /** @deprecated use size */ double?: boolean }
+  | { kind: 'rule'; char?: string }
+  | { kind: 'feed'; lines: number }
+  | { kind: 'image'; image: RasterImage; dataUrl?: string; align?: Align }
+  | { kind: 'barcode'; value: string; height: number; showText: boolean; align?: Align }
+  | { kind: 'qr'; value: string; size: number; align?: Align };
 
 export interface StoreInfo {
   name: string;
@@ -17,16 +167,20 @@ export interface StoreInfo {
   footerLines?: string[];
 }
 
-export type ReceiptLine =
-  | { kind: 'text'; text: string; align?: 'left' | 'center' | 'right'; bold?: boolean; double?: boolean }
-  | { kind: 'rule' }
-  | { kind: 'feed'; lines: number };
-
 export interface ReceiptOptions {
   width?: number;
   staffName?: string;
+  registerName?: string;
   timeZone?: string;
   reprint?: boolean;
+  template?: ReceiptTemplate;
+}
+
+// ---------------------------------------------------------------- helpers
+
+/** Double-width text uses half as many characters per line. */
+export function charsFor(width: number, size?: string, double?: boolean): number {
+  return size === 'large' || size === 'wide' || double ? Math.floor(width / 2) : width;
 }
 
 function twoCol(left: string, right: string, width: number): string {
@@ -39,83 +193,210 @@ function formatPpm(ppm: number): string {
   return `${(ppm / 10_000).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}%`;
 }
 
-export function buildReceipt(sale: SaleRecord, store: StoreInfo, opts: ReceiptOptions = {}): ReceiptLine[] {
+/** Word-wraps one line to `width` characters (hard-breaks words longer than a line). */
+export function wrap(line: string, width: number): string[] {
+  if (line.length <= width) return [line];
+  const out: string[] = [];
+  let cur = '';
+  for (const word of line.split(/(\s+)/)) {
+    if ((cur + word).length <= width) {
+      cur += word;
+      continue;
+    }
+    if (cur.trim()) out.push(cur.trimEnd());
+    cur = word.trimStart();
+    while (cur.length > width) {
+      out.push(cur.slice(0, width));
+      cur = cur.slice(width);
+    }
+  }
+  if (cur.trim()) out.push(cur.trimEnd());
+  return out.length ? out : [''];
+}
+
+function padCell(text: string, width: number, a: Align): string {
+  const t = text.length > width ? text.slice(0, width) : text;
+  const gap = width - t.length;
+  if (a === 'right') return ' '.repeat(gap) + t;
+  if (a === 'center') return ' '.repeat(Math.floor(gap / 2)) + t + ' '.repeat(Math.ceil(gap / 2));
+  return t + ' '.repeat(gap);
+}
+
+/** Lays out table rows in fixed-width columns (one space between columns). */
+export function layoutTable(rows: string[][], columns: { width: number; align: Align }[], width: number): string[] {
+  const gaps = columns.length - 1;
+  const fixed = columns.reduce((a, c) => a + c.width, 0);
+  const flex = columns.filter((c) => c.width === 0).length;
+  const free = Math.max(0, width - gaps - fixed);
+  const widths = columns.map((c, i) => {
+    if (c.width) return c.width;
+    const share = Math.floor(free / flex);
+    // Give leftover characters to the first flexible column.
+    const firstFlex = columns.findIndex((x) => x.width === 0);
+    return i === firstFlex ? share + (free - share * flex) : share;
+  });
+  return rows.map((r) => columns.map((c, i) => padCell(r[i] ?? '', widths[i]!, c.align)).join(' ').trimEnd());
+}
+
+function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOptions): Record<string, string> {
+  const sign = sale.kind === 'return' ? -1 : 1;
+  const tz = opts.timeZone ?? 'America/Chicago';
+  const at = new Date(sale.completedAt);
+  return {
+    'store.name': store.name,
+    'store.address': store.addressLines.join('\n'),
+    'store.phone': store.phone ?? '',
+    'store.footer': (store.footerLines ?? []).join('\n'),
+    'receipt.number': sale.receiptNumber,
+    'receipt.type': sale.kind === 'return' ? 'Return' : 'Sale',
+    date: at.toLocaleDateString('en-US', { timeZone: tz, year: '2-digit', month: 'numeric', day: 'numeric' }),
+    time: at.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }),
+    cashier: opts.staffName ?? '',
+    register: opts.registerName ?? '',
+    'items.count': String(sale.lines.reduce((a, l) => a + l.quantity, 0)),
+    'totals.subtotal': formatUsd(sale.subtotalCents * sign),
+    'totals.discounts': formatUsd(sale.discountTotalCents),
+    'totals.tax': formatUsd(sale.taxTotalCents * sign),
+    'totals.total': formatUsd(sale.totalCents * sign),
+    change: formatUsd(sale.changeDueCents),
+    note: sale.note ?? '',
+  };
+}
+
+/** Replaces {{placeholders}}; unknown ones become empty so a typo never breaks printing. */
+export function fillPlaceholders(text: string, values: Record<string, string>): string {
+  return text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_m, key: string) => values[key] ?? '');
+}
+
+function visible(block: ReceiptBlock, sale: SaleRecord, reprint: boolean): boolean {
+  switch (block.showOn) {
+    case 'sales':
+      return sale.kind === 'sale';
+    case 'returns':
+      return sale.kind === 'return';
+    case 'reprints':
+      return reprint;
+    case 'originals':
+      return !reprint;
+    default:
+      return true;
+  }
+}
+
+// ---------------------------------------------------------------- render
+
+export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store: StoreInfo, opts: ReceiptOptions = {}): ReceiptLine[] {
   const width = opts.width ?? 42;
+  const reprint = !!opts.reprint;
   const sign = sale.kind === 'return' ? -1 : 1;
   const money = (c: number) => formatUsd(c * sign);
+  const values = placeholderValues(sale, store, opts);
   const out: ReceiptLine[] = [];
-  const text = (t: string, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) =>
-    out.push({ kind: 'text', text: t, ...extra });
+  const text = (t: string, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) => out.push({ kind: 'text', text: t, ...extra });
 
-  text(store.name, { align: 'center', bold: true, double: true });
-  for (const a of store.addressLines) text(a, { align: 'center' });
-  if (store.phone) text(store.phone, { align: 'center' });
-  out.push({ kind: 'feed', lines: 1 });
-
-  if (opts.reprint) text('*** REPRINT ***', { align: 'center', bold: true });
-  if (sale.kind === 'return') text('RETURN', { align: 'center', bold: true, double: true });
-
-  const when = new Date(sale.completedAt).toLocaleString('en-US', {
-    timeZone: opts.timeZone ?? 'America/Chicago',
-    dateStyle: 'short',
-    timeStyle: 'short',
-  });
-  text(twoCol(`Receipt ${sale.receiptNumber}`, when, width));
-  if (opts.staffName) text(`Cashier: ${opts.staffName}`);
-  out.push({ kind: 'rule' });
-
-  for (const l of sale.lines) {
-    const qty = l.quantity > 1 ? `${l.quantity} @ ${formatUsd(l.unitPriceCents)}` : '';
-    text(twoCol(l.description, money(l.grossCents), width));
-    if (qty) text(`  ${qty}`);
-    if (l.lineDiscountCents > 0) text(twoCol('  Discount', money(-l.lineDiscountCents), width));
-    text(`  ${l.sku}`);
+  for (const block of template.blocks) {
+    if (!visible(block, sale, reprint)) continue;
+    switch (block.type) {
+      case 'text': {
+        const filled = fillPlaceholders(block.text, values);
+        // A block made only of empty placeholders (e.g. no phone set) prints nothing.
+        if (!filled.trim()) break;
+        const chars = charsFor(width, block.size);
+        for (const raw of filled.split('\n')) for (const l of wrap(raw.trimEnd(), chars)) text(l, { align: block.align, bold: block.bold, size: block.size });
+        break;
+      }
+      case 'image':
+        out.push({ kind: 'image', image: block.image, dataUrl: block.dataUrl, align: block.align });
+        break;
+      case 'rule':
+        out.push({ kind: 'rule', char: block.char });
+        break;
+      case 'feed':
+        out.push({ kind: 'feed', lines: block.lines });
+        break;
+      case 'items':
+        for (const l of sale.lines) {
+          text(twoCol(l.description, money(l.grossCents), width));
+          if (block.showQuantityLine && l.quantity > 1) text(`  ${l.quantity} @ ${formatUsd(l.unitPriceCents)}`);
+          if (block.showLineDiscounts && l.lineDiscountCents > 0) text(twoCol('  Discount', money(-l.lineDiscountCents), width));
+          if (block.showSku) text(`  ${l.sku}`);
+        }
+        break;
+      case 'totals': {
+        if (block.showSubtotal) text(twoCol('Subtotal', money(sale.subtotalCents), width));
+        const cart = sale.lines.reduce((a, l) => a + l.cartDiscountCents, 0);
+        if (block.showOrderDiscount && cart > 0) text(twoCol('Order discount', money(-cart), width));
+        if (block.showTaxLines) for (const t of sale.taxes) text(twoCol(`${t.name} ${formatPpm(t.ratePpm)}`, money(t.taxCents), width));
+        const label = sale.kind === 'return' ? `REFUND ${block.totalLabel}`.trim() : block.totalLabel;
+        text(twoCol(label, money(sale.totalCents), width), { bold: true });
+        break;
+      }
+      case 'tenders':
+        for (const t of sale.tenders) {
+          const label =
+            t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? 'Gift card' : t.type === 'store_credit' ? 'Store credit' : 'Cash';
+          text(twoCol(label, formatUsd(t.amountCents), width));
+          if (block.showAuthCode && t.type === 'card' && t.authCode) text(`  Auth ${t.authCode}`);
+        }
+        if (block.showChange && sale.changeDueCents > 0) text(twoCol('Change', formatUsd(sale.changeDueCents), width));
+        break;
+      case 'discountTotal':
+        // Always printed, even when zero, so staff and customers can rely on it.
+        text(twoCol(sale.kind === 'return' ? block.returnLabel : block.label, formatUsd(sale.discountTotalCents), width), { bold: block.bold });
+        break;
+      case 'table': {
+        const rows = block.rows.map((r) => r.map((c) => fillPlaceholders(c, values)));
+        const lines = layoutTable(rows, block.columns, width);
+        lines.forEach((l, i) => text(l, { bold: block.headerRow && i === 0 }));
+        break;
+      }
+      case 'barcode': {
+        const value = fillPlaceholders(block.value, values).replace(/[^\x20-\x7e]/g, '');
+        if (value) out.push({ kind: 'barcode', value, height: block.height, showText: block.showText, align: block.align });
+        break;
+      }
+      case 'qr': {
+        const value = fillPlaceholders(block.value, values);
+        if (value) out.push({ kind: 'qr', value, size: block.size, align: block.align });
+        break;
+      }
+    }
   }
-  out.push({ kind: 'rule' });
-
-  text(twoCol('Subtotal', money(sale.subtotalCents), width));
-  const cartDiscount = sale.lines.reduce((a, l) => a + l.cartDiscountCents, 0);
-  if (cartDiscount > 0) text(twoCol('Order discount', money(-cartDiscount), width));
-  for (const t of sale.taxes) text(twoCol(`${t.name} ${formatPpm(t.ratePpm)}`, money(t.taxCents), width));
-  text(twoCol(sale.kind === 'return' ? 'REFUND TOTAL' : 'TOTAL', money(sale.totalCents), width), { bold: true });
-  out.push({ kind: 'feed', lines: 1 });
-
-  for (const t of sale.tenders) {
-    const label =
-      t.type === 'card'
-        ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}`
-        : t.type === 'gift_card'
-          ? 'Gift card'
-          : t.type === 'store_credit'
-            ? 'Store credit'
-            : 'Cash';
-    text(twoCol(label, formatUsd(t.amountCents), width));
-    if (t.type === 'card' && t.authCode) text(`  Auth ${t.authCode}`);
-  }
-  if (sale.changeDueCents > 0) text(twoCol('Change', formatUsd(sale.changeDueCents), width));
-
-  // Pain point #1: always show total discounts, even when zero, so staff and customers can rely on it.
-  out.push({ kind: 'rule' });
-  text(twoCol(sale.kind === 'return' ? 'Discounts reversed' : 'Total discounts', formatUsd(sale.discountTotalCents), width), {
-    bold: true,
-  });
-  out.push({ kind: 'feed', lines: 1 });
-
-  for (const f of store.footerLines ?? []) text(f, { align: 'center' });
-  out.push({ kind: 'feed', lines: 3 });
   return out;
 }
 
-/** Renders receipt lines as plain text (for previews, tests, and the back office). */
+/** The standard receipt (the store's saved template, or the built-in default). */
+export function buildReceipt(sale: SaleRecord, store: StoreInfo, opts: ReceiptOptions = {}): ReceiptLine[] {
+  return renderReceipt(opts.template ?? DEFAULT_RECEIPT_TEMPLATE, sale, store, opts);
+}
+
+/** Plain-text preview (images, barcodes and QR codes appear as labelled placeholders). */
 export function receiptToText(lines: readonly ReceiptLine[], width = 42): string {
+  const place = (t: string, a?: Align, w = width) => {
+    const s = t.slice(0, w);
+    if (a === 'center') return ' '.repeat(Math.floor((w - s.length) / 2)) + s;
+    if (a === 'right') return s.padStart(w);
+    return s;
+  };
   return lines
     .flatMap((l) => {
-      if (l.kind === 'rule') return ['-'.repeat(width)];
-      if (l.kind === 'feed') return Array<string>(l.lines).fill('');
-      const t = l.text.slice(0, width);
-      if (l.align === 'center') return [' '.repeat(Math.floor((width - t.length) / 2)) + t];
-      if (l.align === 'right') return [t.padStart(width)];
-      return [t];
+      switch (l.kind) {
+        case 'rule':
+          return [(l.char ?? '-').repeat(width)];
+        case 'feed':
+          return Array<string>(l.lines).fill('');
+        case 'image':
+          return [place(`[image ${l.image.width}x${l.image.height}]`, l.align ?? 'center')];
+        case 'barcode':
+          return [place(`||| ${l.value} |||`, l.align ?? 'center')];
+        case 'qr':
+          return [place(`[QR: ${l.value.slice(0, width - 6)}]`, l.align ?? 'center')];
+        default: {
+          const chars = charsFor(width, l.size, l.double);
+          // Double-width text is shown centered in the full width for previews.
+          return [place(l.text, l.align, chars === width ? width : width)];
+        }
+      }
     })
     .join('\n');
 }
