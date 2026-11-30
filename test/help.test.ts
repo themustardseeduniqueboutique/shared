@@ -14,7 +14,7 @@ describe('register help', () => {
   it('the staff quick-start has the first-day steps in order', () => {
     const g = buildGuide(STAFF_QUICK_START, REGISTER_HELP);
     expect(g.title).toBe('Your first day at the register');
-    expect(g.sections.map((s) => s.heading)).toEqual(['Sign in', 'Open the day', 'Sell', 'Discounts', 'Gift cards', 'Layaways', 'Returns and exchanges', 'Close the day']);
+    expect(g.sections.map((s) => s.heading)).toEqual(['Sign in', 'Open the day', 'Sell', 'Discounts', "The customer's screen", 'Gift cards', 'Layaways', 'Returns and exchanges', 'Close the day']);
     expect(g.sections.every((s) => s.tasks.length > 0 && s.tasks.every((t) => t.steps.length > 0))).toBe(true);
   });
 
