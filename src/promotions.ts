@@ -144,8 +144,21 @@ export function promotionStatus(p: Pick<Promotion, 'active' | 'startDate' | 'end
 }
 
 /** A device's local calendar date (registers are in the store, so this is store time). */
-export function localDate(at: Date = new Date()): string {
-  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
+/**
+ * The store's time zone. Store days (promotion dates, tax-exemption expiry, timesheet days) follow
+ * it whatever time zone the register PC or the server is set to (QC round 3: a PC set to another
+ * zone started and stopped promotions at the wrong time). The API's STORE_TIME_ZONE is the same.
+ */
+export const STORE_TIME_ZONE = 'America/Chicago';
+
+const storeDayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: STORE_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** The store's calendar day (YYYY-MM-DD) at an instant (default now), in STORE_TIME_ZONE, never the computer's zone. */
+export function localDate(at: Date = new Date(), timeZone: string = STORE_TIME_ZONE): string {
+  const f = timeZone === STORE_TIME_ZONE ? storeDayFormat : new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const parts = f.formatToParts(at);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
 /** A cart line as the promotion engine sees it. */
