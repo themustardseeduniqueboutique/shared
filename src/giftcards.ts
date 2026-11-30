@@ -128,7 +128,12 @@ export const GiftCardSchema = z.object({
   balanceCents: nonNegCents,
   status: z.enum(GIFT_CARD_STATUSES),
   kind: z.enum(GIFT_CARD_KINDS),
+  /** The customer who bought the card (null = unknown, e.g. issued by staff). */
   customerId: id.nullable(),
+  /** The customer whose account the card is saved to (online ownership; transfers move it). */
+  ownerCustomerId: id.nullable(),
+  /** The last customer who paid with the card. */
+  redeemingCustomerId: id.nullable(),
   issuedAt: isoDate,
   expiresAt: isoDate.nullable(),
   lastUsedAt: isoDate.nullable(),
@@ -246,6 +251,8 @@ export const GiftCardImportSchema = z.object({
          * over customerId for imports (imported customers get new ids).
          */
         customerRef: z.string().trim().min(1).max(100).nullable().optional(),
+        /** The last customer who paid with the card, as the old system knows them (Erply redeemingCustomerID). */
+        redeemerRef: z.string().trim().min(1).max(100).nullable().optional(),
         /** New cards only: plastic (default) or digital (e.g. Erply's long-code e-gift cards). */
         kind: z.enum(GIFT_CARD_KINDS).optional(),
       }),
@@ -319,11 +326,16 @@ export const WebGiftCardIssueResponseSchema = z.object({
   created: z.boolean(),
 });
 
-/** Pay part of a web order with a card, at checkout (the balance is taken at once, never below zero). */
+/**
+ * Pay part of a web order with a card, at checkout (the balance is taken at once, never below
+ * zero). `customerId` is the signed-in shopper's customer id, or null for a guest; ownership rules
+ * apply (see giftCardOnlineUse).
+ */
 export const WebGiftCardRedeemSchema = z.object({
   saleId: z.uuid(),
   code: z.string().min(1).max(80),
   amountCents: cents.refine((v) => v > 0, 'must be more than $0'),
+  customerId: id.nullable().default(null),
 });
 export type WebGiftCardRedeem = z.infer<typeof WebGiftCardRedeemSchema>;
 
@@ -338,6 +350,98 @@ export const WebGiftCardRefundSchema = z.object({
   amountCents: cents.refine((v) => v > 0 && v <= GIFT_CARD_MAX_LOAD_CENTS * 5, 'must be more than $0'),
 });
 export type WebGiftCardRefund = z.infer<typeof WebGiftCardRefundSchema>;
+
+// ---------- online ownership (owner's rule 2026-11-30, as the store's website plugin does it) ----------
+
+export type OnlineUseRefusal = 'gift_card_not_yours' | 'gift_card_not_verifiable';
+
+/**
+ * May this shopper use (or save, or transfer) the card on the website? Registers in the shop don't
+ * ask: whoever holds the card can spend it there.
+ *  - A signed-in customer: the card is saved to their account; or it isn't saved to anyone and they
+ *    bought it, paid with it before, or nobody is recorded as its buyer (e.g. issued by staff).
+ *  - A guest: the card has some customer on record (buyer, owner or last user). A card with no
+ *    customer at all can't be checked, so it's refused online.
+ */
+export function giftCardOnlineUse(
+  card: { customerId: string | null; ownerCustomerId: string | null; redeemingCustomerId: string | null },
+  shopperCustomerId: string | null,
+): { ok: true } | { ok: false; code: OnlineUseRefusal; message: string } {
+  if (!shopperCustomerId) {
+    if (card.customerId || card.ownerCustomerId || card.redeemingCustomerId) return { ok: true };
+    return { ok: false, code: 'gift_card_not_verifiable', message: 'This gift card can’t be used online. Please contact the store.' };
+  }
+  const mine = card.ownerCustomerId
+    ? card.ownerCustomerId === shopperCustomerId
+    : card.customerId === shopperCustomerId || card.redeemingCustomerId === shopperCustomerId || card.customerId === null;
+  return mine ? { ok: true } : { ok: false, code: 'gift_card_not_yours', message: 'That gift card is not associated with your account.' };
+}
+
+/** My Account: the shopper's saved cards (saved to them, or bought by them and saved to nobody). */
+export const WebSavedGiftCardsRequestSchema = z.object({ customerId: id });
+export const WebSavedGiftCardSchema = z.object({
+  code: z.string(),
+  last4: z.string(),
+  balanceCents: nonNegCents,
+  kind: z.enum(GIFT_CARD_KINDS),
+  status: z.enum(GIFT_CARD_STATUSES),
+  expiresAt: isoDate.nullable(),
+  /** true = saved to this account; false = bought by them and not saved to anyone yet. */
+  saved: z.boolean(),
+  /** A transfer to someone else is waiting for them to accept. */
+  transferPending: z.boolean(),
+});
+export const WebSavedGiftCardsResponseSchema = z.object({ cards: z.array(WebSavedGiftCardSchema) });
+
+/** Save a card to the shopper's account (same rules as using it), or remove it (owner only). */
+export const WebSaveGiftCardSchema = z.object({ customerId: id, code: z.string().min(1).max(80) });
+
+/** How long a transfer's accept link works (the website plugin's emails say 24 hours). */
+export const GIFT_CARD_TRANSFER_HOURS = 24;
+export const GIFT_CARD_TRANSFER_STATUSES = ['pending', 'accepted', 'cancelled', 'expired'] as const;
+
+/**
+ * The owner gives the card to someone else: a pending transfer with a one-time token the website
+ * emails as an accept link. Only the card's owner (or its buyer, when it's saved to nobody) can start one.
+ */
+export const WebGiftCardTransferStartSchema = z.object({
+  customerId: id,
+  code: z.string().min(1).max(80),
+  toEmail: z.email().max(200),
+  toName: z.string().trim().max(200).nullable().default(null),
+});
+export const WebGiftCardTransferStartResponseSchema = z.object({
+  transferId: z.string(),
+  /** Shown only here: put it in the accept link. The API keeps only its hash. */
+  token: z.string(),
+  expiresAt: isoDate,
+  last4: z.string(),
+  balanceCents: nonNegCents,
+});
+/** The recipient accepts (signed in with the account the email was sent to). */
+export const WebGiftCardTransferAcceptSchema = z.object({
+  token: z.string().min(20).max(200),
+  customerId: id,
+  /** The signed-in account's email: must be the address the transfer was sent to. */
+  email: z.email().max(200),
+});
+export const WebGiftCardTransferCancelSchema = z.object({ transferId: z.string().min(1).max(64), customerId: id });
+
+export const GiftCardTransferRecordSchema = z.object({
+  id: z.string(),
+  last4: z.string(),
+  status: z.enum(GIFT_CARD_TRANSFER_STATUSES),
+  fromCustomerId: z.string().nullable(),
+  toEmail: z.string(),
+  toName: z.string().nullable(),
+  balanceCents: nonNegCents,
+  createdAt: isoDate,
+  expiresAt: isoDate,
+  acceptedAt: isoDate.nullable(),
+  acceptedByCustomerId: z.string().nullable(),
+  cancelledAt: isoDate.nullable(),
+});
+export type GiftCardTransferRecord = z.infer<typeof GiftCardTransferRecordSchema>;
 
 /** Redeem / release / refund answer: never the whole code. */
 export const WebGiftCardMovementResponseSchema = z.object({

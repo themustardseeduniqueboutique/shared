@@ -22,6 +22,36 @@ import { code128Values } from '../src/code128.js';
 const preset = (id: string) => LABEL_PRESETS.find((p) => p.id === id)!;
 
 describe('label presets', () => {
+  it('DYMO LabelWriter sizes (DYMO 30336 first: the default), one label per page as the label reads', () => {
+    expect(LABEL_PRESETS[0]!.id).toBe('dymo-30336');
+    const size = (id: string) => {
+      const p = preset(id);
+      return [p.group, p.kind, p.paperName, p.labelWidthIn, p.labelHeightIn, p.pageWidthIn, p.pageHeightIn, p.defaultCode];
+    };
+    expect(size('dymo-30336')).toEqual(['dymo', 'roll', '30336', 2.125, 1, 2.125, 1, 'code128']);
+    expect(size('dymo-30252')).toEqual(['dymo', 'roll', '30252', 3.5, 1.125, 3.5, 1.125, 'code128']);
+    expect(size('dymo-30332')).toEqual(['dymo', 'roll', '30332', 1, 1, 1, 1, 'qr']);
+    expect(size('dymo-30299')).toEqual(['dymo', 'roll', '30299', 2.125, 0.4375, 2.125, 0.4375, 'none']);
+    expect(layoutLabels(preset('dymo-30336'), 3).map((p) => p.length)).toEqual([1, 1, 1]);
+    expect(new Set(LABEL_PRESETS.map((p) => p.id)).size).toBe(LABEL_PRESETS.length);
+  });
+
+  it('the jewelry tag has two 3/8" x 3/4" printable ends inside the label, apart (the tail between)', () => {
+    const p = preset('dymo-30299');
+    expect(p.layout).toBe('barbell');
+    expect(p.areas).toHaveLength(2);
+    for (const a of p.areas!) {
+      expect([a.widthIn, a.heightIn]).toEqual([0.75, 0.375]);
+      expect(a.xIn).toBeGreaterThanOrEqual(0);
+      expect(a.yIn).toBeGreaterThanOrEqual(0);
+      expect(a.xIn + a.widthIn).toBeLessThanOrEqual(p.labelWidthIn);
+      expect(a.yIn + a.heightIn).toBeLessThanOrEqual(p.labelHeightIn);
+    }
+    const [a, b] = p.areas!;
+    expect(b!.xIn - (a!.xIn + a!.widthIn)).toBeCloseTo(0.625); // tail
+    expect(LABEL_PRESETS.filter((x) => x.layout === 'barbell').map((x) => x.id)).toEqual(['dymo-30299']);
+  });
+
   it('fit on their page', () => {
     for (const p of LABEL_PRESETS) {
       const right = p.marginLeftIn + (p.columns - 1) * p.pitchXIn + p.labelWidthIn;
