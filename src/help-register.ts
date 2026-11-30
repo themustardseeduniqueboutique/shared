@@ -171,6 +171,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           'Tap Return items, then No receipt (manager).',
           'After a manager approves, scan or search the item and choose why it is coming back.',
+          'The refund starts at what the item sells for today, with any sale on it; the manager can change it.',
           'The money goes back as cash, store credit or a gift card (never to a card).',
         ],
       },
