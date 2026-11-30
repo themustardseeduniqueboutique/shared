@@ -110,17 +110,30 @@ export function roundPrice(priceCents: number, rule: BulkRounding): number {
   return Math.max(99, pick);
 }
 
+/** Why an item is left out of a price change: it would cost $0.00 or less, or rounding would move its price against the change. */
+export type BulkLeftOut = 'zero' | 'rounding_up' | 'rounding_down';
+
 /**
- * The new price for a change, or null when it would be $0.00 or less (that item is left out).
- * Percent and amount changes are rounded by `rule`; a set price is taken as typed.
+ * The new price for a change (QC Q39). Percent and amount changes are rounded by `rule`; a set
+ * price is taken as typed. An item is left out (priceCents null) when the new price would be $0.00
+ * or less, or when rounding would move the price the other way: a markdown must never raise a
+ * price (e.g. $0.50 −20 % with ".99" would be $0.99: 'rounding_up') and an increase must never
+ * lower one ($10.00 +1 % with ".99" would be $9.99: 'rounding_down').
  */
+export function bulkPriceOutcome(priceCents: number, change: BulkPriceChange, rule: BulkRounding): { priceCents: number | null; leftOut: BulkLeftOut | null } {
+  if (change.mode === 'set') return { priceCents: change.cents, leftOut: null };
+  const next = change.mode === 'percent' ? Math.round((priceCents * (10_000 + change.basisPoints)) / 10_000) : priceCents + change.cents;
+  if (next <= 0) return { priceCents: null, leftOut: 'zero' };
+  const rounded = roundPrice(next, rule);
+  const down = change.mode === 'percent' ? change.basisPoints < 0 : change.cents < 0;
+  if (down && rounded > priceCents) return { priceCents: null, leftOut: 'rounding_up' };
+  if (!down && rounded < priceCents) return { priceCents: null, leftOut: 'rounding_down' };
+  return { priceCents: rounded, leftOut: null };
+}
+
+/** The new price for a change, or null when the item is left out (see bulkPriceOutcome for why). */
 export function bulkNewPrice(priceCents: number, change: BulkPriceChange, rule: BulkRounding): number | null {
-  let next: number;
-  if (change.mode === 'set') return change.cents;
-  if (change.mode === 'percent') next = Math.round((priceCents * (10_000 + change.basisPoints)) / 10_000);
-  else next = priceCents + change.cents;
-  if (next <= 0) return null;
-  return roundPrice(next, rule);
+  return bulkPriceOutcome(priceCents, change, rule).priceCents;
 }
 
 /** One item whose price would change (or is left out: priceAfter null). */
@@ -136,6 +149,8 @@ export interface BulkPriceRow {
   priceAfter: number | null;
   /** The new price is below the item's cost. */
   belowCost: boolean;
+  /** Why it is left out (priceAfter null): $0.00 or less, or rounding against the change (QC Q39). Missing from older APIs. */
+  leftOut?: BulkLeftOut | null;
 }
 
 export type BulkProductValues = Partial<{
@@ -169,6 +184,8 @@ export interface BulkEditPreview {
     productsChanging: number;
     /** Items left out because the new price would be $0.00 or less. */
     itemsRefused: number;
+    /** Items left out because rounding would raise a markdown's price or lower an increase's (QC Q39; all of them, not only the rows shown). Missing from older APIs. */
+    itemsLeftOutRounding?: number;
     itemsBelowCost: number;
     /** On-hand value at price of the items changing, before and after. */
     retailBeforeCents: number;

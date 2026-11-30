@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BulkEditChangeSchema, BulkEditFilterSchema, bulkChangeFields, bulkNewPrice, describeBulkChange, roundPrice } from '../src/bulk-edit.js';
+import { BulkEditChangeSchema, BulkEditFilterSchema, bulkChangeFields, bulkNewPrice,
+  bulkPriceOutcome, describeBulkChange, roundPrice } from '../src/bulk-edit.js';
 
 describe('rounding', () => {
   it('ends in .99: the nearest one, halves go down, never below $0.99', () => {
@@ -30,6 +31,24 @@ describe('new price', () => {
     expect(bulkNewPrice(4800, { mode: 'set', cents: 1999 }, 'whole')).toBe(1999);
     expect(bulkNewPrice(400, { mode: 'amount', cents: -500 }, 'end99')).toBeNull(); // would be $0 or less: left out
     expect(bulkNewPrice(100, { mode: 'percent', basisPoints: -9900 }, 'none')).toBe(1);
+  });
+
+  it('rounding never moves a price against the change: such items are left out, saying why (QC Q39)', () => {
+    // A markdown that rounding would raise: $0.50 −20 % = $0.40 -> ".99" $0.99, whole dollars $1.00.
+    expect(bulkPriceOutcome(50, { mode: 'percent', basisPoints: -2000 }, 'end99')).toEqual({ priceCents: null, leftOut: 'rounding_up' });
+    expect(bulkPriceOutcome(50, { mode: 'percent', basisPoints: -2000 }, 'whole')).toEqual({ priceCents: null, leftOut: 'rounding_up' });
+    expect(bulkPriceOutcome(1070, { mode: 'amount', cents: -10 }, 'whole')).toEqual({ priceCents: null, leftOut: 'rounding_up' }); // $10.60 -> $11.00
+    // An increase that rounding would lower: $10.00 +1 % = $10.10 -> ".99" $9.99.
+    expect(bulkPriceOutcome(1000, { mode: 'percent', basisPoints: 100 }, 'end99')).toEqual({ priceCents: null, leftOut: 'rounding_down' });
+    expect(bulkPriceOutcome(1030, { mode: 'amount', cents: 10 }, 'whole')).toEqual({ priceCents: null, leftOut: 'rounding_down' }); // $10.40 -> $10.00
+    expect(bulkNewPrice(1000, { mode: 'percent', basisPoints: 100 }, 'end99')).toBeNull();
+    // Rounding the same way as the change (or to the same price) is fine, and so is no rounding.
+    expect(bulkPriceOutcome(4800, { mode: 'percent', basisPoints: -1000 }, 'end99')).toEqual({ priceCents: 4299, leftOut: null });
+    expect(bulkPriceOutcome(1000, { mode: 'percent', basisPoints: 500 }, 'end99')).toEqual({ priceCents: 1099, leftOut: null });
+    expect(bulkPriceOutcome(50, { mode: 'percent', basisPoints: -2000 }, 'none')).toEqual({ priceCents: 40, leftOut: null });
+    expect(bulkPriceOutcome(999, { mode: 'percent', basisPoints: -100 }, 'end99')).toEqual({ priceCents: 999, leftOut: null }); // stays $9.99: no change, not "raised"
+    expect(bulkPriceOutcome(400, { mode: 'amount', cents: -500 }, 'end99')).toEqual({ priceCents: null, leftOut: 'zero' });
+    expect(bulkPriceOutcome(400, { mode: 'set', cents: 999 }, 'end99')).toEqual({ priceCents: 999, leftOut: null }); // a set price is taken as typed
   });
 });
 
