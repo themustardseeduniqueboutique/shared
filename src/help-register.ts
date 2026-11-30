@@ -462,10 +462,14 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'shows',
         title: 'What the customer sees',
         steps: [
-          'Each item with its quantity and price, any discount or promotion, the tax and the total, and "You saved" when there are savings.',
-          'What they have paid and what is left, then "Thank you" with their change. Between customers: "Thank you" and the store name, with the logo from the receipt design.',
-          "Never staff names, notes, discount reasons, card numbers or the customer's points or store credit: just their first name. In training mode it shows the TRAINING stripe too.",
+          'Each item with its price and any discount, the tax and total, "You saved", what was paid and the change.',
+          "Never staff names, notes, discount reasons, card numbers or the customer's points or store credit: just their first name.",
         ],
+      },
+      {
+        id: 'between',
+        title: 'Between customers, and in training',
+        steps: ['"Thank you" and the store name, with the logo from the receipt design.', 'In training mode it shows the TRAINING stripe too.'],
       },
     ],
     manager: ['Turning the customer display on or off (Settings).'],
