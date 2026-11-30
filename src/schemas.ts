@@ -130,6 +130,19 @@ export const SaleLineSchema = z.object({
   totalCents: nonNegCents,
   /** For return lines: the sale line being returned. */
   originalLineId: id.nullable().default(null),
+  /**
+   * Exchange support (sale and return in one transaction): true when this line is an item
+   * coming BACK from the customer. Amounts stay positive; the line reduces the total.
+   */
+  returned: z.boolean().default(false),
+  /** For returned lines: the sale the item was originally bought on (one exchange can return items from several receipts). */
+  originalSaleId: z.uuid().nullable().default(null),
+  /** Set when this line sells or reloads a gift card (the card's code). */
+  giftCardCode: z.string().max(64).nullable().default(null),
+  /** Catalog price before a price override (null = not overridden), for receipts and reports. */
+  originalUnitPriceCents: nonNegCents.nullable().default(null),
+  /** Layaway / special order this line belongs to, when applicable. */
+  orderId: id.nullable().default(null),
 });
 export type SaleLine = z.infer<typeof SaleLineSchema>;
 
@@ -177,6 +190,10 @@ export const SaleRecordSchema = z.object({
   tenders: z.array(SaleTenderSchema).min(1),
   changeDueCents: nonNegCents,
   note: z.string().max(1000).nullable().default(null),
+  /** The register day/shift (cash office) this transaction belongs to. */
+  shiftId: id.nullable().default(null),
+  /** Loyalty points the customer redeemed on this transaction (value is in discounts/tenders). */
+  pointsRedeemed: z.int().min(0).default(0),
 });
 export type SaleRecord = z.infer<typeof SaleRecordSchema>;
 
