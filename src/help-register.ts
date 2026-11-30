@@ -67,6 +67,7 @@ export const REGISTER_HELP: HelpTopic[] = [
       },
     ],
     where: [
+      'Help (F1) explains the screen you are on, on every screen.',
       'Clock in / out is under the names.',
       'The register signs itself out after some idle minutes (set in Settings). A sale in progress stays and comes back when you sign in.',
     ],
@@ -123,7 +124,7 @@ export const REGISTER_HELP: HelpTopic[] = [
       },
     ],
     where: [
-      'Shortcut keys are on the buttons: F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold.',
+      'Shortcut keys are on the buttons: F1 help, F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold, F10 gift card. Quick keys has no key: tap it.',
       'More… has everything else: held sales, notes, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, the X report and closing the day.',
       'The top bar says Synced when every sale has been sent. Selling works without internet: sales send by themselves when it is back.',
     ],
@@ -190,7 +191,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'sell',
         title: 'Sell or reload a card',
         steps: [
-          'Tap More…, then Gift card, then Sell or reload.',
+          'Tap More…, then Gift card (F10), then Sell or reload.',
           'Scan the card (or type its number) and type the amount.',
           'The card goes on the sale: take payment as usual.',
           'A gift card slip with the balance prints with the receipt.',
@@ -431,7 +432,7 @@ export const REGISTER_HELP: HelpTopic[] = [
 export const STAFF_QUICK_START: HelpGuide = {
   id: 'staff',
   title: 'Your first day at the register',
-  intro: 'The everyday steps, in the order you need them. On the register, the ? button explains the screen you are on.',
+  intro: 'The everyday steps, in the order you need them. On the register, Help (F1) explains the screen you are on.',
   sections: [
     { heading: 'Sign in', topic: 'login', tasks: ['sign-in', 'clock'] },
     { heading: 'Open the day', topic: 'day', tasks: ['open'] },
