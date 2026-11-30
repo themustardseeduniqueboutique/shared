@@ -308,7 +308,30 @@ export const REGISTER_HELP: HelpTopic[] = [
     ],
     where: ['Lock register signs you out and keeps the sale open for when you come back.', 'Back office opens the back office in the browser.'],
     manager: ['Open drawer.', 'Quick add product (a new product made at the register).'],
-    related: ['sell', 'day'],
+    related: ['sell', 'day', 'gift-cards', 'layaways', 'pickups'],
+  },
+  {
+    id: 'pickups',
+    title: 'Online orders picked up in store',
+    purpose: 'Orders placed on the website for pick-up: find the order, check who collects it, and mark it picked up.',
+    tasks: [
+      { id: 'find', title: 'Find the order', steps: ['Tap More…, then Pick-ups.', 'Waiting shows orders not collected yet. Search by order number, name or phone.'] },
+      {
+        id: 'hand-over',
+        title: 'Hand it over',
+        steps: [
+          "Open the order and check the customer's ID, then tick ID checked.",
+          'Add a note if someone else collects it (who it was).',
+          'Tap Picked up. Print the slip again if they want a copy.',
+        ],
+      },
+      {
+        id: 'refunded',
+        title: 'Refunded orders',
+        steps: ["Refunded in full: don't hand it over.", 'Partly refunded: hand over only the items not marked refunded.'],
+      },
+    ],
+    related: ['more'],
   },
   {
     id: 'receipts',
