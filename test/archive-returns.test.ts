@@ -60,7 +60,7 @@ describe('returns from Erply receipts', () => {
     expect(got.map((q) => q.lines[0]!.taxCents)).toEqual([317, 316, 317]);
     expect(got.reduce((a, q) => a + q.totalCents, 0)).toBe(10952);
     const l = got[0]!.lines[0]!;
-    expect(l).toMatchObject({ returned: true, originalSaleId: ARCHIVE_ID, originalLineId: 'a', variantId: 'v-a', description: 'Item a (Erply receipt 10234)', taxClassId: 'tc' });
+    expect(l).toMatchObject({ returned: true, originalSaleId: ARCHIVE_ID, originalLineId: 'a', variantId: 'v-a', description: 'Item a', taxClassId: 'tc' });
     // The tax is booked under today's rates for the class, split by rate.
     expect(l.taxBreakdown).toEqual([
       { taxRateId: 'r-state', taxCents: 150 },

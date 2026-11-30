@@ -128,7 +128,7 @@ export function quoteArchiveReturn(
         lineId: pick.lineId ?? newId(),
         variantId: al.variantId,
         sku: al.sku || 'ERPLY',
-        description: `${al.description} (Erply receipt ${receipt.number})`.slice(0, 300),
+        description: al.description.slice(0, 300) || 'Item',
         quantity: pick.quantity,
         unitPriceCents: al.unitPriceCents,
         taxClassId,
