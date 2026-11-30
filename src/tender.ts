@@ -4,8 +4,12 @@ import { assertCents, assertNonNegativeCents, type Cents } from './money.js';
  * 'online' = paid on the website (WooCommerce checkout: card, PayPal, etc.). Only the Online
  * Store register records it; a register can't refund it at the card terminal, so in-store
  * returns of web orders go to store credit, cash or a gift card (or are refunded on the website).
+ *
+ * 'check' = a paper check (Erply payment type CHECK, 42 in the last 12 months): the check number is
+ * the tender's `reference`; no change is given; it goes in the drawer but never counts as cash on
+ * the Z report; a refund of a check-paid purchase goes back as cash, store credit or a gift card.
  */
-export const TENDER_TYPES = ['cash', 'card', 'gift_card', 'store_credit', 'points', 'deposit', 'online'] as const;
+export const TENDER_TYPES = ['cash', 'card', 'gift_card', 'store_credit', 'points', 'deposit', 'online', 'check'] as const;
 export type TenderType = (typeof TENDER_TYPES)[number];
 
 export interface AppliedTender {
