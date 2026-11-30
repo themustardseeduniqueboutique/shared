@@ -118,6 +118,13 @@ export const CatalogChangesSchema = z.object({
   staff: z.array(StaffUserSchema.extend({ pinHash: z.string().nullable() })),
   /** The store's receipt design, when it changed since the cursor (null = use the built-in default). */
   receiptTemplate: ReceiptTemplateSchema.nullable().optional(),
+  /**
+   * Other receipt designs that changed since the cursor, by kind ('giftCard', 'order'; see
+   * receipt-documents.ts). null = use the built-in design. Deliberately loose here: the register
+   * checks each one on its own (readDocumentTemplate) and ignores kinds it does not know, so a
+   * newer design can never stop the catalog.
+   */
+  receiptDocuments: z.record(z.string(), z.unknown()).optional(),
   /** Promotions changed since the cursor, including switched-off ones (registers keep them all). */
   promotions: z.array(PromotionSchema).default([]),
 });
@@ -197,6 +204,8 @@ export const SaleTenderSchema = z.object({
    * goes back to, so refunds can never exceed what was charged on that card.
    */
   originalProcessorRef: z.string().max(100).nullable().default(null),
+  /** Gift card / store credit: the balance left on the account after this tender, for the receipt ("Balance left $15.00"). */
+  balanceAfterCents: z.int().min(0).nullable().default(null),
 });
 export type SaleTender = z.infer<typeof SaleTenderSchema>;
 

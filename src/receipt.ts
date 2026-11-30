@@ -80,7 +80,14 @@ export const ReceiptBlockSchema = z.discriminatedUnion('type', [
     dueLabel: z.string().min(1).max(30).default('AMOUNT DUE'),
     refundLabel: z.string().min(1).max(30).default('REFUND'),
   }),
-  z.object({ ...base, type: z.literal('tenders'), showAuthCode: z.boolean().default(true), showChange: z.boolean().default(true) }),
+  z.object({
+    ...base,
+    type: z.literal('tenders'),
+    showAuthCode: z.boolean().default(true),
+    showChange: z.boolean().default(true),
+    /** Gift card and store credit payments: the balance left afterwards, when the register knows it. */
+    showBalanceLeft: z.boolean().default(true),
+  }),
   z.object({
     ...base,
     type: z.literal('discountTotal'),
@@ -415,6 +422,9 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
             t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? `Gift card${t.accountId ? ` ****${t.accountId.slice(-4)}` : ''}` : t.type === 'store_credit' ? 'Store credit' : t.type === 'points' ? 'Points' : t.type === 'deposit' ? 'Deposit applied' : t.type === 'online' ? 'Paid online' : 'Cash';
           text(twoCol(label, formatUsd(t.amountCents), width));
           if (block.showAuthCode && t.type === 'card' && t.authCode) text(`  Auth ${t.authCode}`);
+          if (block.showBalanceLeft && t.balanceAfterCents != null && (t.type === 'gift_card' || t.type === 'store_credit')) {
+            text(`  ${t.type === 'gift_card' ? 'Balance left' : 'Credit left'} ${formatUsd(t.balanceAfterCents)}`);
+          }
         }
         if (!sale.tenders.length) text('No payment due');
         if (block.showChange && sale.changeDueCents > 0) text(twoCol('Change', formatUsd(sale.changeDueCents), width));
