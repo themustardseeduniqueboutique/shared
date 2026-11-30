@@ -13,7 +13,7 @@ import {
   maskGiftCardCode,
   normalizeGiftCardCode,
 } from '../src/giftcards.js';
-import { ORDER_PAYMENT_VARIANT_ID, availableDeposit, isOverdue, orderBalance, orderStatusLabel, suggestedDeposit } from '../src/orders.js';
+import { ORDER_ITEM_VARIANT_ID, ORDER_PAYMENT_VARIANT_ID, availableDeposit, isOverdue, orderBalance, orderStatusLabel, suggestedDeposit } from '../src/orders.js';
 
 const CODE = '6006491234567890128';
 
@@ -37,9 +37,19 @@ function record(lines: Parameters<typeof priceCart>[0], tenders: Partial<SaleRec
 describe('gift card codes', () => {
   it('normalizes typed and scanned codes', () => {
     expect(normalizeGiftCardCode(' 6006-4912 3456 ab ')).toBe('600649123456AB');
+    expect(normalizeGiftCardCode('a.b/c_1:2;3')).toBe('ABC123');
     expect(isValidGiftCardCode('ABC123')).toBe(true);
     expect(isValidGiftCardCode('AB12')).toBe(false);
     expect(isValidGiftCardCode('ABC 123')).toBe(false);
+  });
+
+  it('accepts the long Erply codes (26 and 50 characters), up to 64', () => {
+    expect(isValidGiftCardCode('1'.repeat(26))).toBe(true);
+    expect(isValidGiftCardCode('A1'.repeat(25))).toBe(true);
+    expect(isValidGiftCardCode('9'.repeat(64))).toBe(true);
+    expect(isValidGiftCardCode('9'.repeat(65))).toBe(false);
+    expect(isValidGiftCardCode('123456')).toBe(true); // 6-digit Erply card: fine for an existing card
+    expect(isValidNewGiftCardCode('123456')).toBe(false); // but never for a new one
   });
 
   it('requires 16+ characters for a new card (unguessable), accepts short imported codes', () => {
@@ -91,9 +101,25 @@ describe('gift card lines and tenders in sale records', () => {
     expect(problems).toContain('line l1: gift card line must use variant "giftcard"');
   });
 
-  it('sold gift cards cannot be returned for money', () => {
-    const r = record([gcLine], [{}], [{ giftCardCode: CODE, returned: true, originalLineId: 'x' }]);
-    expect(verifySaleRecord(r).some((p) => p.includes('gift cards cannot be returned'))).toBe(true);
+  it('a sold gift card can be returned only with its receipt', () => {
+    const noReceipt = record([gcLine], [{}], [{ giftCardCode: CODE }]);
+    noReceipt.kind = 'return';
+    noReceipt.tenders[0]!.amountCents = -5000;
+    expect(verifySaleRecord(noReceipt)).toContain('line g1: a gift card can only be returned with its receipt');
+    const byReceipt = structuredClone(noReceipt);
+    byReceipt.lines[0]!.originalLineId = 'orig-line';
+    byReceipt.originalSaleId = '7f1d2b1e-6a59-4d55-9a49-6a2a2a1d9b11';
+    expect(verifySaleRecord(byReceipt)).toEqual([]);
+  });
+
+  it("a card can't pay for its own load", () => {
+    const r = record([gcLine], [{ type: 'gift_card', accountId: CODE }], [{ giftCardCode: CODE }]);
+    expect(verifySaleRecord(r)).toContain("tender t0: a gift card can't pay for (or be refunded on) its own load");
+  });
+
+  it('a gift card is never part of an order', () => {
+    const r = record([gcLine], [{}], [{ giftCardCode: CODE, orderId: 'o1' }]);
+    expect(verifySaleRecord(r)).toContain("line g1: a gift card can't be part of a layaway or special order");
   });
 
   it('a gift card tender must carry the card code', () => {
@@ -112,6 +138,22 @@ describe('gift card lines and tenders in sale records', () => {
 
 describe('orders (layaway / special orders)', () => {
   const dep = { lineId: 'd1', variantId: ORDER_PAYMENT_VARIANT_ID, quantity: 1, unitPriceCents: 2000, taxClassId: null };
+
+  it('a special-order item outside the catalog needs its order', () => {
+    const item = { lineId: 'i1', variantId: ORDER_ITEM_VARIANT_ID, quantity: 1, unitPriceCents: 3000, taxClassId: null };
+    expect(verifySaleRecord(record([item], [{}], [{ orderId: 'o1' }]))).toEqual([]);
+    expect(verifySaleRecord(record([item], [{}]))).toContain('line i1: a special-order item needs its orderId');
+  });
+
+  it('a deposit refund is a return line without a receipt reference', () => {
+    const r = record([dep], [{}], [{ orderId: 'o1' }]);
+    r.kind = 'return';
+    r.tenders[0]!.amountCents = -2000;
+    expect(verifySaleRecord(r)).toEqual([]);
+    r.lines[0]!.originalLineId = 'x';
+    r.originalSaleId = '7f1d2b1e-6a59-4d55-9a49-6a2a2a1d9b11';
+    expect(verifySaleRecord(r)).toContain('line d1: a deposit refund is made from the order, not by returning a receipt line');
+  });
 
   it('a deposit transaction passes verification and needs an orderId', () => {
     expect(verifySaleRecord(record([dep], [{}], [{ orderId: 'o1' }]))).toEqual([]);

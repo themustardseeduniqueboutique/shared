@@ -80,6 +80,15 @@ export const ProductSchema = z.object({
   taxClassId: id.nullable(),
   active: z.boolean(),
   updatedAt: isoDate,
+  /**
+   * Optional so registers and APIs built before these existed keep working: a missing value
+   * means null / false. See inventory.ts for brands.
+   */
+  brandId: id.nullable().optional(),
+  /** Final sale: the item can't be returned or exchanged (Erply `nonRefundable`, the clearance items). */
+  finalSale: z.boolean().optional(),
+  /** Earns no loyalty points (Erply `rewardPointsNotAllowed`). */
+  noPoints: z.boolean().optional(),
 });
 export type Product = z.infer<typeof ProductSchema>;
 

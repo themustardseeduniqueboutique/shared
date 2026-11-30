@@ -81,6 +81,9 @@ export const StockLevelSchema = z.object({
   costCents: cents.nullable(),
   categoryId: z.string().nullable(),
   vendorId: z.string().nullable(),
+  brandId: z.string().nullable(),
+  /** Product is final sale (no returns). */
+  finalSale: z.boolean(),
   /** Product and variant both for sale. */
   active: z.boolean(),
   onHand: units,
@@ -147,6 +150,21 @@ export const CategoryInputSchema = z.object({
   active: z.boolean().default(true),
 });
 export type CategoryInput = z.infer<typeof CategoryInputSchema>;
+
+/** Brands (labels such as "Ruby Rd."): promotions can target a brand, and reports group by it. */
+export const BrandSchema = z.object({
+  id,
+  name: z.string().min(1).max(100),
+  active: z.boolean(),
+  productCount: z.int().min(0),
+});
+export type Brand = z.infer<typeof BrandSchema>;
+
+export const BrandInputSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  active: z.boolean().default(true),
+});
+export type BrandInput = z.infer<typeof BrandInputSchema>;
 
 const optionalText = (max: number) =>
   z
@@ -413,6 +431,8 @@ export const StockLookupItemSchema = z.object({
   active: z.boolean(),
   /** True for the item whose barcode/SKU was scanned; its other sizes/colors come with it. */
   matched: z.boolean(),
+  /** Final sale (no returns). Optional: older APIs don't send it. */
+  finalSale: z.boolean().optional(),
 });
 export type StockLookupItem = z.infer<typeof StockLookupItemSchema>;
 
@@ -487,12 +507,15 @@ export interface DeadStockRow {
 export interface SellThroughRow {
   productId: string;
   name: string;
+  /** Units sold in the period (sold items of exchanges included). */
   sold: number;
+  /** Units returned in the period. */
+  returned: number;
+  /** Units received in the period. */
   received: number;
   onHand: number;
-  /** sold ÷ (sold + on hand now), in basis points (10000 = 100%). Null when nothing to sell. */
+  /** (sold − returned) ÷ (sold − returned + on hand now), in basis points (10000 = 100%). Null when nothing to sell. */
   sellThroughBp: number | null;
-  netSalesCents: number;
 }
 
 /** Sell-through in basis points: units sold ÷ (units sold + units still on hand). */
