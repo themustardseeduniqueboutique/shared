@@ -99,7 +99,8 @@ const PromotionFields = z.object({
     .array(z.string().trim().min(1).max(40))
     .max(20)
     .default([])
-    .transform((tags) => [...new Map(tags.map((t) => [t.toLowerCase(), t])).values()]),
+    // Drop repeats, ignoring case (keeps the first spelling, like a customer's own tags).
+    .transform((tags) => tags.filter((t, i) => tags.findIndex((u) => u.toLowerCase() === t.toLowerCase()) === i)),
   /** Switched off promotions never apply, whatever their dates. */
   active: z.boolean().default(true),
 });

@@ -323,7 +323,7 @@ describe('promotions for tagged customers (CUS-06 / CUS-07)', () => {
   const line = { lineId: 'l1', variantId: 'v1', quantity: 1, unitPriceCents: 5000, productId: 'p1', categoryId: 'c-dresses', brandId: null, eligible: true };
 
   it('keeps each tag once (whatever the case) and matches without regard to case', () => {
-    expect(staff.customerTags).toEqual(['staff', 'Owner']);
+    expect(staff.customerTags).toEqual(['Staff', 'Owner']);
     expect(promotionForCustomer(staff, ['STAFF'])).toBe(true);
     expect(promotionForCustomer(staff, ['owner'])).toBe(true);
     expect(promotionForCustomer(staff, ['VIP'])).toBe(false);
