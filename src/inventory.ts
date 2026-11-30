@@ -99,6 +99,8 @@ export const StockLevelSchema = z.object({
   soldRecently: z.int().optional(),
   /** Days the stock on hand lasts at that pace; null = nothing sold in that time. See daysOfStockLeft. */
   daysLeft: z.int().min(0).nullable().optional(),
+  /** Doesn't track stock (a service or fee): only in lists that ask for such items (`includeUntracked`, e.g. label search); onHand means nothing then. */
+  nonStock: z.boolean().optional(),
 });
 export type StockLevel = z.infer<typeof StockLevelSchema>;
 
