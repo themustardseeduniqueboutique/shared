@@ -207,6 +207,8 @@ export type GiftCardTransfer = z.infer<typeof GiftCardTransferSchema>;
 /** Bring balances over from Erply (CSV in the back office). Idempotent by code: existing cards are skipped. */
 export const GiftCardImportSchema = z.object({
   dryRun: z.boolean().default(false),
+  /** Also bring over $0 cards, so an old card scanned later shows "Balance $0.00" instead of "unknown". */
+  includeEmpty: z.boolean().default(false),
   rows: z
     .array(
       z.object({

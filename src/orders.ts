@@ -69,6 +69,8 @@ export const OrderItemSchema = z.object({
   unitPriceCents: nonNegCents,
   taxClassId: id.nullable(),
   discount: DiscountSchema.nullable().default(null),
+  /** Set when the price differs from the catalog (a manager approved it at the register). */
+  priceReason: z.string().trim().max(200).nullable().default(null),
 });
 export type OrderItem = z.infer<typeof OrderItemSchema>;
 
