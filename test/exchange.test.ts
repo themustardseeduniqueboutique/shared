@@ -176,7 +176,9 @@ describe('exchange records', () => {
   it('a returned gift card line is rejected', () => {
     const x = exchange(5000, (t) => [cash(t)]);
     x.lines[1]!.giftCardCode = 'GC-1';
-    expect(verifySaleRecord(x).some((p) => p.startsWith('line r-o1: gift cards cannot be returned'))).toBe(true);
+    // Not a real gift card line (product variant, malformed code): refused. Gift card returns by
+    // receipt are covered in giftcards-orders.test.ts.
+    expect(verifySaleRecord(x).some((p) => p.startsWith('line r-o1: gift card'))).toBe(true);
   });
 });
 
