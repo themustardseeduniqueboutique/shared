@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TAX_EXEMPTION_SHORT_LABELS, taxExemptionLabel } from './tax-exempt.js';
 import { formatUsd } from './money.js';
 import type { SaleRecord } from './schemas.js';
 import { returnedLines, soldLines } from './exchange.js';
@@ -193,6 +194,8 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'customer.points', description: 'Points earned on this sale (when loyalty is on)' },
   { key: 'customer.balance', description: 'Points balance after this sale (when loyalty is on)' },
   { key: 'customer.credit', description: 'Store credit left (when store credit was used)' },
+  { key: 'taxExempt.certificate', description: 'Tax exemption certificate number (empty when tax was charged)' },
+  { key: 'taxExempt.type', description: 'Tax exemption type, e.g. "Resale" (empty when tax was charged)' },
 ];
 
 // ---------------------------------------------------------------- render output
@@ -338,7 +341,15 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'customer.points': opts.customer?.pointsEarned != null ? opts.customer.pointsEarned.toLocaleString('en-US') : '',
     'customer.balance': opts.customer?.pointsBalance != null ? opts.customer.pointsBalance.toLocaleString('en-US') : '',
     'customer.credit': opts.customer?.storeCreditCents != null ? formatUsd(opts.customer.storeCreditCents) : '',
+    'taxExempt.certificate': sale.taxExemption?.certificateNumber ?? '',
+    'taxExempt.type': sale.taxExemption ? TAX_EXEMPTION_SHORT_LABELS[sale.taxExemption.type] : '',
   };
+}
+
+/** A tender type this version doesn't know by name, e.g. 'house_account' -> "House account" (never "Cash"). */
+function tenderTypeLabel(type: string): string {
+  const words = type.replace(/_/g, ' ').trim();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : 'Payment';
 }
 
 /** Replaces {{placeholders}}; unknown ones become empty so a typo never breaks printing. */
@@ -442,6 +453,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         const cart = (sale.kind === 'exchange' ? soldLines(sale) : sale.lines).reduce((a, l) => a + l.cartDiscountCents, 0);
         if (block.showOrderDiscount && cart > 0) text(twoCol('Order discount', money(-cart), width));
         if (block.showTaxLines) for (const t of sale.taxes) text(twoCol(`${t.name} ${formatPpm(t.ratePpm)}`, money(t.taxCents), width));
+        // Always printed: the certificate is the store's record of why no tax was charged.
+        if (sale.taxExemption) text(`Tax exempt: ${taxExemptionLabel(sale.taxExemption)}`);
         const label =
           sale.kind === 'return'
             ? `REFUND ${block.totalLabel}`.trim()
@@ -456,7 +469,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
       case 'tenders':
         for (const t of sale.tenders) {
           const label =
-            t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? `Gift card${t.accountId ? ` ****${t.accountId.slice(-4)}` : ''}` : t.type === 'store_credit' ? 'Store credit' : t.type === 'points' ? 'Points' : t.type === 'deposit' ? 'Deposit applied' : t.type === 'online' ? 'Paid online' : 'Cash';
+            t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? `Gift card${t.accountId ? ` ****${t.accountId.slice(-4)}` : ''}` : t.type === 'store_credit' ? 'Store credit' : t.type === 'points' ? 'Points' : t.type === 'deposit' ? 'Deposit applied' : t.type === 'online' ? 'Paid online' : t.type === 'cash' ? 'Cash' : tenderTypeLabel(t.type);
           text(twoCol(label, formatUsd(t.amountCents), width));
           if (block.showAuthCode && t.type === 'card' && t.authCode) text(`  Auth ${t.authCode}`);
           if (block.showBalanceLeft && t.balanceAfterCents != null && (t.type === 'gift_card' || t.type === 'store_credit')) {

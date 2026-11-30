@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TaxExemptionSchema } from './tax-exempt.js';
 import { mulDivRound, type Cents } from './money.js';
 import type { SaleRecord } from './schemas.js';
 
@@ -135,6 +136,12 @@ export const CustomerSchema = z.object({
   lastVisitAt: isoDate.nullable(),
   createdAt: isoDate,
   updatedAt: isoDate,
+  /**
+   * Standing tax exemption (tax-exempt.ts), set only by a manager through
+   * PUT /v1/customers/:id/tax-exemption, never by an ordinary customer edit. Optional so older
+   * readers and writers keep working; missing = not exempt.
+   */
+  taxExemption: TaxExemptionSchema.nullable().optional(),
 });
 export type Customer = z.infer<typeof CustomerSchema>;
 
