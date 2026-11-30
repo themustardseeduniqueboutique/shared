@@ -20,6 +20,9 @@ import {
   type LoyaltySettings,
   earnsPoints,
   ORDER_PAYMENT_VARIANT_ID,
+  POINTS_NOT_FOR_ORDER_PAYMENTS,
+  paysTowardOrder,
+  pointsPaidTowardOrderCents,
 } from '../src/index.js';
 
 const on: LoyaltySettings = { ...DEFAULT_LOYALTY_SETTINGS, enabled: true };
@@ -178,6 +181,23 @@ describe('loyalty math', () => {
     expect(returnedNetByOriginal(refund).size).toBe(0);
     // A deposit sold together with an item earns on the item only.
     expect(soldNetCents(record({ lines: [line({ netCents: 2500 }), line({ variantId: ORDER_PAYMENT_VARIANT_ID, sku: 'DEPOSIT', netCents: 1100 })] }))).toBe(2500);
+  });
+
+  it("points can't pay toward a layaway or special order (deposit or payment); they can at pickup", () => {
+    const depositLine = line({ variantId: ORDER_PAYMENT_VARIANT_ID, sku: 'DEPOSIT', netCents: 1100, totalCents: 1100 });
+    expect(POINTS_NOT_FOR_ORDER_PAYMENTS).toBe('Points can be used when the order is picked up.');
+    expect(paysTowardOrder([{ variantId: ORDER_PAYMENT_VARIANT_ID }])).toBe(true);
+    expect(paysTowardOrder([{ variantId: 'v-dress' }])).toBe(false);
+    // A deposit paid partly with points: flagged by the amount paid with points.
+    const withPoints = record({ lines: [depositLine], tenders: [{ id: 't1', type: 'points', amountCents: 500, accountId: 'c1' }, { id: 't2', type: 'cash', amountCents: 600 }] });
+    expect(pointsPaidTowardOrderCents(withPoints)).toBe(500);
+    // Within the rule: a deposit paid in cash, and a pickup (the order's items) paid partly with points.
+    expect(pointsPaidTowardOrderCents(record({ lines: [depositLine], tenders: [{ id: 't1', type: 'cash', amountCents: 1100 }] }))).toBe(0);
+    const pickup = record({ lines: [line({ netCents: 4800 })], tenders: [{ id: 't1', type: 'deposit', amountCents: 1100, accountId: 'order-1' }, { id: 't2', type: 'points', amountCents: 500, accountId: 'c1' }] });
+    expect(pointsPaidTowardOrderCents(pickup)).toBe(0);
+    // A deposit given back as points (money going back, not paying) is not "paying with points".
+    const refund = record({ kind: 'return', originalSaleId: null, lines: [line({ variantId: ORDER_PAYMENT_VARIANT_ID, sku: 'DEPOSIT', netCents: 1100 })], tenders: [{ id: 't1', type: 'points', amountCents: -1100, accountId: 'c1' }] });
+    expect(pointsPaidTowardOrderCents(refund)).toBe(0);
   });
 
   it('reverses points proportionally and exactly over several returns', () => {

@@ -381,6 +381,28 @@ export function earnsPoints(line: Pick<SaleRecord['lines'][number], 'giftCardCod
   return !line.giftCardCode && line.variantId !== ORDER_PAYMENT_VARIANT_ID;
 }
 
+/**
+ * Store rule (2026-11-30): points can't pay a layaway or special order deposit (or a payment toward
+ * one); they can be used when the order is picked up. The register doesn't offer the Points
+ * payment while the sale holds a deposit line and shows this; the API flags (never refuses) a
+ * synced one, see pointsPaidTowardOrderCents.
+ */
+export const POINTS_NOT_FOR_ORDER_PAYMENTS = 'Points can be used when the order is picked up.';
+
+/** Does this sale (or cart) pay toward a layaway or special order (a deposit or payment line)? */
+export function paysTowardOrder(lines: readonly { variantId: string }[]): boolean {
+  return lines.some((l) => l.variantId === ORDER_PAYMENT_VARIANT_ID);
+}
+
+/**
+ * Cents paid with points on a transaction that pays toward an order (0 = the rule held). Points given
+ * back (a negative points payment, e.g. a deposit refunded as points) aren't paying with points.
+ */
+export function pointsPaidTowardOrderCents(sale: Pick<SaleRecord, 'lines' | 'tenders'>): Cents {
+  if (!paysTowardOrder(sale.lines)) return 0;
+  return sale.tenders.filter((t) => t.type === 'points' && t.amountCents > 0).reduce((a, t) => a + t.amountCents, 0);
+}
+
 /** Net of the lines sold on this transaction that earn points (no gift cards, no deposits). */
 export function soldNetCents(sale: Pick<SaleRecord, 'kind' | 'lines'>): Cents {
   return sale.lines.filter((l) => !isReturnedLine(sale, l) && earnsPoints(l)).reduce((a, l) => a + l.netCents, 0);

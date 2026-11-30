@@ -518,3 +518,26 @@ describe('"No discounts" items (PRO-09): a set price still applies, discount pro
     expect(run([...tops, { ...scarf, lineId: 'scarf2' }], [b2g1])).toEqual([]);
   });
 });
+
+describe('"No discounts" items (PRO-09): a set price still applies, discount promotions skip them', () => {
+  const today = '2026-11-30';
+  // Erply's Clearance price list imports as a sale-price promotion; its items are the "No discounts" ones.
+  const clearance = promo({ name: 'Clearance Final Sale', kind: 'sale_price', salePrices: [{ variantId: 'v-scarf', priceCents: 1900 }] }, 'p-clear');
+  const twenty = promo({ name: '20% off everything', kind: 'percent_off', percentBasisPoints: 2000, appliesTo: 'everything' }, 'p-20');
+  const b2g1 = promo({ name: 'Buy 2 get 1 free', kind: 'buy_get', buyQuantity: 2, getQuantity: 1, percentBasisPoints: 10_000, appliesTo: 'everything' }, 'p-b2g1');
+  const scarf = line({ lineId: 'scarf', variantId: 'v-scarf', unitPriceCents: 3200, noDiscounts: true });
+  const run = (lines: PromotionLine[], promotions: Promotion[]) => applyPromotions(lines, promotions, { today }).map((a) => [a.lineId, a.promotionId, a.discountCents]);
+
+  it('the scarf sells at its clearance price ($19.00 of $32.00) while marked No discounts', () => {
+    expect(run([scarf], [clearance, twenty])).toEqual([['scarf', 'p-clear', 1300]]);
+  });
+  it('a 20% promotion still skips it (and still applies to other items)', () => {
+    const dress = line({ lineId: 'dress', variantId: 'v-dress', unitPriceCents: 5000 });
+    expect(run([scarf, dress], [twenty])).toEqual([['dress', 'p-20', 1000]]);
+  });
+  it('it neither counts towards nor shares in a whole-sale deal', () => {
+    const tops = ['a', 'b'].map((id) => line({ lineId: id, variantId: `v-${id}`, unitPriceCents: 2000 }));
+    // Two tops and the scarf are three items, but the scarf doesn't count: no group of three.
+    expect(run([...tops, { ...scarf, lineId: 'scarf2' }], [b2g1])).toEqual([]);
+  });
+});
