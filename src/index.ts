@@ -10,3 +10,4 @@ export * from './receipt-html.js';
 export * from './cash.js';
 export * from './customers.js';
 export * from './inventory.js';
+export * from './catalog-import.js';
