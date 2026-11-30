@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { SaleRecord } from './schemas.js';
+import { lineSign } from './exchange.js';
 
 /**
  * Layaway and special orders (Erply wiki 1710 layaway prepayment, 1815 cancellation fee;
@@ -30,6 +31,13 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD');
 /** Pseudo variant id of a deposit/payment line (no catalog product). */
 export const ORDER_PAYMENT_VARIANT_ID = 'order-payment';
 export const ORDER_PAYMENT_SKU = 'DEPOSIT';
+/**
+ * Pseudo variant id of an order item that isn't in the catalog (a special order for something
+ * the store doesn't stock yet, or an order re-entered by hand at cutover). Sold at pickup at the
+ * price agreed on the order; inventory skips it.
+ */
+export const ORDER_ITEM_VARIANT_ID = 'order-item';
+export const ORDER_ITEM_SKU = 'SPECIAL';
 
 export const ORDER_TYPES = ['layaway', 'special_order'] as const;
 export type OrderType = (typeof ORDER_TYPES)[number];
@@ -61,6 +69,8 @@ export const OrderItemSchema = z.object({
   unitPriceCents: nonNegCents,
   taxClassId: id.nullable(),
   discount: DiscountSchema.nullable().default(null),
+  /** Set when the price differs from the catalog (a manager approved it at the register). */
+  priceReason: z.string().trim().max(200).nullable().default(null),
 });
 export type OrderItem = z.infer<typeof OrderItemSchema>;
 
@@ -80,11 +90,14 @@ export const OrderCreateSchema = z.object({
 });
 export type OrderCreate = z.infer<typeof OrderCreateSchema>;
 
-export const ORDER_PAYMENT_KINDS = ['payment', 'refund', 'applied'] as const;
+export const ORDER_PAYMENT_KINDS = ['payment', 'refund', 'applied', 'imported'] as const;
 
 export const OrderPaymentSchema = z.object({
   id: z.number().int(),
-  /** payment = deposit or later payment · refund = deposit given back · applied = used at pickup. */
+  /**
+   * payment = deposit or later payment · refund = deposit given back · applied = used at pickup ·
+   * imported = paid before cutover (in Erply), entered when the order was brought over.
+   */
   kind: z.enum(ORDER_PAYMENT_KINDS),
   amountCents: cents,
   saleId: z.string().nullable(),
@@ -116,7 +129,7 @@ export const OrderSchema = z.object({
   feeCents: cents,
   /** Still to pay before (or at) pickup. */
   balanceCents: cents,
-  /** Cancelled orders: deposit money still to give back. */
+  /** Closed orders (cancelled, or picked up for less than was paid): deposit money still to give back. */
   refundDueCents: cents,
   dueDate: day.nullable(),
   overdue: z.boolean(),
@@ -134,9 +147,39 @@ export const OrderDetailSchema = OrderSchema.extend({
   items: z.array(OrderItemSchema),
   cartDiscount: DiscountSchema.nullable(),
   cancelReason: z.string().nullable(),
+  /** Where an order brought over at cutover came from, e.g. "Erply PREPAYMENT 1234". */
+  reference: z.string().nullable(),
   payments: z.array(OrderPaymentSchema),
 });
 export type OrderDetail = z.infer<typeof OrderDetailSchema>;
+
+/**
+ * An open order brought over at cutover (Erply layaways and special orders still open), entered
+ * by hand in the back office or imported. `paidCents` was taken before cutover: it is recorded as
+ * an `imported` payment, not a sale (that money is already in the old system's books).
+ */
+export const OrderOpenSchema = z.object({
+  id: z.uuid(),
+  type: z.enum(ORDER_TYPES),
+  customerId: id.nullable().default(null),
+  customerName: z.string().trim().min(1).max(200),
+  customerPhone: z.string().trim().max(40).nullable().default(null),
+  customerEmail: z.string().trim().max(200).nullable().default(null),
+  items: z.array(OrderItemSchema).min(1).max(100),
+  dueDate: day.nullable().default(null),
+  notes: z.string().max(1000).nullable().default(null),
+  paidCents: nonNegCents,
+  /** Special orders: true when the item is already in the store. */
+  arrived: z.boolean().default(false),
+  reference: z.string().trim().max(100).nullable().default(null),
+});
+export type OrderOpen = z.infer<typeof OrderOpenSchema>;
+
+export const OrderImportSchema = z.object({
+  dryRun: z.boolean().default(false),
+  orders: z.array(OrderOpenSchema).min(1).max(500),
+});
+export type OrderImport = z.infer<typeof OrderImportSchema>;
 
 export const OrderSearchSchema = z.object({
   text: z.string().trim().max(100).optional(),
@@ -202,21 +245,23 @@ export function isOverdue(o: { status: OrderStatus; dueDate: string | null }, to
  * Shape checks for deposit lines and deposit tenders (part of verifySaleRecord).
  * A deposit line moves money onto an order: not taxable, never discounted, one per line.
  */
-export function verifyOrderPayments(sale: Pick<SaleRecord, 'lines' | 'tenders'>): string[] {
+export function verifyOrderPayments(sale: Pick<SaleRecord, 'kind' | 'lines' | 'tenders'>): string[] {
   const problems: string[] = [];
   for (const l of sale.lines) {
-    if (l.variantId !== ORDER_PAYMENT_VARIANT_ID) continue;
     const tag = `line ${l.lineId}`;
+    if (l.variantId === ORDER_ITEM_VARIANT_ID && !l.orderId) problems.push(`${tag}: a special-order item needs its orderId`);
+    if (l.variantId !== ORDER_PAYMENT_VARIANT_ID) continue;
     if (!l.orderId) problems.push(`${tag}: deposit line needs an orderId`);
     if (l.quantity !== 1) problems.push(`${tag}: deposit line quantity must be 1`);
     if (l.taxCents !== 0 || l.taxClassId !== null) problems.push(`${tag}: deposits are not taxable`);
     if (l.lineDiscountCents !== 0 || l.cartDiscountCents !== 0) problems.push(`${tag}: deposits cannot be discounted`);
+    if (lineSign(sale, l) < 0 && l.originalLineId !== null) problems.push(`${tag}: a deposit refund is made from the order, not by returning a receipt line`);
   }
   for (const t of sale.tenders) {
     if (t.type !== 'deposit') continue;
     if (!t.accountId) problems.push(`tender ${t.id}: deposit tender needs the order id in accountId`);
     if (t.amountCents < 0) problems.push(`tender ${t.id}: deposit tender cannot be negative (refund deposits with a return)`);
-    if (!sale.lines.some((l) => l.orderId === t.accountId && l.variantId !== ORDER_PAYMENT_VARIANT_ID)) {
+    if (!sale.lines.some((l) => l.orderId === t.accountId && l.variantId !== ORDER_PAYMENT_VARIANT_ID && lineSign(sale, l) > 0)) {
       problems.push(`tender ${t.id}: a deposit can only pay for that order's items`);
     }
   }

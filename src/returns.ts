@@ -227,7 +227,8 @@ export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPic
       originalLineId: ol.lineId,
       returned: true,
       originalSaleId: original.id,
-      giftCardCode: null,
+      // A gift card purchase comes back with its card code, so the API takes the value off that card.
+      giftCardCode: ol.giftCardCode,
       originalUnitPriceCents: null,
       orderId: ol.orderId,
       taxBreakdown: r.taxes,

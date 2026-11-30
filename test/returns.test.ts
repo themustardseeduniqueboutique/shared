@@ -171,6 +171,16 @@ describe('returned tax by rate (QC Q7)', () => {
     expect(verifySaleRecord(moved).some((p) => p.startsWith('tax rate state: lines\' tax'))).toBe(true);
   });
 
+  it('a gift card purchase comes back with its card code (so the API can take the value off the card)', () => {
+    const o = SaleRecordSchema.parse({
+      ...sale(15, [{ lineId: 'g', variantId: 'giftcard', quantity: 1, unitPriceCents: 2500, taxClassId: null }], [cash(2500)]),
+    });
+    o.lines[0]!.giftCardCode = 'GIFTCARD00000001';
+    const r = returnRecord(16, o, [{ originalLineId: 'g', quantity: 1 }]);
+    expect(r.lines[0]).toMatchObject({ variantId: 'giftcard', giftCardCode: 'GIFTCARD00000001', returned: true, totalCents: 2500 });
+    expect(verifySaleRecord(r)).toEqual([]);
+  });
+
   it('the receipt prints each returned item\'s reason', () => {
     const o = original();
     const r = returnRecord(14, o, [{ originalLineId: 'b', quantity: 1, reason: 'Defective or damaged' }]);
