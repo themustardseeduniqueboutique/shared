@@ -102,6 +102,14 @@ export function generateGiftCardCode(): string {
 export const GIFT_CARD_STATUSES = ['active', 'disabled'] as const;
 export type GiftCardStatus = (typeof GIFT_CARD_STATUSES)[number];
 
+/** plastic = a card in the customer's hand (sold at a register); digital = sold on the website and emailed. */
+export const GIFT_CARD_KINDS = ['plastic', 'digital'] as const;
+export type GiftCardKind = (typeof GIFT_CARD_KINDS)[number];
+
+/** Where a balance movement happened: a store register, the website, the back office, or an import. */
+export const GIFT_CARD_CHANNELS = ['store', 'online', 'back_office', 'import'] as const;
+export type GiftCardChannel = (typeof GIFT_CARD_CHANNELS)[number];
+
 /**
  * Ledger entry types:
  *  activate = first load from a register sale · reload = later load from a sale ·
@@ -119,6 +127,7 @@ export const GiftCardSchema = z.object({
   /** Never negative: a payment the card can't cover is refused. */
   balanceCents: nonNegCents,
   status: z.enum(GIFT_CARD_STATUSES),
+  kind: z.enum(GIFT_CARD_KINDS),
   customerId: id.nullable(),
   issuedAt: isoDate,
   expiresAt: isoDate.nullable(),
@@ -138,6 +147,8 @@ export const GiftCardLedgerEntrySchema = z.object({
   registerId: z.string().nullable(),
   staffUserId: z.string().nullable(),
   reason: z.string().nullable(),
+  /** null on entries recorded before channels existed. */
+  channel: z.enum(GIFT_CARD_CHANNELS).nullable(),
   at: isoDate,
 });
 export type GiftCardLedgerEntry = z.infer<typeof GiftCardLedgerEntrySchema>;
@@ -222,6 +233,8 @@ export const GiftCardImportSchema = z.object({
          * over customerId for imports (imported customers get new ids).
          */
         customerRef: z.string().trim().min(1).max(100).nullable().optional(),
+        /** New cards only: plastic (default) or digital (e.g. Erply's long-code e-gift cards). */
+        kind: z.enum(GIFT_CARD_KINDS).optional(),
       }),
     )
     .min(1)
@@ -233,12 +246,73 @@ export const GiftCardImportResultSchema = z.object({
   dryRun: z.boolean(),
   created: z.number().int(),
   totalCents: z.number().int(),
+  /** Cards brought over before whose old-system balance changed: the change was applied. */
+  updated: z.number().int(),
+  changeCents: z.number().int(),
   skipped: z.array(z.object({ row: z.number().int(), code: z.string(), reason: z.string() })),
   errors: z.array(z.object({ row: z.number().int(), code: z.string(), message: z.string() })),
   /** Imported, but something to look at (e.g. a customerRef that matched no customer: no customer linked). */
   warnings: z.array(z.object({ row: z.number().int(), code: z.string(), message: z.string() })),
 });
 export type GiftCardImportResult = z.infer<typeof GiftCardImportResultSchema>;
+
+// ---------- the website (Online Store register key) ----------
+//
+// Digital cards are sold and redeemed on the website. Each call is keyed by the UUID of the sale
+// record the website will push for that order (POST /v1/register/sales), so a retry never moves
+// money twice and the pushed order doesn't apply it again. See pos docs/woocommerce-integration.md.
+
+/** A web order sold a digital card (one per order line): the API makes the code and returns it. */
+export const WebGiftCardIssueSchema = z.object({
+  saleId: z.uuid(),
+  /** The gift card line of that sale record (its lineId). */
+  lineId: id,
+  amountCents: cents.refine((v) => v > 0 && v <= GIFT_CARD_MAX_LOAD_CENTS, 'must be more than $0 and at most $2,000'),
+  /** The buyer, when known: a customer id, or their ref in the old system ("erply:1234"). */
+  customerId: id.nullable().optional(),
+  customerRef: z.string().trim().min(1).max(100).nullable().optional(),
+});
+export type WebGiftCardIssue = z.infer<typeof WebGiftCardIssueSchema>;
+
+export const WebGiftCardIssueResponseSchema = z.object({
+  /** The whole code, for the website to email. The same code comes back on a retry for this sale and line. */
+  code: z.string(),
+  last4: z.string(),
+  balanceCents: nonNegCents,
+  kind: z.enum(GIFT_CARD_KINDS),
+  /** false when this sale line had already been issued (a retry). */
+  created: z.boolean(),
+});
+
+/** Pay part of a web order with a card, at checkout (the balance is taken at once, never below zero). */
+export const WebGiftCardRedeemSchema = z.object({
+  saleId: z.uuid(),
+  code: z.string().min(1).max(80),
+  amountCents: cents.refine((v) => v > 0, 'must be more than $0'),
+});
+export type WebGiftCardRedeem = z.infer<typeof WebGiftCardRedeemSchema>;
+
+/** Give back what a checkout took from a card when the order didn't go through. */
+export const WebGiftCardReleaseSchema = z.object({ saleId: z.uuid(), code: z.string().min(1).max(80) });
+export type WebGiftCardRelease = z.infer<typeof WebGiftCardReleaseSchema>;
+
+/** A web order refunded onto the card it was paid with (saleId = the refund's return record). */
+export const WebGiftCardRefundSchema = z.object({
+  saleId: z.uuid(),
+  code: z.string().min(1).max(80),
+  amountCents: cents.refine((v) => v > 0 && v <= GIFT_CARD_MAX_LOAD_CENTS * 5, 'must be more than $0'),
+});
+export type WebGiftCardRefund = z.infer<typeof WebGiftCardRefundSchema>;
+
+/** Redeem / release / refund answer: never the whole code. */
+export const WebGiftCardMovementResponseSchema = z.object({
+  last4: z.string(),
+  /** What this call moved (0 when it was a retry of one already done). */
+  amountCents: cents,
+  balanceCents: nonNegCents,
+  /** false for a retry of a call already done. */
+  applied: z.boolean(),
+});
 
 // ---------- rules shared by register and API ----------
 
