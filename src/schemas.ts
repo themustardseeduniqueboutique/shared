@@ -201,6 +201,8 @@ export const SaleLineSchema = z.object({
    * off as "Damaged (return)"). Missing or false = back to stock, as registers did before.
    */
   damaged: z.boolean().optional(),
+  /** The sales tax holiday that took this line's tax off (tax-holiday.ts); missing = none. */
+  taxHolidayId: id.nullable().optional(),
 });
 export type SaleLine = z.infer<typeof SaleLineSchema>;
 
