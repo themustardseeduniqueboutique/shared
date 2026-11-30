@@ -91,6 +91,13 @@ export const ProductSchema = z.object({
   finalSale: z.boolean().optional(),
   /** Earns no loyalty points (Erply `rewardPointsNotAllowed`). */
   noPoints: z.boolean().optional(),
+  /**
+   * The cashier enters the price at the sale (alterations, gift wrap, Erply's "MISC ITEM" and
+   * `cashierMustEnterPrice` items). See open-price.ts.
+   */
+  openPrice: z.boolean().optional(),
+  /** The most a cashier may enter for an open-price item (null = no limit). */
+  maxPriceCents: nonNegCents.nullable().optional(),
 });
 export type Product = z.infer<typeof ProductSchema>;
 
@@ -176,6 +183,8 @@ export const SaleLineSchema = z.object({
   promotionId: id.nullable().default(null),
   /** What the line discount is called on the receipt, e.g. the promotion's name (null = "Discount"). */
   discountLabel: z.string().max(60).nullable().default(null),
+  /** The cashier entered this line's price (an open-price item; see open-price.ts). */
+  priceEntered: z.boolean().optional(),
 });
 export type SaleLine = z.infer<typeof SaleLineSchema>;
 

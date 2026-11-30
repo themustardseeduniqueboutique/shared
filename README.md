@@ -17,6 +17,7 @@ Shared TypeScript code for the boutique POS system:
   out the way the API books them, for the receipt
 - `archive.ts`: Erply's sales history as read-only archived receipts (look-ups, past purchases,
   returns from Erply receipts)
+- `open-price.ts`: items whose price the cashier enters at the sale (alterations, gift wrap, misc.)
 
 ## Use from another repo
 
