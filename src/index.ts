@@ -20,3 +20,4 @@ export * from './catalog-import.js';
 export * from './promotions.js';
 export * from './receipt-documents.js';
 export * from './code128-auto.js';
+export * from './loyalty-receipt.js';
