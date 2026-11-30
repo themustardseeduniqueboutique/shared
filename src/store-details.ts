@@ -99,7 +99,8 @@ export const SaleFulfillmentInputSchema = z
       issue('pickedUpAt', 'only pickup orders have a picked-up time');
     }
     if (f.method === 'local_delivery' && f.trackingNumber) issue('trackingNumber', 'a local delivery has no tracking number');
-    if (f.shippedAt && f.deliveredAt && f.deliveredAt < f.shippedAt) issue('deliveredAt', 'delivered before it was shipped');
+    // Compared as instants: the strings may carry different offsets ("...T15:00:00-06:00" is after "...T20:00:00Z"; QC).
+    if (f.shippedAt && f.deliveredAt && Date.parse(f.deliveredAt) < Date.parse(f.shippedAt)) issue('deliveredAt', 'delivered before it was shipped');
   });
 export type SaleFulfillmentInput = z.input<typeof SaleFulfillmentInputSchema>;
 

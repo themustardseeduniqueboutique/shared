@@ -53,4 +53,10 @@ describe('web order delivery / pickup', () => {
     expect(SaleFulfillmentInputSchema.safeParse({ method: 'ship', shippedAt: '2026-11-30T18:00:00Z', deliveredAt: '2026-11-29T18:00:00Z' }).success).toBe(false);
     expect(SaleFulfillmentInputSchema.safeParse({ method: 'drone' }).success).toBe(false);
   });
+  it('compares times as instants, whatever offset each one is written with (QC)', () => {
+    // Delivered 21:00 UTC, shipped 20:00 UTC: fine, though "15:00" sorts before "20:00" as text.
+    expect(SaleFulfillmentInputSchema.safeParse({ method: 'ship', shippedAt: '2026-11-30T20:00:00Z', deliveredAt: '2026-11-30T15:00:00-06:00' }).success).toBe(true);
+    // Delivered 15:00 UTC, shipped 16:00 UTC (10:00 in Chicago): refused, though "15:00" sorts after "10:00".
+    expect(SaleFulfillmentInputSchema.safeParse({ method: 'ship', shippedAt: '2026-11-30T10:00:00-06:00', deliveredAt: '2026-11-30T15:00:00Z' }).success).toBe(false);
+  });
 });
