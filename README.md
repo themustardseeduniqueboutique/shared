@@ -15,6 +15,8 @@ Shared TypeScript code for the boutique POS system:
   where a refund goes (which payments funded the items, split per payment)
 - `loyalty-receipt.ts`: the points and store credit a transaction moves for its customer, worked
   out the way the API books them, for the receipt
+- `archive.ts`: Erply's sales history as read-only archived receipts (look-ups, past purchases,
+  returns from Erply receipts)
 
 ## Use from another repo
 
