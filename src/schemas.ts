@@ -150,8 +150,9 @@ export const SaleTaxSchema = z.object({
   taxRateId: id,
   name: z.string().max(100),
   ratePpm: z.int().min(0).max(1_000_000),
-  taxableCents: nonNegCents,
-  taxCents: nonNegCents,
+  /** >= 0 on sales and returns; a signed net (sold minus returned) on exchanges. */
+  taxableCents: cents,
+  taxCents: cents,
 });
 
 export const SaleTenderSchema = z.object({
@@ -167,13 +168,23 @@ export const SaleTenderSchema = z.object({
   last4: z.string().regex(/^\d{4}$/).nullable().default(null),
   /** Gift card / store credit account, when applicable. */
   accountId: id.nullable().default(null),
+  /**
+   * Card refunds by reference: the processorRef of the original card payment this refund
+   * goes back to, so refunds can never exceed what was charged on that card.
+   */
+  originalProcessorRef: z.string().max(100).nullable().default(null),
 });
 export type SaleTender = z.infer<typeof SaleTenderSchema>;
+
+/** See exchange.ts for what each kind holds and how its totals are signed. */
+export const SALE_KINDS = ['sale', 'return', 'exchange'] as const;
+export type SaleKind = (typeof SALE_KINDS)[number];
 
 export const SaleRecordSchema = z.object({
   /** UUID made by the register. Doubles as the idempotency key for sync. */
   id: z.uuid(),
-  kind: z.enum(['sale', 'return']),
+  /** 'sale' (items out), 'return' (items back), 'exchange' (both in one transaction). */
+  kind: z.enum(SALE_KINDS),
   registerId: id,
   receiptNumber: z.string().min(1).max(40),
   staffUserId: id,
@@ -182,12 +193,17 @@ export const SaleRecordSchema = z.object({
   completedAt: isoDate,
   lines: z.array(SaleLineSchema).min(1),
   taxes: z.array(SaleTaxSchema),
-  subtotalCents: nonNegCents,
-  discountTotalCents: nonNegCents,
-  taxTotalCents: nonNegCents,
-  /** Positive for a sale. For a return, the amount refunded (also positive); tenders are negative. */
-  totalCents: nonNegCents,
-  tenders: z.array(SaleTenderSchema).min(1),
+  /**
+   * Sale: all >= 0. Return: all >= 0 (the total is the amount refunded; tenders are negative).
+   * Exchange: SIGNED nets, sold minus returned (total > 0 = customer pays, < 0 = refund).
+   * `verifySaleRecord` enforces these rules; `signedTotalCents()` gives the money moved.
+   */
+  subtotalCents: cents,
+  discountTotalCents: cents,
+  taxTotalCents: cents,
+  totalCents: cents,
+  /** Sum to the signed total. Empty only when nothing is owed either way (e.g. an even swap). */
+  tenders: z.array(SaleTenderSchema),
   changeDueCents: nonNegCents,
   note: z.string().max(1000).nullable().default(null),
   /** The register day/shift (cash office) this transaction belongs to. */

@@ -1,6 +1,11 @@
 import { assertCents, assertNonNegativeCents, type Cents } from './money.js';
 
-export const TENDER_TYPES = ['cash', 'card', 'gift_card', 'store_credit'] as const;
+/**
+ * 'online' = paid on the website (WooCommerce checkout: card, PayPal, etc.). Only the Online
+ * Store register records it; a register can't refund it at the card terminal, so in-store
+ * returns of web orders go to store credit, cash or a gift card (or are refunded on the website).
+ */
+export const TENDER_TYPES = ['cash', 'card', 'gift_card', 'store_credit', 'points', 'deposit', 'online'] as const;
 export type TenderType = (typeof TENDER_TYPES)[number];
 
 export interface AppliedTender {

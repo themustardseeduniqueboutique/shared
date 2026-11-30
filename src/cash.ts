@@ -1,0 +1,469 @@
+import { z } from 'zod';
+import { formatUsd } from './money.js';
+import { TENDER_TYPES, type TenderType } from './tender.js';
+import type { SaleRecord } from './schemas.js';
+import { isReturnedLine } from './customers.js';
+import { wrap, type ReceiptLine } from './receipt.js';
+
+/**
+ * Cash office: opening and closing the register day ("shift"), cash in / cash out / drops
+ * to the safe, and the X (mid-day) and Z (closing) reports.
+ *
+ * Simpler than Erply (pos/docs/erply-reference.md §3–4):
+ *  - one count per register (no per-employee drawers);
+ *  - the opening float is pre-filled from the last close's "left in drawer";
+ *  - closing shows expected vs counted and the over/short at once; deposit = counted − left;
+ *  - counted numbers are never edited afterwards: a manager adds a note instead.
+ *
+ * The register records each step as a ShiftEvent (UUID = idempotency key, synced like
+ * sales). `summarizeShift` computes the X/Z report from the shift's transactions and
+ * events. The register and the API both use it, so their numbers can't disagree.
+ */
+
+const cents = z.int().refine(Number.isSafeInteger, 'must be a safe integer');
+const nonNegCents = cents.refine((v) => v >= 0, 'must not be negative');
+/** Ceiling for one count or movement ($1,000,000), so a typo can't post billions. */
+export const MAX_CASH_CENTS = 100_000_000;
+const cashAmount = nonNegCents.refine((v) => v <= MAX_CASH_CENTS, 'is too large');
+const id = z.string().min(1).max(64);
+const isoDate = z.iso.datetime({ offset: true });
+
+// ---------------------------------------------------------------- denominations
+
+/** US bills and coins, largest first. "$1" counts dollar bills and dollar coins together. */
+export const DENOMINATIONS = [
+  { key: '10000', cents: 10000, label: '$100' },
+  { key: '5000', cents: 5000, label: '$50' },
+  { key: '2000', cents: 2000, label: '$20' },
+  { key: '1000', cents: 1000, label: '$10' },
+  { key: '500', cents: 500, label: '$5' },
+  { key: '200', cents: 200, label: '$2' },
+  { key: '100', cents: 100, label: '$1' },
+  { key: '50', cents: 50, label: '50¢' },
+  { key: '25', cents: 25, label: '25¢' },
+  { key: '10', cents: 10, label: '10¢' },
+  { key: '5', cents: 5, label: '5¢' },
+  { key: '1', cents: 1, label: '1¢' },
+] as const;
+export type DenominationKey = (typeof DENOMINATIONS)[number]['key'];
+const DENOMINATION_KEYS = DENOMINATIONS.map((d) => d.key) as [DenominationKey, ...DenominationKey[]];
+
+/** How many of each bill/coin were counted, e.g. { "2000": 5, "25": 12 }. Optional everywhere. */
+export const DenominationCountsSchema = z.partialRecord(z.enum(DENOMINATION_KEYS), z.int().min(0).max(100_000));
+export type DenominationCounts = z.infer<typeof DenominationCountsSchema>;
+
+export function denominationTotal(counts: DenominationCounts): number {
+  let total = 0;
+  for (const d of DENOMINATIONS) total += d.cents * (counts[d.key] ?? 0);
+  return total;
+}
+
+// ---------------------------------------------------------------- cash movements
+
+export const CASH_MOVEMENT_KINDS = ['in', 'out', 'drop'] as const;
+export type CashMovementKind = (typeof CASH_MOVEMENT_KINDS)[number];
+export const CASH_MOVEMENT_LABELS: Record<CashMovementKind, string> = { in: 'Cash in', out: 'Cash out', drop: 'Drop to safe' };
+/** Reasons offered at the register; staff can also type their own. */
+export const CASH_MOVEMENT_REASONS: Record<CashMovementKind, readonly string[]> = {
+  in: ['Change from the bank', 'Float top-up'],
+  out: ['Supplies', 'Pay-out to a vendor', 'Petty cash', 'Bank run for change'],
+  drop: ['Too much cash in the drawer', 'Large bills to the safe'],
+};
+
+export const CashMovementSchema = z.object({
+  id: z.uuid(),
+  kind: z.enum(CASH_MOVEMENT_KINDS),
+  amountCents: cashAmount.refine((v) => v > 0, 'must be more than zero'),
+  reason: z.string().trim().min(1).max(200),
+  at: isoDate,
+  staffUserId: id,
+  /** Manager who approved it with their PIN (cashiers need one), else null. */
+  approvedBy: id.nullable().default(null),
+});
+export type CashMovement = z.infer<typeof CashMovementSchema>;
+
+// ---------------------------------------------------------------- X / Z report
+
+const TotalsSchema = z.object({
+  /** Transactions with at least one line of this kind (an exchange counts in both). */
+  count: z.int().min(0),
+  itemCount: z.int().min(0),
+  subtotalCents: nonNegCents,
+  discountCents: nonNegCents,
+  taxCents: nonNegCents,
+  totalCents: nonNegCents,
+});
+export type ShiftTotals = z.infer<typeof TotalsSchema>;
+
+export const ZReportSchema = z.object({
+  /** 'x' = mid-day check (the day stays open), 'z' = the closing report. */
+  type: z.enum(['x', 'z']),
+  shiftId: z.uuid(),
+  registerId: id,
+  openedAt: isoDate,
+  openedBy: id,
+  closedAt: isoDate.nullable(),
+  closedBy: id.nullable(),
+  generatedAt: isoDate,
+  transactionCount: z.int().min(0),
+  sales: TotalsSchema,
+  returns: TotalsSchema,
+  /** Sales minus returns. */
+  net: z.object({ subtotalCents: cents, discountCents: cents, taxCents: cents, totalCents: cents }),
+  /** Per payment type: money in (sales), money out (refunds), and the difference. */
+  tenders: z.array(z.object({ type: z.enum(TENDER_TYPES), count: z.int().min(0), inCents: nonNegCents, outCents: nonNegCents, netCents: cents })),
+  cash: z.object({
+    openingFloatCents: nonNegCents,
+    /** Cash taken for sales (change already excluded). */
+    salesCents: nonNegCents,
+    /** Cash paid back for returns. */
+    refundsCents: nonNegCents,
+    /** Change handed back (for information; already excluded from salesCents). */
+    changeGivenCents: nonNegCents,
+    inCents: nonNegCents,
+    outCents: nonNegCents,
+    dropsCents: nonNegCents,
+    /** float + sales − refunds + in − out − drops */
+    expectedCents: cents,
+    /** Null on an X report (nothing counted yet). */
+    countedCents: nonNegCents.nullable(),
+    /** counted − expected: positive = over, negative = short. */
+    overShortCents: cents.nullable(),
+    leftInDrawerCents: nonNegCents.nullable(),
+    /** counted − left in drawer: what goes to the bank. */
+    depositCents: nonNegCents.nullable(),
+  }),
+  movements: z.array(CashMovementSchema),
+  /** Times the drawer was opened without a sale. */
+  noSaleCount: z.int().min(0),
+  /** Voided sales. The register has no void feature yet (feature plan P2), so this stays 0 until it does. */
+  voidCount: z.int().min(0),
+});
+export type ZReport = z.infer<typeof ZReportSchema>;
+
+// ---------------------------------------------------------------- shift events (register -> API)
+
+const eventBase = {
+  /** UUID made by the register: the idempotency key for sync. */
+  id: z.uuid(),
+  shiftId: z.uuid(),
+  registerId: id,
+  /** Who was logged in at the register. */
+  staffUserId: id,
+  at: isoDate,
+};
+
+export const ShiftOpenEventSchema = z.object({
+  ...eventBase,
+  type: z.literal('open'),
+  /** Cash counted in the drawer at opening. */
+  openingFloatCents: cashAmount,
+  denominations: DenominationCountsSchema.nullable().default(null),
+  /** What the register pre-filled (the last close's "left in drawer"); null on a first day. */
+  suggestedFloatCents: nonNegCents.nullable().default(null),
+  note: z.string().max(500).nullable().default(null),
+});
+export type ShiftOpenEvent = z.infer<typeof ShiftOpenEventSchema>;
+
+export const CashMovementEventSchema = z.object({
+  ...eventBase,
+  type: z.literal('movement'),
+  kind: z.enum(CASH_MOVEMENT_KINDS),
+  amountCents: CashMovementSchema.shape.amountCents,
+  reason: CashMovementSchema.shape.reason,
+  approvedBy: id.nullable().default(null),
+});
+export type CashMovementEvent = z.infer<typeof CashMovementEventSchema>;
+
+export const NoSaleEventSchema = z.object({
+  ...eventBase,
+  type: z.literal('no_sale'),
+  reason: z.string().max(200).default(''),
+  approvedBy: id.nullable().default(null),
+});
+export type NoSaleEvent = z.infer<typeof NoSaleEventSchema>;
+
+export const ShiftCloseEventSchema = z.object({
+  ...eventBase,
+  type: z.literal('close'),
+  countedCashCents: cashAmount,
+  denominations: DenominationCountsSchema.nullable().default(null),
+  leftInDrawerCents: cashAmount,
+  depositCents: nonNegCents,
+  expectedCashCents: cents,
+  overShortCents: cents,
+  /** Manager who approved the close with their PIN (cashiers need one), else null. */
+  approvedBy: id.nullable().default(null),
+  note: z.string().max(1000).nullable().default(null),
+  /** The Z report as the register printed it. */
+  report: ZReportSchema,
+});
+export type ShiftCloseEvent = z.infer<typeof ShiftCloseEventSchema>;
+
+export const ShiftEventSchema = z.discriminatedUnion('type', [ShiftOpenEventSchema, CashMovementEventSchema, NoSaleEventSchema, ShiftCloseEventSchema]);
+export type ShiftEvent = z.infer<typeof ShiftEventSchema>;
+export type ShiftEventInput = z.input<typeof ShiftEventSchema>;
+
+export const SyncShiftEventsRequestSchema = z.object({ events: z.array(ShiftEventSchema).min(1).max(200) });
+export type SyncShiftEventsRequest = z.infer<typeof SyncShiftEventsRequestSchema>;
+
+export const SyncShiftEventsResponseSchema = z.object({
+  results: z.array(z.object({ id: z.uuid(), status: z.enum(['created', 'duplicate', 'rejected']), error: z.string().optional() })),
+});
+export type SyncShiftEventsResponse = z.infer<typeof SyncShiftEventsResponseSchema>;
+
+/** Manager note on a day closing (back office). Notes explain an over/short; numbers are never edited. */
+export const ShiftNoteInputSchema = z.object({ note: z.string().trim().max(1000) });
+
+// ---------------------------------------------------------------- math
+
+export interface ShiftSummaryInput {
+  type: 'x' | 'z';
+  shift: { id: string; registerId: string; openedAt: string; openedBy: string; openingFloatCents: number };
+  /** Every transaction recorded in this shift (sales, returns, exchanges). */
+  records: readonly SaleRecord[];
+  /** The shift's events; movements and no-sales are counted, open/close are ignored. */
+  events: readonly ShiftEvent[];
+  /** The closing count (Z report), or null/undefined for an X report. */
+  count?: { closedAt: string; closedBy: string; countedCents: number; leftInDrawerCents: number } | null;
+  generatedAt?: string;
+}
+
+const emptyTotals = (): ShiftTotals => ({ count: 0, itemCount: 0, subtotalCents: 0, discountCents: 0, taxCents: 0, totalCents: 0 });
+
+/**
+ * The X/Z report for a shift. Pure integer arithmetic over the records and events, so the
+ * register (from its local journal) and the API (from synced rows) get the same numbers.
+ */
+export function summarizeShift(input: ShiftSummaryInput): ZReport {
+  const sales = emptyTotals();
+  const returns = emptyTotals();
+  const tenders = new Map<TenderType, { type: TenderType; count: number; inCents: number; outCents: number; netCents: number }>();
+  let changeGiven = 0;
+
+  for (const r of input.records) {
+    let sold = false;
+    let ret = false;
+    for (const l of r.lines) {
+      const back = isReturnedLine(r, l);
+      const t = back ? returns : sales;
+      if (back) ret = true;
+      else sold = true;
+      t.itemCount += l.quantity;
+      t.subtotalCents += l.grossCents;
+      t.discountCents += l.lineDiscountCents + l.cartDiscountCents;
+      t.taxCents += l.taxCents;
+      t.totalCents += l.totalCents;
+    }
+    if (sold) sales.count++;
+    if (ret) returns.count++;
+    for (const tn of r.tenders) {
+      const row = tenders.get(tn.type) ?? { type: tn.type, count: 0, inCents: 0, outCents: 0, netCents: 0 };
+      row.count++;
+      if (tn.amountCents >= 0) row.inCents += tn.amountCents;
+      else row.outCents -= tn.amountCents;
+      row.netCents += tn.amountCents;
+      tenders.set(tn.type, row);
+    }
+    changeGiven += r.changeDueCents;
+  }
+
+  const movements: CashMovement[] = input.events
+    .filter((e): e is CashMovementEvent => e.type === 'movement')
+    .map((e) => ({ id: e.id, kind: e.kind, amountCents: e.amountCents, reason: e.reason, at: e.at, staffUserId: e.staffUserId, approvedBy: e.approvedBy }))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const moved = (k: CashMovementKind) => movements.filter((m) => m.kind === k).reduce((a, m) => a + m.amountCents, 0);
+  const cashTender = tenders.get('cash');
+  const cashSales = cashTender?.inCents ?? 0;
+  const cashRefunds = cashTender?.outCents ?? 0;
+  const inCents = moved('in');
+  const outCents = moved('out');
+  const dropsCents = moved('drop');
+  const expected = input.shift.openingFloatCents + cashSales - cashRefunds + inCents - outCents - dropsCents;
+  const count = input.count ?? null;
+
+  return {
+    type: input.type,
+    shiftId: input.shift.id,
+    registerId: input.shift.registerId,
+    openedAt: input.shift.openedAt,
+    openedBy: input.shift.openedBy,
+    closedAt: count?.closedAt ?? null,
+    closedBy: count?.closedBy ?? null,
+    generatedAt: input.generatedAt ?? new Date().toISOString(),
+    transactionCount: input.records.length,
+    sales,
+    returns,
+    net: {
+      subtotalCents: sales.subtotalCents - returns.subtotalCents,
+      discountCents: sales.discountCents - returns.discountCents,
+      taxCents: sales.taxCents - returns.taxCents,
+      totalCents: sales.totalCents - returns.totalCents,
+    },
+    tenders: TENDER_TYPES.filter((t) => tenders.has(t)).map((t) => tenders.get(t)!),
+    cash: {
+      openingFloatCents: input.shift.openingFloatCents,
+      salesCents: cashSales,
+      refundsCents: cashRefunds,
+      changeGivenCents: changeGiven,
+      inCents,
+      outCents,
+      dropsCents,
+      expectedCents: expected,
+      countedCents: count ? count.countedCents : null,
+      overShortCents: count ? count.countedCents - expected : null,
+      leftInDrawerCents: count ? count.leftInDrawerCents : null,
+      depositCents: count ? count.countedCents - count.leftInDrawerCents : null,
+    },
+    movements,
+    noSaleCount: input.events.filter((e) => e.type === 'no_sale').length,
+    voidCount: 0,
+  };
+}
+
+/** Checks that a report adds up (arithmetic only). An empty list means it is consistent. */
+export function verifyZReport(r: ZReport): string[] {
+  const p: string[] = [];
+  const c = r.cash;
+  const moved = (k: CashMovementKind) => r.movements.filter((m) => m.kind === k).reduce((a, m) => a + m.amountCents, 0);
+  if (c.inCents !== moved('in') || c.outCents !== moved('out') || c.dropsCents !== moved('drop')) p.push('cash movements do not match the list');
+  if (c.expectedCents !== c.openingFloatCents + c.salesCents - c.refundsCents + c.inCents - c.outCents - c.dropsCents) p.push('expected cash is wrong');
+  const cash = r.tenders.find((t) => t.type === 'cash');
+  if ((cash?.inCents ?? 0) !== c.salesCents || (cash?.outCents ?? 0) !== c.refundsCents) p.push('cash sales/refunds do not match the cash payments');
+  for (const t of r.tenders) if (t.netCents !== t.inCents - t.outCents) p.push(`${t.type} payments do not add up`);
+  if (r.net.totalCents !== r.sales.totalCents - r.returns.totalCents) p.push('net total is wrong');
+  if (r.type === 'z') {
+    if (c.countedCents === null || c.leftInDrawerCents === null || c.overShortCents === null || c.depositCents === null) p.push('a Z report needs the closing count');
+    else {
+      if (c.overShortCents !== c.countedCents - c.expectedCents) p.push('over/short is wrong');
+      if (c.leftInDrawerCents > c.countedCents) p.push('left in drawer is more than was counted');
+      if (c.depositCents !== c.countedCents - c.leftInDrawerCents) p.push('deposit is wrong');
+    }
+  }
+  return p;
+}
+
+/**
+ * Checks a shift event the way the API does before storing it (arithmetic and consistency,
+ * not policy). An empty list means it is consistent.
+ */
+export function verifyShiftEvent(e: ShiftEvent): string[] {
+  const p: string[] = [];
+  if (e.type === 'open' && e.denominations && denominationTotal(e.denominations) !== e.openingFloatCents) p.push('bill/coin count does not add up to the opening float');
+  if (e.type === 'close') {
+    if (e.leftInDrawerCents > e.countedCashCents) p.push('left in drawer is more than was counted');
+    if (e.depositCents !== e.countedCashCents - e.leftInDrawerCents) p.push('deposit != counted − left in drawer');
+    if (e.overShortCents !== e.countedCashCents - e.expectedCashCents) p.push('over/short != counted − expected');
+    if (e.denominations && denominationTotal(e.denominations) !== e.countedCashCents) p.push('bill/coin count does not add up to the counted cash');
+    const r = e.report;
+    if (r.type !== 'z' || r.shiftId !== e.shiftId || r.registerId !== e.registerId) p.push('report is not the Z report of this shift');
+    if (r.cash.expectedCents !== e.expectedCashCents || r.cash.countedCents !== e.countedCashCents || r.cash.leftInDrawerCents !== e.leftInDrawerCents) {
+      p.push('report numbers differ from the close');
+    }
+    p.push(...verifyZReport(r).map((x) => `report: ${x}`));
+  }
+  return p;
+}
+
+// ---------------------------------------------------------------- printing
+
+export interface ShiftReportOptions {
+  /** Characters per line (same as the receipt width setting). */
+  width?: number;
+  storeName?: string;
+  registerName?: string;
+  /** Staff names by id; unknown ids print as-is. */
+  names?: Record<string, string>;
+  timeZone?: string;
+  reprint?: boolean;
+}
+
+const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points' };
+export const tenderLabel = (type: string) => TENDER_LABELS[type] ?? type.replace(/_/g, ' ');
+
+function cols(left: string, right: string, width: number): string {
+  const room = width - right.length - 1;
+  const l = left.length > room ? left.slice(0, Math.max(0, room)) : left;
+  return l + ' '.repeat(Math.max(1, width - l.length - right.length)) + right;
+}
+
+/** The X/Z report as receipt lines, for the receipt printer and on-screen/HTML previews. */
+export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): ReceiptLine[] {
+  const w = opts.width ?? 42;
+  const tz = opts.timeZone ?? 'America/Chicago';
+  const name = (staffId: string | null) => (staffId ? (opts.names?.[staffId] ?? staffId) : '');
+  const when = (iso: string) => {
+    const d = new Date(iso);
+    return `${d.toLocaleDateString('en-US', { timeZone: tz, year: '2-digit', month: 'numeric', day: 'numeric' })} ${d.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' })}`;
+  };
+  const time = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' });
+  const out: ReceiptLine[] = [];
+  const text = (t: string, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) => out.push({ kind: 'text', text: t, ...extra });
+  const row = (l: string, v: string, bold = false) => text(cols(l, v, w), bold ? { bold: true } : {});
+  const rule = () => out.push({ kind: 'rule' });
+  const c = r.cash;
+
+  if (opts.storeName) text(opts.storeName, { align: 'center', bold: true });
+  text(r.type === 'z' ? 'Z REPORT - DAY CLOSE' : 'X REPORT - DAY STILL OPEN', { align: 'center', bold: true });
+  if (opts.reprint) text('*** REPRINT ***', { align: 'center' });
+  if (opts.registerName) row('Register', opts.registerName);
+  row('Opened', `${when(r.openedAt)} ${name(r.openedBy)}`.trim());
+  if (r.closedAt) row('Closed', `${when(r.closedAt)} ${name(r.closedBy)}`.trim());
+  else row('Printed', when(r.generatedAt));
+  rule();
+  row(`Sales (${r.sales.count})`, formatUsd(r.sales.totalCents), true);
+  row('  Before discounts', formatUsd(r.sales.subtotalCents));
+  row('  Discounts', formatUsd(-r.sales.discountCents));
+  row('  Tax', formatUsd(r.sales.taxCents));
+  row(`Returns (${r.returns.count})`, formatUsd(-r.returns.totalCents), true);
+  if (r.returns.count) row('  Tax refunded', formatUsd(-r.returns.taxCents));
+  row('NET SALES', formatUsd(r.net.totalCents), true);
+  row('  Net discounts', formatUsd(r.net.discountCents));
+  row('  Net tax', formatUsd(r.net.taxCents));
+  row('Transactions', String(r.transactionCount));
+  row('Items sold / returned', `${r.sales.itemCount} / ${r.returns.itemCount}`);
+  rule();
+  text('PAYMENTS', { bold: true });
+  if (!r.tenders.length) text('  None');
+  for (const t of r.tenders) {
+    row(`  ${tenderLabel(t.type)} (${t.count})`, formatUsd(t.netCents));
+    if (t.outCents) row('    refunded', formatUsd(-t.outCents));
+  }
+  rule();
+  text('CASH DRAWER', { bold: true });
+  row('  Opening float', formatUsd(c.openingFloatCents));
+  row('  + Cash sales', formatUsd(c.salesCents));
+  row('  - Cash refunds', formatUsd(-c.refundsCents));
+  row('  + Cash in', formatUsd(c.inCents));
+  row('  - Cash out', formatUsd(-c.outCents));
+  row('  - Drops to safe', formatUsd(-c.dropsCents));
+  row('  = Expected in drawer', formatUsd(c.expectedCents), true);
+  if (c.countedCents !== null) {
+    row('  Counted', formatUsd(c.countedCents), true);
+    const os = c.overShortCents ?? 0;
+    row(os === 0 ? '  Over/short' : os > 0 ? '  OVER' : '  SHORT', formatUsd(os), true);
+    row('  Left in drawer', formatUsd(c.leftInDrawerCents ?? 0));
+    row('  Deposit', formatUsd(c.depositCents ?? 0), true);
+  }
+  row('  Change given (info)', formatUsd(c.changeGivenCents));
+  if (r.movements.length) {
+    rule();
+    text('CASH IN / OUT', { bold: true });
+    for (const m of r.movements) {
+      const sign = m.kind === 'in' ? 1 : -1;
+      row(`  ${time(m.at)} ${CASH_MOVEMENT_LABELS[m.kind]}`, formatUsd(sign * m.amountCents));
+      for (const l of wrap(`${m.reason} (${name(m.staffUserId)}${m.approvedBy ? `, ok ${name(m.approvedBy)}` : ''})`, w - 4)) text(`    ${l}`);
+    }
+  }
+  rule();
+  row('No-sale drawer opens', String(r.noSaleCount));
+  row('Voids', String(r.voidCount));
+  if (r.type === 'z') {
+    out.push({ kind: 'feed', lines: 1 });
+    text('Counted by: ______________________');
+    out.push({ kind: 'feed', lines: 1 });
+    text('Manager:    ______________________');
+  }
+  out.push({ kind: 'feed', lines: 2 });
+  return out;
+}

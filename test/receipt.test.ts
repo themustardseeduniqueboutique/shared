@@ -159,3 +159,41 @@ describe('HTML preview', () => {
     expect(DEFAULT_RECEIPT_TEMPLATE.blocks.length).toBeGreaterThan(5);
   });
 });
+
+describe('gift receipts', () => {
+  it('lists the items without any price, keeps the barcode for returns', async () => {
+    const { buildReceipt: build, receiptToText: toText } = await import('../src/receipt.js');
+    const { priceCart } = await import('../src/pricing.js');
+    const { SaleRecordSchema } = await import('../src/schemas.js');
+    const priced = priceCart(
+      [
+        { lineId: 'l1', variantId: 'v1', quantity: 2, unitPriceCents: 2400, taxClassId: 'general' },
+        { lineId: 'l2', variantId: 'v2', quantity: 1, unitPriceCents: 5800, taxClassId: 'general', discount: { kind: 'percent', basisPoints: 1000 } },
+      ],
+      [{ id: 'state', name: 'Sales tax', ratePpm: 95_000, taxClassIds: ['general'] }],
+    );
+    const sale = SaleRecordSchema.parse({
+      id: '9f1d2b1e-6a59-4d55-9a49-6a2a2a1d9b11',
+      kind: 'sale',
+      registerId: 'reg-1',
+      receiptNumber: 'R1-000777',
+      staffUserId: 'u1',
+      completedAt: '2026-11-29T18:30:00.000Z',
+      lines: priced.lines.map((l) => ({ ...l, sku: `SKU-${l.variantId}`, description: l.variantId === 'v1' ? 'Silk scarf' : 'Linen dress' })),
+      taxes: priced.taxes,
+      ...priced.totals,
+      tenders: [{ id: 't1', type: 'cash', amountCents: priced.totals.totalCents }],
+      changeDueCents: 0,
+    });
+    const lines = build(sale, { name: 'The Mustard Seed', addressLines: ['Tahlequah, OK'] }, { width: 42, gift: true });
+    const text = toText(lines, 42);
+    expect(text).toContain('GIFT RECEIPT');
+    expect(text).toContain('2 x Silk scarf');
+    expect(text).toContain('Linen dress');
+    expect(text).not.toMatch(/\$|TOTAL|Subtotal|^Cash\s|discount/im);
+    expect(text).not.toMatch(/-{10}\n\s*\n?-{10}/); // no empty section where the totals were
+    expect(lines.some((l) => l.kind === 'barcode')).toBe(true);
+    // The normal receipt still has its prices.
+    expect(toText(build(sale, { name: 'The Mustard Seed', addressLines: [] }, { width: 42 }), 42)).toMatch(/\$/);
+  });
+});

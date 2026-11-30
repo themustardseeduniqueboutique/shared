@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { formatUsd } from './money.js';
 import type { SaleRecord } from './schemas.js';
+import { returnedLines, soldLines } from './exchange.js';
+import { IMAGE_DATA_URL_PATTERN, MAX_IMAGE_DATA_URL_CHARS } from './receipt-image.js';
 
 /**
  * Customizable receipts.
@@ -20,8 +22,11 @@ import type { SaleRecord } from './schemas.js';
 // ---------------------------------------------------------------- template schema
 
 const align = z.enum(['left', 'center', 'right']).default('left');
-/** Which receipts a block appears on. */
-const showOn = z.enum(['always', 'sales', 'returns', 'reprints', 'originals']).default('always');
+/**
+ * Which receipts a block appears on. 'sales' = sales and exchanges (the customer bought
+ * something), 'returns' = returns only, 'exchanges' = exchanges only.
+ */
+const showOn = z.enum(['always', 'sales', 'returns', 'exchanges', 'reprints', 'originals']).default('always');
 const base = { showOn, id: z.string().max(40).optional() };
 
 export const RasterImageSchema = z.object({
@@ -43,7 +48,18 @@ export const ReceiptBlockSchema = z.discriminatedUnion('type', [
     bold: z.boolean().default(false),
     size: z.enum(['normal', 'large', 'wide', 'tall']).default('normal'),
   }),
-  z.object({ ...base, type: z.literal('image'), image: RasterImageSchema, dataUrl: z.string().max(400_000).optional(), align: align.default('center') }),
+  z.object({
+    ...base,
+    type: z.literal('image'),
+    image: RasterImageSchema,
+    /** Preview picture only (printers use `image`): an embedded PNG/JPEG/GIF/WebP/BMP, never a URL (QC Q12). */
+    dataUrl: z
+      .string()
+      .max(MAX_IMAGE_DATA_URL_CHARS)
+      .regex(IMAGE_DATA_URL_PATTERN, 'The preview picture must be an embedded PNG, JPEG, GIF, WebP or BMP image.')
+      .optional(),
+    align: align.default('center'),
+  }),
   z.object({ ...base, type: z.literal('rule'), char: z.enum(['-', '=', '*', '.', '_']).default('-') }),
   z.object({ ...base, type: z.literal('feed'), lines: z.int().min(1).max(6).default(1) }),
   z.object({
@@ -60,6 +76,9 @@ export const ReceiptBlockSchema = z.discriminatedUnion('type', [
     showOrderDiscount: z.boolean().default(true),
     showTaxLines: z.boolean().default(true),
     totalLabel: z.string().max(30).default('TOTAL'),
+    /** Exchanges: label when the customer pays the difference / when the store refunds it. */
+    dueLabel: z.string().min(1).max(30).default('AMOUNT DUE'),
+    refundLabel: z.string().min(1).max(30).default('REFUND'),
   }),
   z.object({ ...base, type: z.literal('tenders'), showAuthCode: z.boolean().default(true), showChange: z.boolean().default(true) }),
   z.object({
@@ -114,6 +133,7 @@ export const DEFAULT_RECEIPT_TEMPLATE: ReceiptTemplate = ReceiptTemplateSchema.p
     { type: 'feed', lines: 1 },
     { type: 'text', text: '*** REPRINT ***', align: 'center', bold: true, showOn: 'reprints' },
     { type: 'text', text: 'RETURN', align: 'center', bold: true, size: 'large', showOn: 'returns' },
+    { type: 'text', text: 'EXCHANGE', align: 'center', bold: true, size: 'large', showOn: 'exchanges' },
     { type: 'table', columns: [{ width: 0 }, { width: 0, align: 'right' }], rows: [['Receipt {{receipt.number}}', '{{date}} {{time}}']] },
     { type: 'text', text: 'Cashier: {{cashier}}' },
     { type: 'rule' },
@@ -138,7 +158,7 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'store.phone', description: 'Store phone' },
   { key: 'store.footer', description: 'Footer text from register settings' },
   { key: 'receipt.number', description: 'Receipt number, e.g. R1-000042' },
-  { key: 'receipt.type', description: '"Sale" or "Return"' },
+  { key: 'receipt.type', description: '"Sale", "Return" or "Exchange"' },
   { key: 'date', description: 'Date, e.g. 11/30/26' },
   { key: 'time', description: 'Time, e.g. 2:15 PM' },
   { key: 'cashier', description: 'Cashier name' },
@@ -177,6 +197,11 @@ export interface ReceiptOptions {
   timeZone?: string;
   reprint?: boolean;
   template?: ReceiptTemplate;
+  /**
+   * Gift receipt: the items without prices (no totals, payments or discounts, money placeholders
+   * blank), headed GIFT RECEIPT. The receipt barcode stays so the gift can be returned.
+   */
+  gift?: boolean;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -241,7 +266,14 @@ export function layoutTable(rows: string[][], columns: { width: number; align: A
   return rows.map((r) => columns.map((c, i) => padCell(r[i] ?? '', widths[i]!, c.align)).join(' ').trimEnd());
 }
 
+/** Discounts on the items sold (what the customer saved today) and on the items returned. */
+function discountSplit(sale: SaleRecord): { sold: number; returned: number } {
+  const d = (ls: SaleRecord['lines']) => ls.reduce((a, l) => a + l.lineDiscountCents + l.cartDiscountCents, 0);
+  return { sold: d(soldLines(sale)), returned: d(returnedLines(sale)) };
+}
+
 function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOptions): Record<string, string> {
+  // Returns store positive totals (amounts refunded); exchanges store signed nets.
   const sign = sale.kind === 'return' ? -1 : 1;
   const tz = opts.timeZone ?? 'America/Chicago';
   const at = new Date(sale.completedAt);
@@ -251,14 +283,14 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'store.phone': store.phone ?? '',
     'store.footer': (store.footerLines ?? []).join('\n'),
     'receipt.number': sale.receiptNumber,
-    'receipt.type': sale.kind === 'return' ? 'Return' : 'Sale',
+    'receipt.type': sale.kind === 'return' ? 'Return' : sale.kind === 'exchange' ? 'Exchange' : 'Sale',
     date: at.toLocaleDateString('en-US', { timeZone: tz, year: '2-digit', month: 'numeric', day: 'numeric' }),
     time: at.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }),
     cashier: opts.staffName ?? '',
     register: opts.registerName ?? '',
     'items.count': String(sale.lines.reduce((a, l) => a + l.quantity, 0)),
     'totals.subtotal': formatUsd(sale.subtotalCents * sign),
-    'totals.discounts': formatUsd(sale.discountTotalCents),
+    'totals.discounts': formatUsd(sale.kind === 'exchange' ? discountSplit(sale).sold : sale.discountTotalCents),
     'totals.tax': formatUsd(sale.taxTotalCents * sign),
     'totals.total': formatUsd(sale.totalCents * sign),
     change: formatUsd(sale.changeDueCents),
@@ -274,9 +306,11 @@ export function fillPlaceholders(text: string, values: Record<string, string>): 
 function visible(block: ReceiptBlock, sale: SaleRecord, reprint: boolean): boolean {
   switch (block.showOn) {
     case 'sales':
-      return sale.kind === 'sale';
+      return sale.kind === 'sale' || sale.kind === 'exchange';
     case 'returns':
       return sale.kind === 'return';
+    case 'exchanges':
+      return sale.kind === 'exchange';
     case 'reprints':
       return reprint;
     case 'originals':
@@ -293,12 +327,17 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
   const reprint = !!opts.reprint;
   const sign = sale.kind === 'return' ? -1 : 1;
   const money = (c: number) => formatUsd(c * sign);
+  const gift = !!opts.gift;
   const values = placeholderValues(sale, store, opts);
+  // A gift receipt must not show any price, including through custom text/table placeholders.
+  if (gift) for (const k of ['totals.subtotal', 'totals.discounts', 'totals.tax', 'totals.total', 'change']) values[k] = '';
   const out: ReceiptLine[] = [];
   const text = (t: string, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) => out.push({ kind: 'text', text: t, ...extra });
+  if (gift) text('GIFT RECEIPT', { align: 'center', bold: true, size: 'large' });
 
   for (const block of template.blocks) {
     if (!visible(block, sale, reprint)) continue;
+    if (gift && (block.type === 'totals' || block.type === 'tenders' || block.type === 'discountTotal')) continue;
     switch (block.type) {
       case 'text': {
         const filled = fillPlaceholders(block.text, values);
@@ -311,43 +350,86 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
       case 'image':
         out.push({ kind: 'image', image: block.image, dataUrl: block.dataUrl, align: block.align });
         break;
-      case 'rule':
+      case 'rule': {
+        // On a gift receipt, skipped money blocks would leave two rules with nothing between them.
+        const last = [...out].reverse().find((l) => l.kind !== 'feed');
+        if (gift && last?.kind === 'rule') {
+          while (out.length && out[out.length - 1]!.kind === 'feed') out.pop();
+          break;
+        }
         out.push({ kind: 'rule', char: block.char });
         break;
+      }
       case 'feed':
         out.push({ kind: 'feed', lines: block.lines });
         break;
-      case 'items':
-        for (const l of sale.lines) {
-          text(twoCol(l.description, money(l.grossCents), width));
+      case 'items': {
+        if (gift) {
+          // What the gift is, never what it cost. (An exchange's returned items aren't part of the gift.)
+          for (const l of sale.kind === 'exchange' ? soldLines(sale) : sale.lines) {
+            text(l.quantity > 1 ? `${l.quantity} x ${l.description}` : l.description);
+            if (block.showSku) text(`  ${l.sku}`);
+          }
+          break;
+        }
+        const item = (l: SaleRecord['lines'][number], s: 1 | -1) => {
+          const m = (c: number) => formatUsd(c * s);
+          text(twoCol(l.description, m(l.grossCents), width));
           if (block.showQuantityLine && l.quantity > 1) text(`  ${l.quantity} @ ${formatUsd(l.unitPriceCents)}`);
-          if (block.showLineDiscounts && l.lineDiscountCents > 0) text(twoCol('  Discount', money(-l.lineDiscountCents), width));
+          if (block.showLineDiscounts && l.lineDiscountCents > 0) text(twoCol('  Discount', m(-l.lineDiscountCents), width));
           if (block.showSku) text(`  ${l.sku}`);
+        };
+        if (sale.kind === 'exchange') {
+          // Two sections: what the customer takes home, then what came back (negative).
+          text('Purchased', { bold: true });
+          for (const l of soldLines(sale)) item(l, 1);
+          text('Returned', { bold: true });
+          for (const l of returnedLines(sale)) item(l, -1);
+        } else {
+          for (const l of sale.lines) item(l, sign);
         }
         break;
+      }
       case 'totals': {
         if (block.showSubtotal) text(twoCol('Subtotal', money(sale.subtotalCents), width));
-        const cart = sale.lines.reduce((a, l) => a + l.cartDiscountCents, 0);
+        // Exchanges show the order discount on today's purchases (returned lines are net already).
+        const cart = (sale.kind === 'exchange' ? soldLines(sale) : sale.lines).reduce((a, l) => a + l.cartDiscountCents, 0);
         if (block.showOrderDiscount && cart > 0) text(twoCol('Order discount', money(-cart), width));
         if (block.showTaxLines) for (const t of sale.taxes) text(twoCol(`${t.name} ${formatPpm(t.ratePpm)}`, money(t.taxCents), width));
-        const label = sale.kind === 'return' ? `REFUND ${block.totalLabel}`.trim() : block.totalLabel;
+        const label =
+          sale.kind === 'return'
+            ? `REFUND ${block.totalLabel}`.trim()
+            : sale.kind === 'exchange'
+              ? sale.totalCents >= 0
+                ? block.dueLabel
+                : block.refundLabel
+              : block.totalLabel;
         text(twoCol(label, money(sale.totalCents), width), { bold: true });
         break;
       }
       case 'tenders':
         for (const t of sale.tenders) {
           const label =
-            t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? 'Gift card' : t.type === 'store_credit' ? 'Store credit' : 'Cash';
+            t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? `Gift card${t.accountId ? ` ****${t.accountId.slice(-4)}` : ''}` : t.type === 'store_credit' ? 'Store credit' : t.type === 'points' ? 'Points' : t.type === 'deposit' ? 'Deposit applied' : t.type === 'online' ? 'Paid online' : 'Cash';
           text(twoCol(label, formatUsd(t.amountCents), width));
           if (block.showAuthCode && t.type === 'card' && t.authCode) text(`  Auth ${t.authCode}`);
         }
+        if (!sale.tenders.length) text('No payment due');
         if (block.showChange && sale.changeDueCents > 0) text(twoCol('Change', formatUsd(sale.changeDueCents), width));
         break;
-      case 'discountTotal':
+      case 'discountTotal': {
         // Printed whenever a discount was given (and, if the store chooses, even when zero).
+        // Exchanges: the discount on today's purchases, plus discounts taken back on returned items.
+        if (sale.kind === 'exchange') {
+          const d = discountSplit(sale);
+          if (!(block.hideWhenZero && d.sold === 0)) text(twoCol(block.label, formatUsd(d.sold), width), { bold: block.bold });
+          if (d.returned > 0) text(twoCol(block.returnLabel, formatUsd(d.returned), width), { bold: block.bold });
+          break;
+        }
         if (block.hideWhenZero && sale.discountTotalCents === 0) break;
         text(twoCol(sale.kind === 'return' ? block.returnLabel : block.label, formatUsd(sale.discountTotalCents), width), { bold: block.bold });
         break;
+      }
       case 'table': {
         const rows = block.rows.map((r) => r.map((c) => fillPlaceholders(c, values)));
         const lines = layoutTable(rows, block.columns, width);

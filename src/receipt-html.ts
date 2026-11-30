@@ -1,6 +1,7 @@
 import qrcode from 'qrcode-generator';
 import { charsFor, type Align, type RasterImage, type ReceiptLine } from './receipt.js';
 import { code128Svg, escapeXml } from './code128.js';
+import { isImageDataUrl } from './receipt-image.js';
 
 /**
  * Renders receipt lines as a self-contained HTML fragment that looks like the thermal
@@ -49,7 +50,8 @@ export function receiptToHtml(lines: readonly ReceiptLine[], width = 42, dotsPer
         case 'feed':
           return '<div class="r-line">&nbsp;</div>'.repeat(l.lines);
         case 'image': {
-          const src = l.dataUrl ?? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rasterToSvg(l.image))}`;
+          // Only an embedded raster picture is used as-is (QC Q12); anything else falls back to the raster itself.
+          const src = isImageDataUrl(l.dataUrl) ? l.dataUrl : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rasterToSvg(l.image))}`;
           return `<div class="r-block" style="text-align:${alignCss(l.align)}"><img alt="" src="${escapeXml(src)}" style="width:${px(l.image.width)};image-rendering:pixelated"></div>`;
         }
         case 'barcode': {
