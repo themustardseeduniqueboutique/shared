@@ -272,6 +272,14 @@ export function promotionsInPlay(promotions: readonly Promotion[], today: string
   return promotions.filter((p) => promotionRunsOn(p, today) && (p.trigger === 'automatic' || chosen.has(p.id)) && promotionForCustomer(p, customerTags));
 }
 
+/**
+ * Catalog pull feature (POST /v1/register/catalog, `features`): the client checks a promotion's
+ * `customerTags` itself. A client that does not say so (an older register, or a website that
+ * cannot tell who the customer is) gets promotions for tagged customers switched off, so a staff
+ * discount never applies to everyone.
+ */
+export const CUSTOMER_TAGS_FEATURE = 'customer_tags';
+
 /** Whether a promotion limited to tagged customers (customerTags) applies to a customer with these tags. */
 export function promotionForCustomer(p: Pick<Promotion, 'customerTags'>, customerTags: readonly string[]): boolean {
   const wanted = p.customerTags ?? [];
