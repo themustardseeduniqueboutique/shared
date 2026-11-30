@@ -3,8 +3,12 @@ import { priceCart, type TaxRate } from '../src/pricing.js';
 import { SaleRecordSchema, type SaleRecord } from '../src/schemas.js';
 import { applyCash } from '../src/tender.js';
 import { receiptToText } from '../src/receipt.js';
+import { GIFT_CARD_VARIANT_ID } from '../src/giftcards.js';
+import { ORDER_PAYMENT_VARIANT_ID } from '../src/orders.js';
 import {
   DenominationCountsSchema,
+  ZReportSchema,
+  shiftLineCategory,
   ShiftEventSchema,
   denominationTotal,
   shiftReportLines,
@@ -138,6 +142,40 @@ describe('summarizeShift', () => {
     expect(ShiftEventSchema.safeParse({ ...base(2, '2026-11-30T15:00:00.000Z'), type: 'movement', kind: 'out', amountCents: 0, reason: 'x' }).success).toBe(false);
     expect(ShiftEventSchema.safeParse({ ...base(2, '2026-11-30T15:00:00.000Z'), type: 'movement', kind: 'out', amountCents: 100, reason: '  ' }).success).toBe(false);
     expect(ShiftEventSchema.safeParse({ ...base(2, '2026-11-30T15:00:00.000Z'), type: 'open', openingFloatCents: 1.5 }).success).toBe(false);
+  });
+
+  it('lists gift cards sold and order deposits apart from sales, but counts their cash', () => {
+    const base0 = sale(6, [{ type: 'cash', amountCents: 2500 + 1000 }]);
+    const line = base0.lines[0]!;
+    const gift = { ...line, lineId: 'g1', variantId: GIFT_CARD_VARIANT_ID, sku: 'GIFTCARD', description: 'Gift card', quantity: 1, unitPriceCents: 2500, taxClassId: null, grossCents: 2500, lineDiscountCents: 0, cartDiscountCents: 0, netCents: 2500, taxCents: 0, totalCents: 2500, giftCardCode: 'ABCDEF123456' };
+    const dep = { ...line, lineId: 'd1', variantId: ORDER_PAYMENT_VARIANT_ID, sku: 'DEPOSIT', description: 'Layaway deposit', quantity: 1, unitPriceCents: 1000, taxClassId: null, grossCents: 1000, lineDiscountCents: 0, cartDiscountCents: 0, netCents: 1000, taxCents: 0, totalCents: 1000, orderId: 'o1' };
+    const mixed = { ...base0, lines: [gift, dep], taxes: [], subtotalCents: 3500, taxTotalCents: 0, totalCents: 3500 };
+    const cancel = { ...cashReturn(7, s1), lines: [{ ...dep, lineId: 'd2', originalLineId: 'd1' }], tenders: [{ ...cashReturn(7, s1).tenders[0]!, amountCents: -400 }] };
+    expect(shiftLineCategory(gift)).toBe('gift_card');
+    expect(shiftLineCategory(dep)).toBe('deposit');
+    expect(shiftLineCategory(line)).toBe('merchandise');
+    const x = summarizeShift({ type: 'x', shift, records: [s1, mixed, cancel], events: [] });
+    expect(x.sales).toMatchObject({ count: 1, totalCents: 5208 });
+    expect(x.returns.count).toBe(0);
+    expect(x.giftCards).toEqual({ count: 1, soldCents: 2500, refundedCents: 0 });
+    expect(x.deposits).toEqual({ count: 1, takenCents: 1000, refundedCents: 1000 });
+    expect(x.net.totalCents).toBe(5208);
+    // Cash: float 200 + 52.08 + 35.00 − 4.00 = 283.08
+    expect(x.cash.expectedCents).toBe(20000 + 5208 + 3500 - 400);
+    expect(verifyZReport(x)).toEqual([]);
+    const text = receiptToText(shiftReportLines(x), 42);
+    expect(text).toMatch(/Gift cards sold \(1\)\s+\$25\.00/);
+    expect(text).toMatch(/Deposits taken \(1\)\s+\$10\.00/);
+    expect(text).toContain('(gift cards and deposits are not sales)');
+  });
+
+  it('accepts Z reports from registers that predate gift card and deposit lines', () => {
+    const z = summarizeShift({ type: 'z', shift, records: [s1], events, count: { closedAt: '2026-11-30T23:00:00.000Z', closedBy: 'm1', countedCents: 15300, leftInDrawerCents: 10000 } });
+    const { giftCards: _g, deposits: _d, ...older } = z;
+    const parsed = ZReportSchema.parse(older);
+    expect(parsed.giftCards).toEqual({ count: 0, soldCents: 0, refundedCents: 0 });
+    expect(parsed.deposits).toEqual({ count: 0, takenCents: 0, refundedCents: 0 });
+    expect(verifyZReport(parsed)).toEqual([]);
   });
 
   it('prints a readable Z report', () => {
