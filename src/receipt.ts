@@ -385,7 +385,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
       case 'tenders':
         for (const t of sale.tenders) {
           const label =
-            t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? `Gift card${t.accountId ? ` ****${t.accountId.slice(-4)}` : ''}` : t.type === 'store_credit' ? 'Store credit' : t.type === 'points' ? 'Points' : t.type === 'deposit' ? 'Deposit applied' : 'Cash';
+            t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? `Gift card${t.accountId ? ` ****${t.accountId.slice(-4)}` : ''}` : t.type === 'store_credit' ? 'Store credit' : t.type === 'points' ? 'Points' : t.type === 'deposit' ? 'Deposit applied' : t.type === 'online' ? 'Paid online' : 'Cash';
           text(twoCol(label, formatUsd(t.amountCents), width));
           if (block.showAuthCode && t.type === 'card' && t.authCode) text(`  Auth ${t.authCode}`);
         }
