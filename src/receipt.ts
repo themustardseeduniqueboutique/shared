@@ -99,6 +99,16 @@ export const ReceiptBlockSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     ...base,
+    type: z.literal('customer'),
+    /** Printed before the customer's name ("Customer: Jordan Smith"); empty = the name alone. */
+    label: z.string().max(30).default('Customer'),
+    /** Points earned on this sale and the balance after it (only when loyalty is on). */
+    showPoints: z.boolean().default(true),
+    /** Store credit left (only when store credit was used on this sale). */
+    showStoreCredit: z.boolean().default(true),
+  }),
+  z.object({
+    ...base,
     type: z.literal('table'),
     /** Column widths in characters (0 = share the remaining width) and alignment. */
     columns: z.array(z.object({ width: z.int().min(0).max(56).default(0), align })).min(1).max(6),
@@ -151,6 +161,8 @@ export const DEFAULT_RECEIPT_TEMPLATE: ReceiptTemplate = ReceiptTemplateSchema.p
     { type: 'tenders' },
     { type: 'rule' },
     { type: 'discountTotal' },
+    // Prints only when a customer is attached to the sale.
+    { type: 'customer' },
     { type: 'feed', lines: 1 },
     { type: 'text', text: '{{store.footer}}', align: 'center' },
     { type: 'barcode', showOn: 'originals' },
@@ -177,6 +189,10 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'totals.total', description: 'Total' },
   { key: 'change', description: 'Cash change given' },
   { key: 'note', description: 'Sale note / return reason' },
+  { key: 'customer.name', description: 'Customer name (empty when no customer is attached)' },
+  { key: 'customer.points', description: 'Points earned on this sale (when loyalty is on)' },
+  { key: 'customer.balance', description: 'Points balance after this sale (when loyalty is on)' },
+  { key: 'customer.credit', description: 'Store credit left (when store credit was used)' },
 ];
 
 // ---------------------------------------------------------------- render output
@@ -197,10 +213,26 @@ export interface StoreInfo {
   footerLines?: string[];
 }
 
+/**
+ * The customer attached to the sale, passed by the register at print time (not part of the sale
+ * record). Points values only when loyalty is on; store credit only when it was used on this sale.
+ */
+export interface ReceiptCustomer {
+  name: string;
+  /** Loyalty points earned on this sale (negative = taken back on a return). */
+  pointsEarned?: number | null;
+  /** Points balance after this sale. */
+  pointsBalance?: number | null;
+  /** Store credit left after this sale. */
+  storeCreditCents?: number | null;
+}
+
 export interface ReceiptOptions {
   width?: number;
   staffName?: string;
   registerName?: string;
+  /** The customer attached to the sale; the Customer block and customer.* placeholders print nothing without it. */
+  customer?: ReceiptCustomer | null;
   timeZone?: string;
   reprint?: boolean;
   template?: ReceiptTemplate;
@@ -302,6 +334,10 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'totals.total': formatUsd(sale.totalCents * sign),
     change: formatUsd(sale.changeDueCents),
     note: sale.note ?? '',
+    'customer.name': opts.customer?.name ?? '',
+    'customer.points': opts.customer?.pointsEarned != null ? opts.customer.pointsEarned.toLocaleString('en-US') : '',
+    'customer.balance': opts.customer?.pointsBalance != null ? opts.customer.pointsBalance.toLocaleString('en-US') : '',
+    'customer.credit': opts.customer?.storeCreditCents != null ? formatUsd(opts.customer.storeCreditCents) : '',
   };
 }
 
@@ -337,14 +373,15 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
   const gift = !!opts.gift;
   const values = placeholderValues(sale, store, opts);
   // A gift receipt must not show any price, including through custom text/table placeholders.
-  if (gift) for (const k of ['totals.subtotal', 'totals.discounts', 'totals.tax', 'totals.total', 'change']) values[k] = '';
+  if (gift) for (const k of ['totals.subtotal', 'totals.discounts', 'totals.tax', 'totals.total', 'change', 'customer.name', 'customer.points', 'customer.balance', 'customer.credit']) values[k] = '';
   const out: ReceiptLine[] = [];
   const text = (t: string, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) => out.push({ kind: 'text', text: t, ...extra });
   if (gift) text('GIFT RECEIPT', { align: 'center', bold: true, size: 'large' });
 
   for (const block of template.blocks) {
     if (!visible(block, sale, reprint)) continue;
-    if (gift && (block.type === 'totals' || block.type === 'tenders' || block.type === 'discountTotal')) continue;
+    // A gift receipt is for the person receiving the gift: no prices, and nothing about the buyer's account.
+    if (gift && (block.type === 'totals' || block.type === 'tenders' || block.type === 'discountTotal' || block.type === 'customer')) continue;
     switch (block.type) {
       case 'text': {
         const filled = fillPlaceholders(block.text, values);
@@ -429,6 +466,17 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         if (!sale.tenders.length) text('No payment due');
         if (block.showChange && sale.changeDueCents > 0) text(twoCol('Change', formatUsd(sale.changeDueCents), width));
         break;
+      case 'customer': {
+        const c = opts.customer;
+        if (!c?.name) break;
+        text(block.label.trim() ? `${block.label.trim()}: ${c.name}` : c.name);
+        if (block.showPoints && c.pointsEarned != null) {
+          text(twoCol(c.pointsEarned < 0 ? 'Points taken back' : 'Points earned', Math.abs(c.pointsEarned).toLocaleString('en-US'), width));
+        }
+        if (block.showPoints && c.pointsBalance != null) text(twoCol('Points balance', c.pointsBalance.toLocaleString('en-US'), width));
+        if (block.showStoreCredit && c.storeCreditCents != null) text(twoCol('Store credit left', formatUsd(c.storeCreditCents), width));
+        break;
+      }
       case 'discountTotal': {
         // Printed whenever a discount was given (and, if the store chooses, even when zero).
         // Exchanges: the discount on today's purchases, plus discounts taken back on returned items.
