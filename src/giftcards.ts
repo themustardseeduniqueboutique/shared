@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { SaleLine, SaleRecord } from './schemas.js';
+import { lineSign } from './exchange.js';
 
 /**
  * Gift cards (Erply wiki 2422, simplified): sell or reload a card from the register, pay with
@@ -31,15 +32,17 @@ export const GIFT_CARD_SKU = 'GIFTCARD';
 export const GIFT_CARD_MAX_LOAD_CENTS = 200_000;
 
 /**
- * Codes are 6-32 letters/digits after normalizing (scanned barcodes, typed codes with spaces or
- * dashes). Short codes are accepted only for EXISTING cards (balances imported from Erply);
- * a NEW card needs at least GIFT_CARD_MIN_NEW_CODE_LENGTH characters so codes can't be guessed.
+ * A code is 6-64 letters/digits once normalized. Normalizing uppercases and drops everything
+ * else (spaces, dashes, dots...), so a code typed "6006-4912 3456" and the same code scanned
+ * from a barcode find the same card. Erply cards are 6 or 8 digits, plus a few of 26 and 50
+ * characters (live data 2026-11-30); those short codes are accepted for EXISTING cards only.
+ * A NEW card needs at least GIFT_CARD_MIN_NEW_CODE_LENGTH characters so codes can't be guessed.
  */
-export const GIFT_CARD_CODE_PATTERN = /^[A-Z0-9]{6,32}$/;
+export const GIFT_CARD_CODE_PATTERN = /^[A-Z0-9]{6,64}$/;
 export const GIFT_CARD_MIN_NEW_CODE_LENGTH = 16;
 
 export function normalizeGiftCardCode(raw: string): string {
-  return raw.trim().toUpperCase().replace(/[\s-]+/g, '');
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
 }
 
 export function isValidGiftCardCode(code: string): boolean {
@@ -103,16 +106,18 @@ export type GiftCardStatus = (typeof GIFT_CARD_STATUSES)[number];
  * Ledger entry types:
  *  activate = first load from a register sale · reload = later load from a sale ·
  *  redeem = paid for a sale · refund = refund loaded onto the card (return/exchange) ·
+ *  unload = a gift card purchase was returned (its value taken back off the card) ·
  *  issue = created in the back office (manager, reason) · adjust = manual correction
- *  (manager, reason) · import = balance brought over from Erply.
+ *  (manager, reason) · transfer = balance moved to or from a replacement card (manager) ·
+ *  import = balance brought over from Erply.
  */
-export const GIFT_CARD_ENTRY_TYPES = ['activate', 'reload', 'redeem', 'refund', 'issue', 'adjust', 'import'] as const;
+export const GIFT_CARD_ENTRY_TYPES = ['activate', 'reload', 'redeem', 'refund', 'unload', 'issue', 'adjust', 'transfer', 'import'] as const;
 export type GiftCardEntryType = (typeof GIFT_CARD_ENTRY_TYPES)[number];
 
 export const GiftCardSchema = z.object({
   code: z.string(),
-  /** Can be negative only after an overdraw that was caught at sync (flagged for a manager). */
-  balanceCents: cents,
+  /** Never negative: a payment the card can't cover is refused. */
+  balanceCents: nonNegCents,
   status: z.enum(GIFT_CARD_STATUSES),
   customerId: id.nullable(),
   issuedAt: isoDate,
@@ -133,8 +138,6 @@ export const GiftCardLedgerEntrySchema = z.object({
   registerId: z.string().nullable(),
   staffUserId: z.string().nullable(),
   reason: z.string().nullable(),
-  /** True when this entry took the balance below zero (two registers spent it at once). */
-  overdrawn: z.boolean(),
   at: isoDate,
 });
 export type GiftCardLedgerEntry = z.infer<typeof GiftCardLedgerEntrySchema>;
@@ -190,6 +193,17 @@ export const GiftCardUpdateSchema = z.object({
 });
 export type GiftCardUpdate = z.infer<typeof GiftCardUpdateSchema>;
 
+/**
+ * Moves a card's whole balance to a replacement card and disables the old one (lost card,
+ * damaged card, or swapping a short Erply code for a long unguessable one). Manager only.
+ */
+export const GiftCardTransferSchema = z.object({
+  /** Leave out to generate a new 19-digit code; an existing active card may also receive it. */
+  toCode: z.string().max(80).optional(),
+  reason: z.string().trim().min(2).max(300),
+});
+export type GiftCardTransfer = z.infer<typeof GiftCardTransferSchema>;
+
 /** Bring balances over from Erply (CSV in the back office). Idempotent by code: existing cards are skipped. */
 export const GiftCardImportSchema = z.object({
   dryRun: z.boolean().default(false),
@@ -225,27 +239,29 @@ export function isGiftCardLine(line: Pick<SaleLine, 'variantId' | 'giftCardCode'
 /**
  * Arithmetic and shape checks for gift card lines and tenders (part of verifySaleRecord).
  * A gift card line sells stored value: not taxable, never discounted, one card per line.
- * A sold gift card cannot be returned for money (the value is still on the card); a manager
- * corrects mistakes by adjusting the card in the back office.
+ * Returning a gift card purchase is allowed only with the receipt (the returned line names the
+ * original sale line); the API takes the value back off the card and refuses the return if the
+ * card no longer holds it. A card can't pay for, or receive a refund on, its own load.
  */
-export function verifyGiftCards(sale: Pick<SaleRecord, 'lines' | 'tenders'>): string[] {
+export function verifyGiftCards(sale: Pick<SaleRecord, 'kind' | 'lines' | 'tenders'>): string[] {
   const problems: string[] = [];
+  const loaded = new Set<string>();
   for (const l of sale.lines) {
     if (!isGiftCardLine(l)) continue;
     const tag = `line ${l.lineId}`;
-    if (l.returned || l.originalLineId !== null) {
-      problems.push(`${tag}: gift cards cannot be returned (a manager can adjust the card's balance in the back office)`);
-      continue;
-    }
     if (l.variantId !== GIFT_CARD_VARIANT_ID) problems.push(`${tag}: gift card line must use variant "${GIFT_CARD_VARIANT_ID}"`);
     if (!l.giftCardCode || !isValidGiftCardCode(l.giftCardCode)) problems.push(`${tag}: gift card line needs a valid giftCardCode`);
+    else loaded.add(l.giftCardCode);
     if (l.quantity !== 1) problems.push(`${tag}: gift card line quantity must be 1`);
     if (l.taxCents !== 0 || l.taxClassId !== null) problems.push(`${tag}: gift cards are not taxable`);
     if (l.lineDiscountCents !== 0 || l.cartDiscountCents !== 0) problems.push(`${tag}: gift cards cannot be discounted`);
+    if (l.orderId !== null) problems.push(`${tag}: a gift card can't be part of a layaway or special order`);
+    if (lineSign(sale, l) < 0 && l.originalLineId === null) problems.push(`${tag}: a gift card can only be returned with its receipt`);
   }
   for (const t of sale.tenders) {
     if (t.type !== 'gift_card') continue;
     if (!t.accountId || !isValidGiftCardCode(t.accountId)) problems.push(`tender ${t.id}: gift card tender needs the card code in accountId`);
+    else if (loaded.has(t.accountId)) problems.push(`tender ${t.id}: a gift card can't pay for (or be refunded on) its own load`);
   }
   return problems;
 }
