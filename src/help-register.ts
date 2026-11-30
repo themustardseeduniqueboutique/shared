@@ -171,6 +171,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           'Tap Return items, then No receipt (manager).',
           'After a manager approves, scan or search the item and choose why it is coming back.',
+          'The refund starts at what the item sells for today, with any sale on it; the manager can change it.',
           'The money goes back as cash, store credit or a gift card (never to a card).',
         ],
       },
@@ -312,6 +313,8 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           'Store promotions apply by themselves.',
           'For a coupon: More…, then Promotions, and type or scan the code.',
+          'A promotion never adds to a discount you give: on each item (or on all the items of a "buy 2, get 1" or "spend $100" deal) the register keeps whichever saves the customer more.',
+          'A deal\'s saving is spread over its items, so returning one gives back what was paid for it.',
           'A single-use coupon (a code like ABCD-EFGH, printed or emailed): scan or type it in the scan box. The register checks it with the server, so it needs the internet; each code works once.',
           'Returning a sale that used a single-use coupon does not give the code back. A manager can issue a new one in the back office (Promotions).',
           'If the store prints a code for the next visit on receipts, it prints on the first receipt only when the register is online, never on reprints or gift receipts.',

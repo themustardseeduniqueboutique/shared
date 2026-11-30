@@ -39,7 +39,10 @@ import { allocate, percentOf } from './money.js';
  * discounts (a line discount and its share of an order discount) stack with each other but not
  * with a promotion: on a line that has both, whichever saves the customer MORE applies (QC Q33);
  * on a tie the cashier's own discount stays. The caller passes what the manual discounts save
- * (`manualDiscountCents`).
+ * (`manualDiscountCents`). A whole-sale deal (buy N get M, spend X get Y) is weighed the same way as
+ * a whole: its saving against the cashier's discounts on all its items together, so it is never
+ * kept in part, and a deal and an order discount never share items (owner rule, MASTER §13
+ * 2026-11-29: "manual discounts stack; automatic promotions never stack with anything").
  *
  * Money is integer cents. A promotion's discount on a line is computed here once and applied
  * as a fixed line discount, so every register, the API's checks and the receipts agree.
