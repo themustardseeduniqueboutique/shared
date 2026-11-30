@@ -56,5 +56,6 @@ describe('request schemas', () => {
     );
     expect(describeBulkChange(BulkEditChangeSchema.parse({ price: { mode: 'amount', cents: 500 }, brandId: null }))).toBe('Price +$5.00 · no brand');
     expect(describeBulkChange(BulkEditChangeSchema.parse({ price: { mode: 'set', cents: 1999 }, rounding: 'whole', active: false }))).toBe('Price $19.99 · off sale');
+    expect(describeBulkChange(BulkEditChangeSchema.parse({ noDiscounts: true }))).toBe('No discounts');
   });
 });

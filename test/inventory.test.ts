@@ -168,6 +168,18 @@ describe('days of stock left', () => {
   });
 });
 
+describe('returned damaged, no discounts', () => {
+  it('a sale line carries the optional damaged flag; a product the optional noDiscounts flag', async () => {
+    const { SaleLineSchema, ProductSchema } = await import('../src/schemas.js');
+    const line = { lineId: 'l1', variantId: 'v1', sku: 'LD-S', description: 'Linen Dress (S)', quantity: 1, unitPriceCents: 4800, taxClassId: null, discount: null, grossCents: 4800, lineDiscountCents: 0, cartDiscountCents: 0, netCents: 4800, taxCents: 0, totalCents: 4800 };
+    expect(SaleLineSchema.parse({ ...line, returned: true, damaged: true }).damaged).toBe(true);
+    expect(SaleLineSchema.parse(line).damaged).toBeUndefined(); // old registers: back to stock
+    const base = { id: 'p1', name: 'Gift set', description: null, categoryId: null, vendorId: null, taxClassId: null, active: true, updatedAt: '2026-11-30T00:00:00.000Z' };
+    expect(ProductSchema.parse({ ...base, noDiscounts: true }).noDiscounts).toBe(true);
+    expect(ProductSchema.parse(base).noDiscounts).toBeUndefined();
+  });
+});
+
 describe('items that do not track stock', () => {
   it('the product and stock look-up schemas carry the optional nonStock flag (missing = tracked)', async () => {
     const { ProductSchema } = await import('../src/schemas.js');

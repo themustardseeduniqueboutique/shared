@@ -93,6 +93,11 @@ export const ProductSchema = z.object({
   /** The most a cashier may enter for an open-price item (null = no limit). */
   maxPriceCents: nonNegCents.nullable().optional(),
   /**
+   * No discounts (Erply `nonDiscountable`): the register refuses a manual discount on it, an order
+   * discount and automatic promotions skip it, and the API refuses a sale that discounts it anyway.
+   */
+  noDiscounts: z.boolean().optional(),
+  /**
    * Doesn't track stock (services and fees: alterations, gift wrap, misc items; Erply
    * `nonStockProduct`): selling or returning it never moves stock, and it stays off stock lists,
    * low stock, counts and stock value. Open-price items default to it.
@@ -191,6 +196,11 @@ export const SaleLineSchema = z.object({
   discountLabel: z.string().max(60).nullable().default(null),
   /** The cashier entered this line's price (an open-price item; see open-price.ts). */
   priceEntered: z.boolean().optional(),
+  /**
+   * Returned lines: the item came back damaged and doesn't go back on the shelf (the API writes it
+   * off as "Damaged (return)"). Missing or false = back to stock, as registers did before.
+   */
+  damaged: z.boolean().optional(),
 });
 export type SaleLine = z.infer<typeof SaleLineSchema>;
 

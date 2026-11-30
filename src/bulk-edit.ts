@@ -64,13 +64,15 @@ export const BulkEditChangeSchema = z
     finalSale: z.boolean().optional(),
     noPoints: z.boolean().optional(),
     nonStock: z.boolean().optional(),
+    /** No discounts at the register (PRO-09). */
+    noDiscounts: z.boolean().optional(),
     /** For sale (true) or taken off sale (false). */
     active: z.boolean().optional(),
   })
   .refine((c) => bulkChangeFields(c).length > 0, 'Choose something to change.');
 export type BulkEditChange = z.infer<typeof BulkEditChangeSchema>;
 
-export const BULK_PRODUCT_FIELDS = ['categoryId', 'brandId', 'vendorId', 'finalSale', 'noPoints', 'nonStock', 'active'] as const;
+export const BULK_PRODUCT_FIELDS = ['categoryId', 'brandId', 'vendorId', 'finalSale', 'noPoints', 'nonStock', 'noDiscounts', 'active'] as const;
 export type BulkProductField = (typeof BULK_PRODUCT_FIELDS)[number];
 
 /** The fields a change touches ('price' and/or product fields). */
@@ -136,7 +138,16 @@ export interface BulkPriceRow {
   belowCost: boolean;
 }
 
-export type BulkProductValues = Partial<{ categoryId: string | null; brandId: string | null; vendorId: string | null; finalSale: boolean; noPoints: boolean; nonStock: boolean; active: boolean }>;
+export type BulkProductValues = Partial<{
+  categoryId: string | null;
+  brandId: string | null;
+  vendorId: string | null;
+  finalSale: boolean;
+  noPoints: boolean;
+  nonStock: boolean;
+  noDiscounts: boolean;
+  active: boolean;
+}>;
 
 /** One product whose category, brand, vendor or flags would change. */
 export interface BulkProductRow {
@@ -204,6 +215,7 @@ export function describeBulkChange(c: BulkEditChange, names: { category?: string
   flag(c.finalSale, 'final sale', 'not final sale');
   flag(c.noPoints, 'no points', 'earns points');
   flag(c.nonStock, "doesn't track stock", 'tracks stock');
+  flag(c.noDiscounts, 'no discounts', 'discounts allowed');
   flag(c.active, 'for sale', 'off sale');
   const text = parts.join(' · ');
   return text.charAt(0).toUpperCase() + text.slice(1);
