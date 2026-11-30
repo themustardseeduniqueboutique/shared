@@ -223,6 +223,13 @@ export interface PromotionLine {
    */
   eligible: boolean;
   /**
+   * The item is marked "No discounts" (PRO-09): only a set price (a sale_price promotion, which is
+   * how Erply price lists import, e.g. Clearance) applies to it; discount promotions (percent off,
+   * amount off, buy N get M, spend X get Y) skip it, as manual discounts do. In Erply,
+   * non-discountable blocks discounts, never the item's price-list price (coordinator, 2026-11-30).
+   */
+  noDiscounts?: boolean;
+  /**
    * What discounts given at the register already save on this line (its line discount plus its
    * share of an order discount). A promotion applies only if it saves more. Default 0.
    */
@@ -365,6 +372,14 @@ export function promotionsInPlay(promotions: readonly Promotion[], today: string
  */
 export const CUSTOMER_TAGS_FEATURE = 'customer_tags';
 
+/**
+ * Catalog pull feature: the client prices buy N get M and spend $X get $Y (PRO-05/06). A client that
+ * does not say so (a register on a build from before them, QC Q53) gets each of them as a
+ * switched-off percent-off stand-in it can read, so it never refuses a catalog page over a kind it
+ * doesn't know, and never half-applies a deal it can't price.
+ */
+export const SALE_PROMOTIONS_FEATURE = 'sale_promotions';
+
 /** Whether a promotion limited to tagged customers (customerTags) applies to a customer with these tags. */
 export function promotionForCustomer(p: Pick<Promotion, 'customerTags'>, customerTags: readonly string[]): boolean {
   const wanted = p.customerTags ?? [];
@@ -393,6 +408,7 @@ export function decidePromotions(
     let top: { p: Promotion; cents: number } | null = null;
     for (const p of inPlay) {
       if (p.skipItemsOnSale && onSale && p.kind !== 'sale_price') continue;
+      if (line.noDiscounts && p.kind !== 'sale_price') continue;
       const cents = promotionDiscountFor(p, line);
       if (cents > 0 && (!top || cents > top.cents)) top = { p, cents };
     }
@@ -402,7 +418,8 @@ export function decidePromotions(
   // gets one promotion at most. The one that saves the most goes first (ties: id order), then the
   // next one over the items left, and so on. Items that only count towards one (the "buy" units)
   // are used up by it too, but keep no promotion of their own.
-  let free = lines.filter((l) => l.eligible && !best.has(l.lineId));
+  // "No discounts" items (PRO-09) neither count towards nor share in a whole-sale deal.
+  let free = lines.filter((l) => l.eligible && !l.noDiscounts && !best.has(l.lineId));
   let left = inPlay.filter(isSalePromotion);
   while (free.length && left.length) {
     let top: { p: Promotion; shares: Map<string, number>; total: number } | null = null;
