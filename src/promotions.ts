@@ -18,8 +18,11 @@ import { percentOf } from './money.js';
  * picking them or typing their optional code.
  *
  * NEVER STACKS (owner decision 2026-11-29): each item gets at most ONE promotion, the one that
- * saves the customer the most; an item with a promotion gets no order discount; a manual
- * discount on a line replaces its promotion (the caller marks such lines not eligible).
+ * saves the customer the most, and an item with a promotion gets no order discount. Manual
+ * discounts (a line discount and its share of an order discount) stack with each other but not
+ * with a promotion: on a line that has both, whichever saves the customer MORE applies (QC Q33);
+ * on a tie the cashier's own discount stays. The caller passes what the manual discounts save
+ * (`manualDiscountCents`).
  *
  * Money is integer cents. A promotion's discount on a line is computed here once and applied
  * as a fixed line discount, so every register, the API's checks and the receipts agree.
@@ -155,10 +158,28 @@ export interface PromotionLine {
   categoryId?: string | null;
   brandId?: string | null;
   /**
-   * False for lines that can't take a promotion: a manual discount or price change on the line,
-   * returned items, gift cards, deposits, custom items. The caller decides.
+   * False for lines that can't take a promotion: a price change on the line, returned items, gift
+   * cards, deposits, custom items. The caller decides.
    */
   eligible: boolean;
+  /**
+   * What discounts given at the register already save on this line (its line discount plus its
+   * share of an order discount). A promotion applies only if it saves more. Default 0.
+   */
+  manualDiscountCents?: number;
+}
+
+/** What happened on one line that a promotion could apply to. */
+export interface PromotionDecision {
+  lineId: string;
+  promotionId: string;
+  name: string;
+  /** What the best promotion would save on this line. */
+  promotionCents: number;
+  /** What the register's manual discounts save on this line. */
+  manualCents: number;
+  /** 'promotion' = the promotion applies; 'manual' = the cashier's discounts save at least as much and stay. */
+  applied: 'promotion' | 'manual';
 }
 
 export interface AppliedPromotion {
@@ -228,36 +249,50 @@ export function promotionsInPlay(promotions: readonly Promotion[], today: string
 }
 
 /**
- * Picks each eligible line's best promotion (never more than one). Ties go to the promotion
- * whose id sorts first, so every device makes the same choice. Returns only lines that got one.
+ * For each eligible line a promotion applies to: its best promotion (never more than one; ties
+ * go to the promotion whose id sorts first, so every device makes the same choice), compared with
+ * what the line's manual discounts save. The promotion applies only if it saves strictly more.
  */
+export function decidePromotions(
+  lines: readonly PromotionLine[],
+  promotions: readonly Promotion[],
+  opts: { today: string; cashierPromotionIds?: readonly string[] },
+): PromotionDecision[] {
+  const inPlay = promotionsInPlay(promotions, opts.today, opts.cashierPromotionIds).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  if (!inPlay.length) return [];
+  const salePromos = inPlay.filter((p) => p.kind === 'sale_price');
+  const out: PromotionDecision[] = [];
+  for (const line of lines) {
+    if (!line.eligible) continue;
+    const onSale = salePromos.some((p) => promotionDiscountFor(p, line) > 0);
+    let best: { p: Promotion; cents: number } | null = null;
+    for (const p of inPlay) {
+      if (p.skipItemsOnSale && onSale && p.kind !== 'sale_price') continue;
+      const cents = promotionDiscountFor(p, line);
+      if (cents > 0 && (!best || cents > best.cents)) best = { p, cents };
+    }
+    if (!best) continue;
+    const manual = Math.max(0, line.manualDiscountCents ?? 0);
+    out.push({ lineId: line.lineId, promotionId: best.p.id, name: best.p.name, promotionCents: best.cents, manualCents: manual, applied: best.cents > manual ? 'promotion' : 'manual' });
+  }
+  return out;
+}
+
+/** The promotions that apply (see decidePromotions): one per line at most. */
 export function applyPromotions(
   lines: readonly PromotionLine[],
   promotions: readonly Promotion[],
   opts: { today: string; cashierPromotionIds?: readonly string[] },
 ): AppliedPromotion[] {
-  const inPlay = promotionsInPlay(promotions, opts.today, opts.cashierPromotionIds).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  if (!inPlay.length) return [];
-  const salePromos = inPlay.filter((p) => p.kind === 'sale_price');
-  const out: AppliedPromotion[] = [];
-  for (const line of lines) {
-    if (!line.eligible) continue;
-    const onSale = salePromos.some((p) => promotionDiscountFor(p, line) > 0);
-    let best: AppliedPromotion | null = null;
-    for (const p of inPlay) {
-      if (p.skipItemsOnSale && onSale && p.kind !== 'sale_price') continue;
-      const cents = promotionDiscountFor(p, line);
-      if (cents > 0 && (!best || cents > best.discountCents)) best = { lineId: line.lineId, promotionId: p.id, name: p.name, discountCents: cents };
-    }
-    if (best) out.push(best);
-  }
-  return out;
+  return decidePromotions(lines, promotions, opts)
+    .filter((d) => d.applied === 'promotion')
+    .map((d) => ({ lineId: d.lineId, promotionId: d.promotionId, name: d.name, discountCents: d.promotionCents }));
 }
 
 /**
  * Puts applied promotions onto cart lines for `priceCart`: each promoted line gets its
- * promotion's saving as a fixed line discount and takes no share of an order discount.
- * Lines without a promotion are returned unchanged.
+ * promotion's saving as a fixed line discount (replacing a smaller manual line discount) and
+ * takes no share of an order discount. Lines without a promotion are returned unchanged.
  */
 export function withPromotions<L extends { lineId: string }>(
   lines: readonly L[],
