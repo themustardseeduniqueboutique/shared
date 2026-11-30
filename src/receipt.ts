@@ -197,6 +197,11 @@ export interface ReceiptOptions {
   timeZone?: string;
   reprint?: boolean;
   template?: ReceiptTemplate;
+  /**
+   * Gift receipt: the items without prices (no totals, payments or discounts, money placeholders
+   * blank), headed GIFT RECEIPT. The receipt barcode stays so the gift can be returned.
+   */
+  gift?: boolean;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -322,12 +327,17 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
   const reprint = !!opts.reprint;
   const sign = sale.kind === 'return' ? -1 : 1;
   const money = (c: number) => formatUsd(c * sign);
+  const gift = !!opts.gift;
   const values = placeholderValues(sale, store, opts);
+  // A gift receipt must not show any price, including through custom text/table placeholders.
+  if (gift) for (const k of ['totals.subtotal', 'totals.discounts', 'totals.tax', 'totals.total', 'change']) values[k] = '';
   const out: ReceiptLine[] = [];
   const text = (t: string, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) => out.push({ kind: 'text', text: t, ...extra });
+  if (gift) text('GIFT RECEIPT', { align: 'center', bold: true, size: 'large' });
 
   for (const block of template.blocks) {
     if (!visible(block, sale, reprint)) continue;
+    if (gift && (block.type === 'totals' || block.type === 'tenders' || block.type === 'discountTotal')) continue;
     switch (block.type) {
       case 'text': {
         const filled = fillPlaceholders(block.text, values);
@@ -340,13 +350,28 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
       case 'image':
         out.push({ kind: 'image', image: block.image, dataUrl: block.dataUrl, align: block.align });
         break;
-      case 'rule':
+      case 'rule': {
+        // On a gift receipt, skipped money blocks would leave two rules with nothing between them.
+        const last = [...out].reverse().find((l) => l.kind !== 'feed');
+        if (gift && last?.kind === 'rule') {
+          while (out.length && out[out.length - 1]!.kind === 'feed') out.pop();
+          break;
+        }
         out.push({ kind: 'rule', char: block.char });
         break;
+      }
       case 'feed':
         out.push({ kind: 'feed', lines: block.lines });
         break;
       case 'items': {
+        if (gift) {
+          // What the gift is, never what it cost. (An exchange's returned items aren't part of the gift.)
+          for (const l of sale.kind === 'exchange' ? soldLines(sale) : sale.lines) {
+            text(l.quantity > 1 ? `${l.quantity} x ${l.description}` : l.description);
+            if (block.showSku) text(`  ${l.sku}`);
+          }
+          break;
+        }
         const item = (l: SaleRecord['lines'][number], s: 1 | -1) => {
           const m = (c: number) => formatUsd(c * s);
           text(twoCol(l.description, m(l.grossCents), width));
