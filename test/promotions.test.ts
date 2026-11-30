@@ -6,6 +6,7 @@ import {
   SaleRecordSchema,
   applyPromotions,
   buildReceipt,
+  decidePromotions,
   localDate,
   priceCart,
   promotionDiscountFor,
@@ -189,6 +190,28 @@ describe('applying promotions to a cart (never stacks)', () => {
       { lineId: 'perfume', promotionId: 'frag', name: 'Holiday Fragrance 25% off', discountCents: 1600 }, // 25% beats 20%
       { lineId: 'dress', promotionId: 'sbs', name: 'Small Business Saturday', discountCents: 1000 },
     ]);
+  });
+});
+
+describe('promotion or manual discounts: whichever saves more (QC Q33)', () => {
+  const today = '2026-12-05';
+  const p25 = promo({ name: 'Dresses 25% off', kind: 'percent_off', percentBasisPoints: 2500, categoryIds: ['dresses'] }, 'dresses25');
+  const dress = (manual: number) => line({ lineId: 'l', variantId: 'v', unitPriceCents: 6000, categoryId: 'dresses', manualDiscountCents: manual });
+
+  it('keeps the promotion when it saves more than the cashier’s discount', () => {
+    expect(decidePromotions([dress(600)], [p25], { today })).toEqual([{ lineId: 'l', promotionId: 'dresses25', name: 'Dresses 25% off', promotionCents: 1500, manualCents: 600, applied: 'promotion' }]);
+    expect(applyPromotions([dress(600)], [p25], { today })).toEqual([{ lineId: 'l', promotionId: 'dresses25', name: 'Dresses 25% off', discountCents: 1500 }]);
+  });
+
+  it('keeps the cashier’s discount when it saves more, or the same', () => {
+    expect(decidePromotions([dress(2400)], [p25], { today })[0]).toMatchObject({ promotionCents: 1500, manualCents: 2400, applied: 'manual' });
+    expect(decidePromotions([dress(1500)], [p25], { today })[0]).toMatchObject({ applied: 'manual' });
+    expect(applyPromotions([dress(2400)], [p25], { today })).toEqual([]);
+  });
+
+  it('applies the promotion when there is no manual discount, and decides nothing when no promotion applies', () => {
+    expect(decidePromotions([dress(0)], [p25], { today })[0]).toMatchObject({ applied: 'promotion', manualCents: 0 });
+    expect(decidePromotions([line({ lineId: 'x', variantId: 'v', unitPriceCents: 6000, manualDiscountCents: 900 })], [p25], { today })).toEqual([]);
   });
 });
 
