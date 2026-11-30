@@ -1,0 +1,210 @@
+import { z } from 'zod';
+
+/**
+ * Bulk edit and bulk price changes (feature parity CAT-05): pick items with a filter, change
+ * their price (percent, amount, or a set price, then a rounding rule) and/or their product's
+ * category, brand, vendor and flags; preview old against new; apply as one batch that a manager
+ * can undo for 30 days. Permanent price changes only: temporary sales are promotions.
+ * Money is integer cents.
+ */
+
+const id = z.string().min(1).max(64);
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD');
+const cents = z.int().min(0).max(100_000_000);
+
+/** How far back an applied batch can be undone. */
+export const BULK_UNDO_DAYS = 30;
+/** Most items one batch may change (a whole-store markdown of the clearance items is ~5,000). */
+export const BULK_MAX_ITEMS = 20_000;
+
+export const BULK_STOCK_FILTERS = ['any', 'in_stock', 'out', 'negative', 'low'] as const;
+export type BulkStockFilter = (typeof BULK_STOCK_FILTERS)[number];
+
+/** Which items: every criterion given must hold (AND). A null id means "none set". */
+export const BulkEditFilterSchema = z.object({
+  /** Name or SKU contains, or barcode equals. */
+  q: z.string().trim().max(100).optional(),
+  categoryId: id.nullable().optional(),
+  brandId: id.nullable().optional(),
+  vendorId: id.nullable().optional(),
+  /** Product added on or after / on or before (store dates). */
+  addedFrom: isoDay.optional(),
+  addedTo: isoDay.optional(),
+  priceMinCents: cents.optional(),
+  priceMaxCents: cents.optional(),
+  stock: z.enum(BULK_STOCK_FILTERS).default('any'),
+  finalSale: z.boolean().optional(),
+  /** Items not for sale too (default: only items for sale). */
+  includeInactive: z.boolean().default(false),
+  /** Exactly these items (e.g. picked on the Stock page); the other criteria still apply. */
+  variantIds: z.array(id).max(BULK_MAX_ITEMS).optional(),
+});
+export type BulkEditFilter = z.infer<typeof BulkEditFilterSchema>;
+
+/** Rounding after a percent or amount change: to the cent, the nearest price ending in .99, or the nearest whole dollar. */
+export const BULK_ROUNDING = ['none', 'end99', 'whole'] as const;
+export type BulkRounding = (typeof BULK_ROUNDING)[number];
+
+export const BulkPriceChangeSchema = z.discriminatedUnion('mode', [
+  /** −25 % = basisPoints −2500. */
+  z.object({ mode: z.literal('percent'), basisPoints: z.int().min(-9900).max(100_000).refine((n) => n !== 0, 'must not be 0') }),
+  z.object({ mode: z.literal('amount'), cents: z.int().min(-100_000_000).max(100_000_000).refine((n) => n !== 0, 'must not be 0') }),
+  z.object({ mode: z.literal('set'), cents: z.int().min(1).max(100_000_000) }),
+]);
+export type BulkPriceChange = z.infer<typeof BulkPriceChangeSchema>;
+
+/** What to change. A missing field is left alone; null clears category / brand / vendor. */
+export const BulkEditChangeSchema = z
+  .object({
+    price: BulkPriceChangeSchema.optional(),
+    rounding: z.enum(BULK_ROUNDING).default('none'),
+    categoryId: id.nullable().optional(),
+    brandId: id.nullable().optional(),
+    vendorId: id.nullable().optional(),
+    finalSale: z.boolean().optional(),
+    noPoints: z.boolean().optional(),
+    nonStock: z.boolean().optional(),
+    /** For sale (true) or taken off sale (false). */
+    active: z.boolean().optional(),
+  })
+  .refine((c) => bulkChangeFields(c).length > 0, 'Choose something to change.');
+export type BulkEditChange = z.infer<typeof BulkEditChangeSchema>;
+
+export const BULK_PRODUCT_FIELDS = ['categoryId', 'brandId', 'vendorId', 'finalSale', 'noPoints', 'nonStock', 'active'] as const;
+export type BulkProductField = (typeof BULK_PRODUCT_FIELDS)[number];
+
+/** The fields a change touches ('price' and/or product fields). */
+export function bulkChangeFields(c: { price?: unknown } & Partial<Record<BulkProductField, unknown>>): ('price' | BulkProductField)[] {
+  return [...(c.price !== undefined ? (['price'] as const) : []), ...BULK_PRODUCT_FIELDS.filter((f) => c[f] !== undefined)];
+}
+
+export const BulkEditRequestSchema = z.object({
+  filter: BulkEditFilterSchema,
+  change: BulkEditChangeSchema,
+});
+export type BulkEditRequest = z.infer<typeof BulkEditRequestSchema>;
+
+/** Apply = the preview request plus the preview's token (refused if what would change has changed since). */
+export const BulkEditApplySchema = BulkEditRequestSchema.extend({ token: z.string().min(8).max(128) });
+export type BulkEditApply = z.infer<typeof BulkEditApplySchema>;
+
+/**
+ * Rounds a price: 'end99' to the nearest price ending in .99, 'whole' to the nearest dollar.
+ * A price exactly between two goes down (the customer's way). Never below $0.99 / $1.00.
+ */
+export function roundPrice(priceCents: number, rule: BulkRounding): number {
+  if (rule === 'none') return priceCents;
+  if (rule === 'whole') {
+    const down = Math.floor(priceCents / 100) * 100;
+    const up = down + 100;
+    const pick = priceCents - down <= up - priceCents ? down : up;
+    return Math.max(100, pick);
+  }
+  // end99: candidates below and above (…98.99 / …99.99 style).
+  const above = Math.floor(priceCents / 100) * 100 + 99;
+  const below = above - 100;
+  if (priceCents === above) return above;
+  const pick = below >= 99 && priceCents - below <= above - priceCents ? below : above;
+  return Math.max(99, pick);
+}
+
+/**
+ * The new price for a change, or null when it would be $0.00 or less (that item is left out).
+ * Percent and amount changes are rounded by `rule`; a set price is taken as typed.
+ */
+export function bulkNewPrice(priceCents: number, change: BulkPriceChange, rule: BulkRounding): number | null {
+  let next: number;
+  if (change.mode === 'set') return change.cents;
+  if (change.mode === 'percent') next = Math.round((priceCents * (10_000 + change.basisPoints)) / 10_000);
+  else next = priceCents + change.cents;
+  if (next <= 0) return null;
+  return roundPrice(next, rule);
+}
+
+/** One item whose price would change (or is left out: priceAfter null). */
+export interface BulkPriceRow {
+  variantId: string;
+  productId: string;
+  name: string;
+  sku: string;
+  options: Record<string, string>;
+  onHand: number;
+  costCents: number | null;
+  priceBefore: number;
+  priceAfter: number | null;
+  /** The new price is below the item's cost. */
+  belowCost: boolean;
+}
+
+export type BulkProductValues = Partial<{ categoryId: string | null; brandId: string | null; vendorId: string | null; finalSale: boolean; noPoints: boolean; nonStock: boolean; active: boolean }>;
+
+/** One product whose category, brand, vendor or flags would change. */
+export interface BulkProductRow {
+  productId: string;
+  name: string;
+  before: BulkProductValues;
+  after: BulkProductValues;
+}
+
+export interface BulkEditPreview {
+  /** Items and products the filter matched. */
+  matchedItems: number;
+  matchedProducts: number;
+  /** Items whose price changes (first 1000 shown; `rows` totals count them all). */
+  priceRows: BulkPriceRow[];
+  productRows: BulkProductRow[];
+  totals: {
+    itemsChanging: number;
+    productsChanging: number;
+    /** Items left out because the new price would be $0.00 or less. */
+    itemsRefused: number;
+    itemsBelowCost: number;
+    /** On-hand value at price of the items changing, before and after. */
+    retailBeforeCents: number;
+    retailAfterCents: number;
+  };
+  /** Rows were cut to the first 1000 for the screen (apply still changes them all). */
+  truncated: boolean;
+  /** Send back with apply; refused if what would change is different by then. */
+  token: string;
+}
+
+export interface BulkEditBatch {
+  id: string;
+  number: number;
+  kind: string;
+  description: string;
+  itemCount: number;
+  createdAt: string;
+  createdBy: string | null;
+  undoneAt: string | null;
+  undoneBy: string | null;
+  /** Until when it can be undone (null once undone). */
+  undoUntil: string | null;
+  undoResult: { restored: number; skipped: { entity: 'variant' | 'product'; id: string; name: string; reason: string }[] } | null;
+}
+
+/** "−25 %, ending .99 · category Clearance · final sale" from a change. */
+export function describeBulkChange(c: BulkEditChange, names: { category?: string | null; brand?: string | null; vendor?: string | null } = {}): string {
+  const parts: string[] = [];
+  const usd = (n: number) => `${n < 0 ? '−' : ''}$${(Math.abs(n) / 100).toFixed(2)}`;
+  if (c.price) {
+    const p = c.price;
+    const base = p.mode === 'set' ? `price ${usd(p.cents)}` : p.mode === 'percent' ? `price ${p.basisPoints > 0 ? '+' : '−'}${Math.abs(p.basisPoints) / 100} %` : `price ${p.cents > 0 ? '+' : ''}${usd(p.cents)}`;
+    parts.push(base + (p.mode !== 'set' && c.rounding !== 'none' ? (c.rounding === 'end99' ? ', ending .99' : ', whole dollars') : ''));
+  }
+  const ref = (v: string | null | undefined, label: string, name: string | null | undefined) => {
+    if (v === undefined) return;
+    parts.push(v === null ? `no ${label}` : `${label} ${name ?? v}`);
+  };
+  ref(c.categoryId, 'category', names.category);
+  ref(c.brandId, 'brand', names.brand);
+  ref(c.vendorId, 'vendor', names.vendor);
+  const flag = (v: boolean | undefined, on: string, off: string) => v !== undefined && parts.push(v ? on : off);
+  flag(c.finalSale, 'final sale', 'not final sale');
+  flag(c.noPoints, 'no points', 'earns points');
+  flag(c.nonStock, "doesn't track stock", 'tracks stock');
+  flag(c.active, 'for sale', 'off sale');
+  const text = parts.join(' · ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

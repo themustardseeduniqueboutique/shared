@@ -284,3 +284,35 @@ describe('catalog pull', () => {
     expect(CatalogChangesSchema.parse({ ...base, promotions: [p] }).promotions[0]!.name).toBe('Weekend');
   });
 });
+
+describe('promotion days are store days (QC round 3)', () => {
+  const withZone = <T>(tz: string, fn: () => T): T => {
+    const saved = process.env.TZ;
+    process.env.TZ = tz;
+    try {
+      return fn();
+    } finally {
+      if (saved === undefined) delete process.env.TZ;
+      else process.env.TZ = saved;
+    }
+  };
+  // 05:00 UTC on Nov 30 is 11 PM on Nov 29 in the store (Central), 7 PM on Nov 30 in Kiritimati (UTC+14).
+  const at = new Date('2026-11-30T05:00:00Z');
+
+  it('localDate gives the store’s day whatever zone the computer is set to', () => {
+    for (const tz of ['Pacific/Kiritimati', 'Pacific/Pago_Pago', 'Europe/London', 'UTC', 'America/Chicago']) {
+      withZone(tz, () => expect(localDate(at), tz).toBe('2026-11-29'));
+    }
+    // The control: the computer's own calendar day does differ there.
+    withZone('Pacific/Kiritimati', () => expect(at.getDate()).toBe(30));
+    expect(localDate(at, 'Asia/Tokyo')).toBe('2026-11-30');
+  });
+
+  it('a promotion ending on the 29th still runs at 11 PM on the 29th, store time, on a PC set to another zone', () => {
+    const p = { active: true, startDate: '2026-11-20', endDate: '2026-11-29' };
+    withZone('Pacific/Kiritimati', () => {
+      expect(promotionRunsOn(p, localDate(at))).toBe(true);
+      expect(promotionRunsOn(p, localDate(new Date('2026-11-30T06:00:00Z')))).toBe(false); // midnight in the store
+    });
+  });
+});

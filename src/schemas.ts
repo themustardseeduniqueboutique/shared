@@ -224,6 +224,8 @@ export const SaleTenderSchema = z.object({
   /** Gift card / store credit: the balance left on the account after this tender, for the receipt ("Balance left $15.00"). */
   // Optional (no default) so existing code that builds tenders needs no change.
   balanceAfterCents: z.int().min(0).nullable().optional(),
+  /** Checks: the check number (printed on the receipt as "Check #1234"). Optional, like balanceAfterCents. */
+  reference: z.string().trim().max(40).nullable().optional(),
 });
 export type SaleTender = z.infer<typeof SaleTenderSchema>;
 

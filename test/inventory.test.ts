@@ -154,6 +154,20 @@ describe('adjustments and counts', () => {
   });
 });
 
+describe('days of stock left', () => {
+  it('on hand over the recent sell rate, rounded down; 0 with nothing on hand; null with no sales', async () => {
+    const { daysOfStockLeft } = await import('../src/inventory.js');
+    expect(daysOfStockLeft(10, 30)).toBe(10); // 1 a day
+    expect(daysOfStockLeft(5, 2)).toBe(75); // 2 in 30 days
+    expect(daysOfStockLeft(1, 45)).toBe(0); // sells out today
+    expect(daysOfStockLeft(0, 10)).toBe(0);
+    expect(daysOfStockLeft(-2, 10)).toBe(0);
+    expect(daysOfStockLeft(4, 0)).toBeNull();
+    expect(daysOfStockLeft(4, -1)).toBeNull(); // more came back than sold
+    expect(daysOfStockLeft(7, 7, 7)).toBe(7);
+  });
+});
+
 describe('items that do not track stock', () => {
   it('the product and stock look-up schemas carry the optional nonStock flag (missing = tracked)', async () => {
     const { ProductSchema } = await import('../src/schemas.js');

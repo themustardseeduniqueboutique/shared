@@ -95,8 +95,25 @@ export const StockLevelSchema = z.object({
   onOrder: z.int().min(0),
   /** Last time on hand changed (null = never counted or received). */
   updatedAt: isoDate.nullable(),
+  /** Units sold in the last SELL_RATE_DAYS days, returns subtracted (optional: older APIs). */
+  soldRecently: z.int().optional(),
+  /** Days the stock on hand lasts at that pace; null = nothing sold in that time. See daysOfStockLeft. */
+  daysLeft: z.int().min(0).nullable().optional(),
 });
 export type StockLevel = z.infer<typeof StockLevelSchema>;
+
+/** The window the sell rate for "days of stock left" is measured over. */
+export const SELL_RATE_DAYS = 30;
+
+/**
+ * Days the stock lasts at the recent pace: on hand ÷ (units sold ÷ days), rounded down.
+ * 0 when nothing is on hand; null when nothing sold in the window (no pace to go by).
+ */
+export function daysOfStockLeft(onHand: number, soldInWindow: number, windowDays = SELL_RATE_DAYS): number | null {
+  if (onHand <= 0) return 0;
+  if (soldInWindow <= 0) return null;
+  return Math.floor((onHand * windowDays) / soldInWindow);
+}
 
 /** Stock list filters: low = at or below its alert level; out = zero or less; negative = below zero. */
 export const STOCK_FILTERS = ['all', 'low', 'out', 'negative', 'in_stock'] as const;

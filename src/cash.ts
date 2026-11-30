@@ -155,6 +155,11 @@ export const ZReportSchema = z.object({
     depositCents: nonNegCents.nullable(),
   }),
   movements: z.array(CashMovementSchema),
+  /**
+   * Paper checks in the order taken (refunds negative), so the closer can tick them off; they go
+   * to the bank with the deposit and are never part of the cash count. Older reports have none.
+   */
+  checks: z.array(z.object({ reference: z.string().max(40).nullable(), amountCents: cents, at: isoDate, receiptNumber: z.string().max(40) })).default([]),
   /** Times the drawer was opened without a sale. */
   noSaleCount: z.int().min(0),
   /** Voided sales. The register has no void feature yet (feature plan P2), so this stays 0 until it does. */
@@ -451,6 +456,9 @@ export function summarizeShift(input: ShiftSummaryInput): ZReport {
       depositCents: count ? count.countedCents - count.leftInDrawerCents : null,
     },
     movements,
+    checks: input.records
+      .flatMap((r) => r.tenders.filter((t) => t.type === 'check' && t.amountCents !== 0).map((t) => ({ reference: t.reference?.trim() || null, amountCents: t.amountCents, at: r.completedAt, receiptNumber: r.receiptNumber })))
+      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
     noSaleCount: input.events.filter((e) => e.type === 'no_sale').length,
     voidCount: 0,
   };
@@ -513,7 +521,7 @@ export interface ShiftReportOptions {
   reprint?: boolean;
 }
 
-const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online' };
+const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online', check: 'Check' };
 export const tenderLabel = (type: string) => TENDER_LABELS[type] ?? type.replace(/_/g, ' ');
 
 function cols(left: string, right: string, width: number): string {
@@ -572,6 +580,13 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
   for (const t of r.tenders) {
     row(`  ${tenderLabel(t.type)} (${t.count})`, formatUsd(t.netCents));
     if (t.outCents) row('    refunded', formatUsd(-t.outCents));
+  }
+  if (r.checks.length) {
+    // Paper checks to tick off; they go to the bank with the deposit, not in the cash count.
+    rule();
+    text('CHECKS (not in the cash count)', { bold: true });
+    for (const k of r.checks) row(`  ${time(k.at)} ${k.reference ? `#${k.reference}` : '(no number)'}`, formatUsd(k.amountCents));
+    row('  Checks total', formatUsd(r.checks.reduce((a, k) => a + k.amountCents, 0)), true);
   }
   rule();
   text('CASH DRAWER', { bold: true });
