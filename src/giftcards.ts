@@ -216,6 +216,12 @@ export const GiftCardImportSchema = z.object({
         balanceCents: nonNegCents,
         expiresAt: isoDate.nullable().optional(),
         customerId: id.nullable().optional(),
+        /**
+         * The buyer as the old system knows them, e.g. "erply:1234": matched to the customer an
+         * earlier customer import created (customers.external_ref), following merges. Preferred
+         * over customerId for imports (imported customers get new ids).
+         */
+        customerRef: z.string().trim().min(1).max(100).nullable().optional(),
       }),
     )
     .min(1)
@@ -229,6 +235,8 @@ export const GiftCardImportResultSchema = z.object({
   totalCents: z.number().int(),
   skipped: z.array(z.object({ row: z.number().int(), code: z.string(), reason: z.string() })),
   errors: z.array(z.object({ row: z.number().int(), code: z.string(), message: z.string() })),
+  /** Imported, but something to look at (e.g. a customerRef that matched no customer: no customer linked). */
+  warnings: z.array(z.object({ row: z.number().int(), code: z.string(), message: z.string() })),
 });
 export type GiftCardImportResult = z.infer<typeof GiftCardImportResultSchema>;
 

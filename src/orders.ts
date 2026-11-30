@@ -162,7 +162,10 @@ export const OrderOpenSchema = z.object({
   id: z.uuid(),
   type: z.enum(ORDER_TYPES),
   customerId: id.nullable().default(null),
-  customerName: z.string().trim().min(1).max(200),
+  /** The customer as the old system knows them, e.g. "erply:1234" (see GiftCardImportSchema). */
+  customerRef: z.string().trim().min(1).max(100).nullable().default(null),
+  /** Required unless the customer is found (then name, phone and email come from the customer). */
+  customerName: z.string().trim().min(1).max(200).nullable().default(null),
   customerPhone: z.string().trim().max(40).nullable().default(null),
   customerEmail: z.string().trim().max(200).nullable().default(null),
   items: z.array(OrderItemSchema).min(1).max(100),
