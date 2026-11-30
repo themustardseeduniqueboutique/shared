@@ -1,0 +1,147 @@
+import { describe, expect, it } from 'vitest';
+import {
+  LABEL_PRESETS,
+  PurchaseOrderInputSchema,
+  QuickAddProductSchema,
+  StockAdjustInputSchema,
+  VendorInputSchema,
+  countVarianceTotals,
+  expandLabels,
+  labelBarcodeValue,
+  layoutLabels,
+  purchaseOrderStatusAfterReceiving,
+  sellThroughBasisPoints,
+  suggestedOrderQty,
+  variantDisplayName,
+} from '../src/inventory.js';
+import { code128Values } from '../src/code128.js';
+
+const preset = (id: string) => LABEL_PRESETS.find((p) => p.id === id)!;
+
+describe('label presets', () => {
+  it('fit on their page', () => {
+    for (const p of LABEL_PRESETS) {
+      const right = p.marginLeftIn + (p.columns - 1) * p.pitchXIn + p.labelWidthIn;
+      const bottom = p.marginTopIn + (p.rows - 1) * p.pitchYIn + p.labelHeightIn;
+      expect(right, p.id).toBeLessThanOrEqual(p.pageWidthIn + 1e-9);
+      expect(bottom, p.id).toBeLessThanOrEqual(p.pageHeightIn + 1e-9);
+      expect(p.pitchXIn, p.id).toBeGreaterThanOrEqual(p.labelWidthIn - 1e-9);
+      expect(p.pitchYIn, p.id).toBeGreaterThanOrEqual(p.labelHeightIn - 1e-9);
+    }
+  });
+
+  it('Avery 5160 is 3 x 10 on letter, centered', () => {
+    const p = preset('avery-5160');
+    expect(p.columns * p.rows).toBe(30);
+    const right = p.marginLeftIn + (p.columns - 1) * p.pitchXIn + p.labelWidthIn;
+    expect(p.pageWidthIn - right).toBeCloseTo(p.marginLeftIn, 6);
+  });
+});
+
+describe('layoutLabels', () => {
+  it('fills rows left to right and starts new pages', () => {
+    const p = preset('avery-5160');
+    const pages = layoutLabels(p, 31);
+    expect(pages).toHaveLength(2);
+    expect(pages[0]).toHaveLength(30);
+    expect(pages[0]![1]).toMatchObject({ row: 0, column: 1, xIn: 0.1875 + 2.75, yIn: 0.5 });
+    expect(pages[0]![3]).toMatchObject({ row: 1, column: 0, yIn: 1.5 });
+    expect(pages[1]![0]).toMatchObject({ index: 30, row: 0, column: 0 });
+  });
+
+  it('skips used labels on the first sheet only', () => {
+    const pages = layoutLabels(preset('avery-5160'), 3, 29);
+    expect(pages[0]).toHaveLength(1);
+    expect(pages[0]![0]).toMatchObject({ row: 9, column: 2 });
+    expect(pages[1]!.map((x) => x.index)).toEqual([1, 2]);
+  });
+
+  it('puts one roll label per page and ignores skip', () => {
+    const pages = layoutLabels(preset('thermal-2.25x1.25'), 3, 5);
+    expect(pages.map((pg) => pg.length)).toEqual([1, 1, 1]);
+    expect(pages[2]![0]).toMatchObject({ xIn: 0, yIn: 0 });
+  });
+
+  it('expands quantities', () => {
+    expect(expandLabels([{ id: 'a', quantity: 2 }, { id: 'b', quantity: 1 }, { id: 'c', quantity: 0 }]).map((x) => x.id)).toEqual(['a', 'a', 'b']);
+  });
+});
+
+describe('label barcodes', () => {
+  it('uses the barcode, else the SKU, only when Code 128 can encode it', () => {
+    expect(labelBarcodeValue({ barcode: '0001234', sku: 'LD-S' })).toBe('0001234');
+    expect(labelBarcodeValue({ barcode: null, sku: 'LD-S' })).toBe('LD-S');
+    expect(labelBarcodeValue({ barcode: 'é123', sku: 'LD-S' })).toBe('LD-S');
+    expect(labelBarcodeValue({ barcode: null, sku: 'Café' })).toBeNull();
+    expect(() => code128Values(labelBarcodeValue({ barcode: null, sku: 'LD-S-BLU' })!)).not.toThrow();
+  });
+});
+
+describe('purchase orders', () => {
+  it('works out the status after a delivery', () => {
+    expect(purchaseOrderStatusAfterReceiving([{ qtyOrdered: 3, qtyReceived: 0 }])).toBe('ordered');
+    expect(purchaseOrderStatusAfterReceiving([{ qtyOrdered: 3, qtyReceived: 1 }, { qtyOrdered: 2, qtyReceived: 2 }])).toBe('partial');
+    expect(purchaseOrderStatusAfterReceiving([{ qtyOrdered: 3, qtyReceived: 4 }, { qtyOrdered: 2, qtyReceived: 2 }])).toBe('received');
+    expect(purchaseOrderStatusAfterReceiving([])).toBe('ordered');
+  });
+
+  it('rejects the same item twice', () => {
+    const r = PurchaseOrderInputSchema.safeParse({ lines: [{ variantId: 'v1', qtyOrdered: 1 }, { variantId: 'v1', qtyOrdered: 2 }] });
+    expect(r.success).toBe(false);
+    expect(PurchaseOrderInputSchema.parse({ vendorId: 'x', lines: [{ variantId: 'v1', qtyOrdered: 1 }] }).lines[0]!.unitCostCents).toBeNull();
+  });
+
+  it('suggests order quantities', () => {
+    expect(suggestedOrderQty({ onHand: 1, reorderPoint: 2, reorderQty: 6 })).toBe(6);
+    expect(suggestedOrderQty({ onHand: 1, reorderPoint: 2, reorderQty: null })).toBe(2);
+    expect(suggestedOrderQty({ onHand: -2, reorderPoint: 0, reorderQty: null })).toBe(3);
+    expect(suggestedOrderQty({ onHand: 5, reorderPoint: 2, reorderQty: null })).toBe(1);
+  });
+});
+
+describe('adjustments and counts', () => {
+  it('needs a quantity for add/remove and a note for "Other"', () => {
+    expect(StockAdjustInputSchema.safeParse({ items: [{ variantId: 'v', mode: 'add', quantity: 0 }], reason: 'Found' }).success).toBe(false);
+    expect(StockAdjustInputSchema.safeParse({ items: [{ variantId: 'v', mode: 'set', quantity: 0 }], reason: 'Correction' }).success).toBe(true);
+    expect(StockAdjustInputSchema.safeParse({ items: [{ variantId: 'v', mode: 'remove', quantity: 1 }], reason: 'Other' }).success).toBe(false);
+    expect(StockAdjustInputSchema.safeParse({ items: [{ variantId: 'v', mode: 'remove', quantity: 1 }], reason: 'Other', note: 'Display' }).success).toBe(true);
+    expect(StockAdjustInputSchema.safeParse({ items: [{ variantId: 'v', mode: 'add', quantity: 1 }], reason: 'Because' }).success).toBe(false);
+  });
+
+  it('totals count variances at cost, including uncounted items set to zero', () => {
+    const t = countVarianceTotals(
+      [
+        { variance: -2, costCents: 1000 },
+        { variance: 1, costCents: 500 },
+        { variance: -1, costCents: null },
+      ],
+      [{ onHand: 3, costCents: 200 }, { onHand: -1, costCents: 999 }],
+    );
+    expect(t).toEqual({ unitsShort: 6, unitsOver: 1, varianceCostCents: -2000 + 500 - 600 });
+  });
+});
+
+describe('misc', () => {
+  it('sell-through', () => {
+    expect(sellThroughBasisPoints(3, 1)).toBe(7500);
+    expect(sellThroughBasisPoints(0, 0)).toBeNull();
+    expect(sellThroughBasisPoints(2, -5)).toBe(10000);
+  });
+
+  it('vendor input turns empty strings into nulls and checks emails', () => {
+    const v = VendorInputSchema.parse({ name: ' Acme ', email: '', phone: ' ', notes: null });
+    expect(v).toMatchObject({ name: 'Acme', email: null, phone: null, notes: null, contactName: null, active: true });
+    expect(VendorInputSchema.safeParse({ name: 'X', email: 'nope' }).success).toBe(false);
+  });
+
+  it('quick add defaults', () => {
+    const q = QuickAddProductSchema.parse({ staffUserId: 'u1', name: 'Scarf', priceCents: 1800, sku: '' });
+    expect(q).toMatchObject({ sku: null, barcode: null, onHand: 0, options: {}, taxClassId: null });
+    expect(QuickAddProductSchema.safeParse({ staffUserId: 'u1', name: 'Scarf', priceCents: -1 }).success).toBe(false);
+  });
+
+  it('display names match the register', () => {
+    expect(variantDisplayName('Linen Dress', { size: 'M', color: 'Blue' })).toBe('Linen Dress (M / Blue)');
+    expect(variantDisplayName('Tote', {})).toBe('Tote');
+  });
+});
