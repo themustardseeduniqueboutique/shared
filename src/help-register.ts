@@ -431,6 +431,47 @@ export const REGISTER_HELP: HelpTopic[] = [
     related: ['sell', 'settings'],
   },
   {
+    id: 'customer-display',
+    title: 'Customer display',
+    purpose:
+      'A second screen facing the customer shows the sale as you ring it up, what they saved, what they paid and their change. It stays off until a manager turns it on.',
+    tasks: [
+      {
+        id: 'turn-on',
+        title: 'Turn it on (manager)',
+        steps: ['Settings, then Customer display: choose On and tap Save.', 'To stop using it, choose Off and Save.'],
+      },
+      {
+        id: 'web',
+        title: "Put it on the customer's screen (web register)",
+        steps: [
+          'Tap Customer screen at the top (or Open the customer display in Settings): a new window opens.',
+          'Drag that window to the monitor facing the customer and press F11 there to fill the screen.',
+          'Closed by mistake? Customer screen opens it again, showing the sale in progress.',
+        ],
+      },
+      {
+        id: 'windows',
+        title: 'In the Windows app',
+        steps: [
+          'It opens by itself, full screen, on the second monitor whenever one is plugged in.',
+          'Unplug that monitor or turn the setting off and it closes.',
+        ],
+      },
+      {
+        id: 'shows',
+        title: 'What the customer sees',
+        steps: [
+          'Each item with its quantity and price, any discount or promotion, the tax and the total, and "You saved" when there are savings.',
+          'What they have paid and what is left, then "Thank you" with their change. Between customers: "Thank you" and the store name, with the logo from the receipt design.',
+          "Never staff names, notes, discount reasons, card numbers or the customer's points or store credit: just their first name. In training mode it shows the TRAINING stripe too.",
+        ],
+      },
+    ],
+    manager: ['Turning the customer display on or off (Settings).'],
+    related: ['settings', 'sell'],
+  },
+  {
     id: 'settings',
     title: 'Settings (managers)',
     purpose: "This register's printer, cash drawer and card terminal, and a few store rules.",
@@ -468,7 +509,7 @@ export const REGISTER_HELP: HelpTopic[] = [
       },
     ],
     manager: ['Only managers and admins see Settings.'],
-    related: ['training'],
+    related: ['training', 'customer-display'],
   },
 ];
 
@@ -483,6 +524,7 @@ export const STAFF_QUICK_START: HelpGuide = {
     { heading: 'Open the day', topic: 'day', tasks: ['open'] },
     { heading: 'Sell', topic: 'sell', tasks: ['add', 'pay', 'finish'] },
     { heading: 'Discounts', topic: 'sell', tasks: ['discount'] },
+    { heading: "The customer's screen", topic: 'customer-display', tasks: ['shows'] },
     { heading: 'Gift cards', topic: 'gift-cards', tasks: ['sell', 'pay'] },
     { heading: 'Layaways', topic: 'layaways', tasks: ['layaway', 'pay-pickup'] },
     { heading: 'Returns and exchanges', topic: 'returns', tasks: ['with-receipt', 'refund', 'exchange'] },
