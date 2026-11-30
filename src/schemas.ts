@@ -93,8 +93,10 @@ export const ProductSchema = z.object({
   /** The most a cashier may enter for an open-price item (null = no limit). */
   maxPriceCents: nonNegCents.nullable().optional(),
   /**
-   * No discounts (Erply `nonDiscountable`): the register refuses a manual discount on it, an order
-   * discount and automatic promotions skip it, and the API refuses a sale that discounts it anyway.
+   * No discounts (Erply `nonDiscountable`): the register refuses a manual discount on it, and an order
+   * discount and discount promotions (percent off, amount off, buy N get M, spend X get Y) skip it; a
+   * set price (a sale-price promotion, e.g. an Erply price list such as Clearance) still applies, as in
+   * Erply. The API flags a synced sale that discounts it anyway (kept, on Needs attention).
    */
   noDiscounts: z.boolean().optional(),
   /**
