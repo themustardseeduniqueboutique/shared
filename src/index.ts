@@ -7,6 +7,7 @@ export * from './verify.js';
 export * from './receipt.js';
 export * from './code128.js';
 export * from './receipt-html.js';
+export * from './cash.js';
 export * from './customers.js';
 export * from './inventory.js';
 export * from './giftcards.js';
