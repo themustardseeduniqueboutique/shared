@@ -83,6 +83,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Scan the barcode, or type a name or SKU in the box and press Enter.',
           'Several of the same item: type the number and * first (3* for three), then scan.',
           'More than one match: pick the right size or color from the list.',
+          'No barcode (gift wrap, alterations, bags): tap Quick keys and tap the tile.',
           'Tap the quantity to change it. Remove takes the line off.',
         ],
       },
@@ -122,7 +123,7 @@ export const REGISTER_HELP: HelpTopic[] = [
       },
     ],
     where: [
-      'Shortcut keys are on the buttons: F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold, F10 gift card.',
+      'Shortcut keys are on the buttons: F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold.',
       'More… has everything else: held sales, notes, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, the X report and closing the day.',
       'The top bar says Synced when every sale has been sent. Selling works without internet: sales send by themselves when it is back.',
     ],
@@ -189,7 +190,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'sell',
         title: 'Sell or reload a card',
         steps: [
-          'Tap More…, then Gift card (F10), then Sell or reload.',
+          'Tap More…, then Gift card, then Sell or reload.',
           'Scan the card (or type its number) and type the amount.',
           'The card goes on the sale: take payment as usual.',
           'A gift card slip with the balance prints with the receipt.',
