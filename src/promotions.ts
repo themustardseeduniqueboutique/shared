@@ -14,10 +14,16 @@ import { allocate, percentOf } from './money.js';
  * other promotion:
  *
  *   - buy_get      buy N, get M at X% off               ("Buy 2 scarves, get 1 free"): for every
- *                  N + M matching units, the M cheapest of all of them get X% off (100% = free)
- *   - spend_get    spend $X, get $Y off                 ("Spend $100, get $10 off"): once the
- *                  matching items add up to $X (at their price, before discounts), $Y comes off,
- *                  shared across them in proportion to their price; once per sale
+ *                  N + M matching units, the M cheapest of all of them get X% off (100% = free);
+ *                  the saving is shared across the matching items in proportion to their price
+ *   - spend_get    spend $X, get $Y off                 ("Spend $100, get $10 off"): once what the
+ *                  customer pays for the matching items (after the cashier's line and order
+ *                  discounts) reaches $X, $Y comes off, shared across them in proportion to their
+ *                  price; once per sale
+ *
+ * A whole-sale saving is shared over the items like an order discount (QC Q49, coordinator
+ * 2026-11-30): each item carries its part, so returning some of them refunds exactly what was paid
+ * for them, with no claw-back at the return.
  *
  * Matching items: everything in the store, or the selected products / variants / categories /
  * brands, minus excluded products / variants. Dates are store-local calendar days (inclusive).
@@ -33,7 +39,10 @@ import { allocate, percentOf } from './money.js';
  * discounts (a line discount and its share of an order discount) stack with each other but not
  * with a promotion: on a line that has both, whichever saves the customer MORE applies (QC Q33);
  * on a tie the cashier's own discount stays. The caller passes what the manual discounts save
- * (`manualDiscountCents`).
+ * (`manualDiscountCents`). A whole-sale deal (buy N get M, spend X get Y) is weighed the same way as
+ * a whole: its saving against the cashier's discounts on all its items together, so it is never
+ * kept in part, and a deal and an order discount never share items (owner rule, MASTER §13
+ * 2026-11-29: "manual discounts stack; automatic promotions never stack with anything").
  *
  * Money is integer cents. A promotion's discount on a line is computed here once and applied
  * as a fixed line discount, so every register, the API's checks and the receipts agree.
@@ -82,7 +91,7 @@ const PromotionFields = z.object({
   /** buy_get: how many to buy (N) and how many then get the discount (M). Optional: older clients leave them out. */
   buyQuantity: z.int().min(1).max(99).nullable().optional(),
   getQuantity: z.int().min(1).max(99).nullable().optional(),
-  /** spend_get: what the matching items must add up to ($X, at their price before discounts). */
+  /** spend_get: what the customer must pay for the matching items ($X, after the cashier's line and order discounts). */
   thresholdCents: z.int().min(1).max(100_000_000).nullable().optional(),
   /** sale_price: what each listed item sells for. Items priced at or below it are unaffected. */
   salePrices: z
@@ -247,6 +256,11 @@ export interface PromotionDecision {
   manualCents: number;
   /** 'promotion' = the promotion applies; 'manual' = the cashier's discounts save at least as much and stay. */
   applied: 'promotion' | 'manual';
+  /**
+   * A whole-sale promotion (buy_get / spend_get): it applies to all the lines it shares over or to
+   * none of them, whichever saves more than the cashier's discounts on those lines together.
+   */
+  saleWide?: boolean;
 }
 
 export interface AppliedPromotion {
@@ -324,36 +338,47 @@ export function promotionMatches(p: Promotion, line: Pick<PromotionLine, 'varian
  * takes nothing off are left out), given that these are the items it can use: the caller passes
  * the sale's eligible lines that have no other promotion. Lines that don't match are ignored.
  *  - buy_get: units = every matching unit; for each full group of N + M units, M units get the
- *    percent off, always the cheapest units of the sale (ties: the line that sorts first), each
- *    unit's saving rounded on its own price.
- *  - spend_get: when the matching lines' price × quantity adds up to the threshold, the amount
- *    comes off (never more than they cost), shared in proportion to each line's price × quantity.
+ *    percent off, always the cheapest units of the sale, each unit's saving rounded on its own
+ *    price. That saving is then shared over every matching line in proportion to its price ×
+ *    quantity (QC Q49), so a line's part is what a return of it gives back.
+ *  - spend_get: when what the customer pays for the matching lines (price × quantity less each
+ *    line's `manualDiscountCents`, QC Q50) reaches the threshold, the amount comes off (never more
+ *    than their price), shared in proportion to each line's price × quantity.
+ * Shares follow price × quantity only, so a check that can't see the cashier's discounts (the
+ * API's) works out the same shares; those discounts only decide whether spend_get applies.
  */
-export function salePromotionShares(p: Promotion, lines: readonly Omit<PromotionLine, 'eligible' | 'manualDiscountCents'>[]): Map<string, number> {
+export function salePromotionShares(p: Promotion, lines: readonly Omit<PromotionLine, 'eligible'>[]): Map<string, number> {
   const out = new Map<string, number>();
   const usable = lines.filter((l) => l.quantity > 0 && l.unitPriceCents > 0 && Number.isSafeInteger(l.unitPriceCents * l.quantity) && promotionMatches(p, l));
+  if (!usable.length) return out;
+  const gross = usable.map((l) => l.unitPriceCents * l.quantity);
+  const share = (total: number) => {
+    const parts = allocate(total, gross);
+    usable.forEach((l, k) => parts[k]! > 0 && out.set(l.lineId, parts[k]!));
+  };
   if (p.kind === 'buy_get') {
     const n = p.buyQuantity ?? 0;
     const m = p.getQuantity ?? 0;
     if (n < 1 || m < 1) return out;
     const units = usable.reduce((a, l) => a + l.quantity, 0);
     let left = Math.floor(units / (n + m)) * m;
+    let total = 0;
     const cheapestFirst = [...usable].sort((a, b) => a.unitPriceCents - b.unitPriceCents || (a.lineId < b.lineId ? -1 : a.lineId > b.lineId ? 1 : 0));
     for (const l of cheapestFirst) {
       if (left <= 0) break;
       const k = Math.min(l.quantity, left);
       left -= k;
-      const cents = Math.min(k * percentOf(l.unitPriceCents, p.percentBasisPoints ?? 0), l.unitPriceCents * l.quantity);
-      if (cents > 0) out.set(l.lineId, cents);
+      total += Math.min(k * percentOf(l.unitPriceCents, p.percentBasisPoints ?? 0), l.unitPriceCents * l.quantity);
     }
+    if (total > 0) share(total);
     return out;
   }
   if (p.kind === 'spend_get') {
-    const gross = usable.map((l) => l.unitPriceCents * l.quantity);
-    const base = gross.reduce((a, b) => a + b, 0);
-    if (!usable.length || !p.thresholdCents || base < p.thresholdCents) return out;
-    const parts = allocate(Math.min(p.amountCents ?? 0, base), gross);
-    usable.forEach((l, k) => parts[k]! > 0 && out.set(l.lineId, parts[k]!));
+    const price = gross.reduce((a, b) => a + b, 0);
+    // What the customer pays for them after the cashier's discounts (each capped at the line's price).
+    const paid = usable.reduce((a, l, k) => a + gross[k]! - Math.min(Math.max(0, l.manualDiscountCents ?? 0), gross[k]!), 0);
+    if (!p.thresholdCents || paid < p.thresholdCents) return out;
+    share(Math.min(p.amountCents ?? 0, price));
   }
   return out;
 }
@@ -392,6 +417,8 @@ export function promotionForCustomer(p: Pick<Promotion, 'customerTags'>, custome
  * For each eligible line a promotion applies to: its best promotion (never more than one; ties
  * go to the promotion whose id sorts first, so every device makes the same choice), compared with
  * what the line's manual discounts save. The promotion applies only if it saves strictly more.
+ * A whole-sale promotion is compared as a whole: its saving over all its lines against their manual
+ * discounts together (so a deal is never kept in part next to the cashier's discounts).
  */
 export function decidePromotions(
   lines: readonly PromotionLine[],
@@ -421,6 +448,8 @@ export function decidePromotions(
   // "No discounts" items (PRO-09) neither count towards nor share in a whole-sale deal.
   let free = lines.filter((l) => l.eligible && !l.noDiscounts && !best.has(l.lineId));
   let left = inPlay.filter(isSalePromotion);
+  /** Whole-sale promotions chosen, and whether each saves more than the cashier's discounts on its lines. */
+  const dealWins = new Map<string, boolean>();
   while (free.length && left.length) {
     let top: { p: Promotion; shares: Map<string, number>; total: number } | null = null;
     for (const p of left) {
@@ -433,13 +462,18 @@ export function decidePromotions(
     for (const [lineId, cents] of chosen.shares) best.set(lineId, { p: chosen.p, cents });
     free = free.filter((l) => !promotionMatches(chosen.p, l));
     left = left.filter((p) => p !== chosen.p);
+    // The deal against the cashier's discounts on the lines it shares over, together.
+    const manual = lines.filter((l) => chosen.shares.has(l.lineId)).reduce((a, l) => a + Math.max(0, l.manualDiscountCents ?? 0), 0);
+    dealWins.set(chosen.p.id, chosen.total > manual);
   }
   const out: PromotionDecision[] = [];
   for (const line of lines) {
     const b = best.get(line.lineId);
     if (!b) continue;
     const manual = Math.max(0, line.manualDiscountCents ?? 0);
-    out.push({ lineId: line.lineId, promotionId: b.p.id, name: b.p.name, promotionCents: b.cents, manualCents: manual, applied: b.cents > manual ? 'promotion' : 'manual' });
+    const deal = dealWins.get(b.p.id);
+    const wins = deal === undefined ? b.cents > manual : deal;
+    out.push({ lineId: line.lineId, promotionId: b.p.id, name: b.p.name, promotionCents: b.cents, manualCents: manual, applied: wins ? 'promotion' : 'manual', ...(deal === undefined ? {} : { saleWide: true }) });
   }
   return out;
 }

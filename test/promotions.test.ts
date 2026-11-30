@@ -15,6 +15,7 @@ import {
   promotionStatus,
   promotionsInPlay,
   receiptToText,
+  salePromotionShares,
   verifySaleRecord,
   withPromotions,
   type Promotion,
@@ -366,23 +367,43 @@ describe('buy N get M and spend X get Y (PRO-05 / PRO-06): worked out over the w
     expect(PromotionSchema.parse({ id: 'old', updatedAt: UPDATED, name: 'Old', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything' }).buyQuantity).toBeUndefined();
   });
 
-  it('buy 2 get 1 free: for every 3 matching units, the cheapest units of the sale are free', () => {
-    // 5 scarves: one group of 3, so one unit free: the cheapest ($15).
-    expect(run([scarf('a', 3000), scarf('b', 2000, 2), scarf('c', 1500), scarf('d', 2500)], [b2g1])).toEqual([['c', 'p-b2g1', 1500]]);
-    // 6 scarves: two groups, so the two cheapest units (both $20 on one line of 2).
-    expect(run([scarf('a', 3000), scarf('b', 2000, 2), scarf('d', 2500, 3)], [b2g1])).toEqual([['b', 'p-b2g1', 4000]]);
+  it('buy 2 get 1 free: for every 3 matching units the cheapest units’ price comes off, shared over the matching items by price (QC Q49)', () => {
+    // 5 scarves: one group of 3, so one unit free: the cheapest ($15), shared over the $110 of scarves.
+    expect(run([scarf('a', 3000), scarf('b', 2000, 2), scarf('c', 1500), scarf('d', 2500)], [b2g1])).toEqual([
+      ['a', 'p-b2g1', 409],
+      ['b', 'p-b2g1', 545],
+      ['c', 'p-b2g1', 205],
+      ['d', 'p-b2g1', 341],
+    ]);
+    // 6 scarves: two groups, so the two cheapest units ($40) come off, shared over the $145.
+    expect(run([scarf('a', 3000), scarf('b', 2000, 2), scarf('d', 2500, 3)], [b2g1])).toEqual([
+      ['a', 'p-b2g1', 828],
+      ['b', 'p-b2g1', 1103],
+      ['d', 'p-b2g1', 2069],
+    ]);
+    // QC's example: $30 / $20 / $10, the $10 off is shared, so returning the $30 scarf refunds $25 (not $30).
+    expect(run([scarf('a', 3000), scarf('b', 2000), scarf('c', 1000)], [b2g1])).toEqual([
+      ['a', 'p-b2g1', 500],
+      ['b', 'p-b2g1', 333],
+      ['c', 'p-b2g1', 167],
+    ]);
     // 2 scarves: no group yet.
     expect(run([scarf('a', 3000), scarf('b', 2000)], [b2g1])).toEqual([]);
     // Non-matching items don't count.
     expect(run([scarf('a', 3000), scarf('b', 2000), line({ lineId: 'x', variantId: 'v-x', unitPriceCents: 500 })], [b2g1])).toEqual([]);
   });
 
-  it('buy 3 get 2 at 50% off: each unit rounds on its own price; ties go to the line that sorts first', () => {
+  it('buy 3 get 2 at 50% off: each free unit rounds on its own price, then the saving is shared by price', () => {
     const half = promo({ name: 'Buy 3 get 2 half off', kind: 'buy_get', buyQuantity: 3, getQuantity: 2, percentBasisPoints: 5000, ...SCARVES }, 'p-half');
-    expect(run([scarf('a', 1999), scarf('b', 1999), scarf('c', 1999), scarf('d', 4000, 2)], [half])).toEqual([
-      ['a', 'p-half', 1000],
-      ['b', 'p-half', 1000],
+    // Two $19.99 units at 50% off: $10.00 each (rounded on each unit), $20.00 shared over $139.97.
+    const shares = run([scarf('a', 1999), scarf('b', 1999), scarf('c', 1999), scarf('d', 4000, 2)], [half]);
+    expect(shares).toEqual([
+      ['a', 'p-half', 286],
+      ['b', 'p-half', 286],
+      ['c', 'p-half', 285],
+      ['d', 'p-half', 1143],
     ]);
+    expect(shares.reduce((a, s) => a + Number(s[2]), 0)).toBe(2000);
   });
 
   it('spend $100 get $10: shared by price once the matching items reach $100; nothing below it; once per sale', () => {
@@ -400,24 +421,39 @@ describe('buy N get M and spend X get Y (PRO-05 / PRO-06): worked out over the w
     const dress = line({ lineId: 'dress', variantId: 'v-dress', unitPriceCents: 8000, categoryId: 'c-dresses' });
     // The dress keeps its 25%; the $80 dress doesn't count towards "spend $100", so two scarves ($50) don't reach it.
     expect(run([dress, scarf('a', 3000), scarf('b', 2000)], [dresses, spend])).toEqual([['dress', 'p-dresses', 2000]]);
-    // Three scarves: buy 2 get 1 ($15 free) beats spend $100 (not reached); the dress keeps its own promotion.
-    expect(run([dress, scarf('a', 3000), scarf('b', 2000), scarf('c', 1500)], [dresses, spend, b2g1])).toEqual([
-      ['dress', 'p-dresses', 2000],
-      ['c', 'p-b2g1', 1500],
-    ]);
+    // Three scarves: buy 2 get 1 ($15 off, shared) beats spend $100 (not reached); the dress keeps its own promotion.
+    const shared = [
+      ['a', 'p-b2g1', 692],
+      ['b', 'p-b2g1', 462],
+      ['c', 'p-b2g1', 346],
+    ];
+    expect(run([dress, scarf('a', 3000), scarf('b', 2000), scarf('c', 1500)], [dresses, spend, b2g1])).toEqual([['dress', 'p-dresses', 2000], ...shared]);
     // Without the dress promotion, spend $100 ($10 over $145) saves less than the free scarf ($15): the scarves
     // take buy 2 get 1 and are used up by it, so the dress alone ($80) doesn't reach $100.
-    expect(run([dress, scarf('a', 3000), scarf('b', 2000), scarf('c', 1500)], [spend, b2g1])).toEqual([['c', 'p-b2g1', 1500]]);
+    expect(run([dress, scarf('a', 3000), scarf('b', 2000), scarf('c', 1500)], [spend, b2g1])).toEqual(shared);
   });
 
-  it('the cashier’s discount still wins on a line where it saves more (QC Q33), and per-line pricing ignores these kinds', () => {
+  it('a deal is weighed as a whole against the cashier’s discounts on its items, never kept in part (QC Q33, Q49); per-line pricing ignores these kinds', () => {
+    // $15 off the cheapest scarf by the cashier saves as much as the whole deal: the discount stays, and
+    // no scarf takes the deal (the other two don't keep their parts of it next to the discount).
     const d = decidePromotions([scarf('a', 3000), scarf('b', 2000), { ...scarf('c', 1500), manualDiscountCents: 1500 }], [b2g1], { today });
-    expect(d).toEqual([{ lineId: 'c', promotionId: 'p-b2g1', name: 'Buy 2 scarves, get 1 free', promotionCents: 1500, manualCents: 1500, applied: 'manual' }]);
+    expect(d.map((x) => [x.lineId, x.promotionCents, x.manualCents, x.applied, x.saleWide])).toEqual([
+      ['a', 692, 0, 'manual', true],
+      ['b', 462, 0, 'manual', true],
+      ['c', 346, 1500, 'manual', true],
+    ]);
+    // $5 off it: the deal ($15) saves more than the discounts ($5), so all three take it, the $5 line too.
+    const d2 = decidePromotions([scarf('a', 3000), scarf('b', 2000), { ...scarf('c', 1500), manualDiscountCents: 500 }], [b2g1], { today });
+    expect(d2.map((x) => [x.lineId, x.applied])).toEqual([
+      ['a', 'promotion'],
+      ['b', 'promotion'],
+      ['c', 'promotion'],
+    ]);
     expect(promotionDiscountFor(b2g1, { variantId: 'v', quantity: 3, unitPriceCents: 1000, categoryId: 'c-scarves' })).toBe(0);
     expect(promotionDiscountFor(spend, { variantId: 'v', quantity: 1, unitPriceCents: 50_000 })).toBe(0);
   });
 
-  it('prices into a sale record the API accepts (the free unit as a line discount)', () => {
+  it('prices into a sale record the API accepts (each line carries its part as a line discount)', () => {
     const cart = [
       { lineId: 'a', variantId: 'v-a', quantity: 2, unitPriceCents: 2000, taxClassId: 'general' },
       { lineId: 'b', variantId: 'v-b', quantity: 1, unitPriceCents: 1500, taxClassId: 'general' },
@@ -427,10 +463,36 @@ describe('buy N get M and spend X get Y (PRO-05 / PRO-06): worked out over the w
       [b2g1],
       { today },
     );
-    expect(applied).toEqual([{ lineId: 'b', promotionId: 'p-b2g1', name: 'Buy 2 scarves, get 1 free', discountCents: 1500 }]);
+    expect(applied).toEqual([
+      { lineId: 'a', promotionId: 'p-b2g1', name: 'Buy 2 scarves, get 1 free', discountCents: 1091 },
+      { lineId: 'b', promotionId: 'p-b2g1', name: 'Buy 2 scarves, get 1 free', discountCents: 409 },
+    ]);
     const priced = priceCart(withPromotions(cart, applied), RATES);
     expect(priced.totals.discountTotalCents).toBe(1500);
-    expect(priced.lines.find((l) => l.lineId === 'b')).toMatchObject({ lineDiscountCents: 1500, netCents: 0, taxCents: 0 });
+    expect(priced.lines.find((l) => l.lineId === 'a')).toMatchObject({ lineDiscountCents: 1091, netCents: 2909 });
+    expect(priced.lines.find((l) => l.lineId === 'b')).toMatchObject({ lineDiscountCents: 409, netCents: 1091 });
+  });
+
+  it('spend $X counts what the customer pays for the items, after the cashier’s line and order discounts (QC Q50)', () => {
+    const a = line({ lineId: 'a', variantId: 'va', unitPriceCents: 6000 });
+    // Two $60 items with $30 off one: $90 to pay, below $100, so nothing (before Q50 the other item got $5 off).
+    expect(run([a, line({ lineId: 'b', variantId: 'vb', unitPriceCents: 6000, manualDiscountCents: 3000 })], [spend])).toEqual([]);
+    // $10 off one: $110 to pay reaches it, but the deal ($10) saves no more than the cashier's discounts on its
+    // items ($10): the discount stays, and the deal applies to neither item (never part of it).
+    expect(run([a, line({ lineId: 'b', variantId: 'vb', unitPriceCents: 6000, manualDiscountCents: 1000 })], [spend])).toEqual([]);
+    // $55 + $50 with $8 off the $50: $97 to pay is below $100, so no deal, although the deal ($10) would save
+    // more than the $8 discount (counting prices before the discount, $105, it would have applied).
+    expect(run([line({ lineId: 'a', variantId: 'va', unitPriceCents: 5500 }), line({ lineId: 'b', variantId: 'vb', unitPriceCents: 5000, manualDiscountCents: 800 })], [spend])).toEqual([]);
+    // $4 off one: $116 to pay; the deal ($10) saves more than the discounts ($4): both take $5.
+    expect(run([a, line({ lineId: 'b', variantId: 'vb', unitPriceCents: 6000, manualDiscountCents: 400 })], [spend])).toEqual([
+      ['a', 'p-spend', 500],
+      ['b', 'p-spend', 500],
+    ]);
+    // The shares follow price only, so a check that can't see the cashier's discounts (the API's) gets the same ones.
+    expect([...salePromotionShares(spend, [{ lineId: 'a', variantId: 'va', quantity: 1, unitPriceCents: 6000 }, { lineId: 'b', variantId: 'vb', quantity: 1, unitPriceCents: 6000 }])]).toEqual([
+      ['a', 500],
+      ['b', 500],
+    ]);
   });
 });
 
