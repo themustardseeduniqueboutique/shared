@@ -1,4 +1,6 @@
 import type { SaleRecord } from './schemas.js';
+import { verifyGiftCards } from './giftcards.js';
+import { verifyOrderPayments } from './orders.js';
 
 /**
  * Checks that a sale record adds up. The API runs this on every synced sale and rejects
@@ -47,6 +49,7 @@ export function verifySaleRecord(sale: SaleRecord): string[] {
   if (sale.changeDueCents > 0 && !sale.tenders.some((t) => t.type === 'cash')) {
     problems.push('change due without a cash tender');
   }
+  problems.push(...verifyGiftCards(sale), ...verifyOrderPayments(sale));
   if (sale.kind === 'return' && sale.originalSaleId === null) {
     // Allowed for now (no-receipt returns), but flagged so the back office can review.
   }
