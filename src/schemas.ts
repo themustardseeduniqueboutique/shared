@@ -147,8 +147,34 @@ export const CatalogChangesSchema = z.object({
    * (store-details.ts `storeInfoFromDetails`).
    */
   store: StoreDetailsSchema.nullable().optional(),
+  /**
+   * Store-wide settings registers follow (the back office's app settings), when they changed since
+   * the cursor (a full pull sends them all); absent = unchanged. Loose here on purpose: read it with
+   * `catalogSettings`, which keeps the keys this register knows and drops anything odd, so a newer
+   * setting can never stop the catalog. A register keeps its own value as the fallback.
+   */
+  settings: z.record(z.string(), z.unknown()).optional(),
 });
 export type CatalogChanges = z.infer<typeof CatalogChangesSchema>;
+
+/** The store-wide settings a register understands (see CatalogChanges.settings). */
+export const CatalogSettingsSchema = z.object({
+  /** Days a receipt can be returned within; 0 = no limit. */
+  returnWindowDays: z.int().min(0).max(999),
+});
+export type CatalogSettings = Partial<z.infer<typeof CatalogSettingsSchema>>;
+
+/** The known, valid store-wide settings in a catalog pull (each key on its own; anything odd is left out). */
+export function catalogSettings(raw: unknown): CatalogSettings {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: CatalogSettings = {};
+  const shape = CatalogSettingsSchema.shape;
+  for (const key of Object.keys(shape) as (keyof typeof shape)[]) {
+    const v = shape[key].safeParse((raw as Record<string, unknown>)[key]);
+    if (v.success) out[key] = v.data;
+  }
+  return out;
+}
 
 // ---------- Sales (register -> API) ----------
 
