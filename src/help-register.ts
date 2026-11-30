@@ -127,7 +127,7 @@ export const REGISTER_HELP: HelpTopic[] = [
     where: [
       'Shortcut keys are on the buttons: F1 help, F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold, F10 gift card. Quick keys has no key: tap it.',
       'More… has everything else: held sales, notes, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, the X report and closing the day.',
-      'The top bar says Synced when every sale has been sent. Selling works without internet: sales send by themselves when it is back.',
+      'The top bar says Synced when every sale has been sent. Selling works without internet: sales send by themselves when it is back. Tap Offline in the top bar to see what still works and what needs the server.',
     ],
     manager: ['Discounts and price changes.', 'Opening the drawer without a sale.', 'Custom items over the store limit.', 'Tax-exempt sales on an expired certificate.'],
     related: ['returns', 'customers', 'gift-cards', 'layaways', 'more', 'training'],
