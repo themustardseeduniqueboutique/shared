@@ -306,7 +306,16 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Reprint last receipt, or Gift receipt (last sale).',
         ],
       },
-      { id: 'promotions', title: 'Promotions and coupons', steps: ['Store promotions apply by themselves.', 'For a coupon: More…, then Promotions, and type or scan the code.'] },
+      {
+        id: 'promotions',
+        title: 'Promotions and coupons',
+        steps: [
+          'Store promotions apply by themselves.',
+          'For a coupon: More…, then Promotions, and type or scan the code.',
+          'A promotion never adds to a discount you give: on each item (or on all the items of a "buy 2, get 1" or "spend $100" deal) the register keeps whichever saves the customer more.',
+          'A deal\'s saving is spread over its items, so returning one gives back what was paid for it.',
+        ],
+      },
     ],
     where: ['Lock register signs you out and keeps the sale open for when you come back.', 'Back office opens the back office in the browser.'],
     manager: ['Open drawer.', 'Quick add product (a new product made at the register).'],
