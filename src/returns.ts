@@ -233,6 +233,9 @@ export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPic
       orderId: ol.orderId,
       taxBreakdown: r.taxes,
       returnReason: pick.reason?.trim() ? pick.reason.trim().slice(0, 60) : null,
+      // Same promotion as when it was bought, so promotion reports net the return out.
+      promotionId: ol.promotionId,
+      discountLabel: ol.discountLabel,
     });
   }
   if (!lines.length) throw new Error('Choose at least one item to return.');

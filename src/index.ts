@@ -17,3 +17,4 @@ export * from './orders.js';
 export * from './registers.js';
 export * from './returns.js';
 export * from './catalog-import.js';
+export * from './promotions.js';

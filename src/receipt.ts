@@ -376,7 +376,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
           const m = (c: number) => formatUsd(c * s);
           text(twoCol(l.description, m(l.grossCents), width));
           if (block.showQuantityLine && l.quantity > 1) text(`  ${l.quantity} @ ${formatUsd(l.unitPriceCents)}`);
-          if (block.showLineDiscounts && l.lineDiscountCents > 0) text(twoCol('  Discount', m(-l.lineDiscountCents), width));
+          // A promotion's name (or another label) says why; long labels are cut to fit the line.
+          if (block.showLineDiscounts && l.lineDiscountCents > 0) text(twoCol(`  ${l.discountLabel?.trim() || 'Discount'}`, m(-l.lineDiscountCents), width));
           if (block.showSku) text(`  ${l.sku}`);
           if (s < 0 && l.returnReason) for (const r of wrap(`  Reason: ${l.returnReason}`, width)) text(r);
         };

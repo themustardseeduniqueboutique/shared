@@ -15,7 +15,8 @@ import {
  * Order of operations:
  *   1. gross = unit price x quantity
  *   2. line discount (percent of gross, or a fixed amount capped at gross)
- *   3. cart discount, spread across lines by their post-line-discount amount
+ *   3. cart discount, spread across lines by their post-line-discount amount (lines marked
+ *      `excludeFromCartDiscount`, e.g. items on a promotion, take no share of it)
  *   4. tax per rate on the summed taxable base, then spread back onto lines
  *
  * TAX ROUNDING IS UNVERIFIED for Oklahoma. This computes tax once per rate on the
@@ -35,6 +36,12 @@ export interface CartLineInput {
   /** null = not taxable. */
   taxClassId: string | null;
   discount?: Discount | null;
+  /**
+   * True for a line that must not take part in the cart (order) discount, e.g. an item on a
+   * promotion (promotions never stack, see promotions.ts). Its share goes to the other lines;
+   * an amount discount is capped at what those lines are worth.
+   */
+  excludeFromCartDiscount?: boolean;
 }
 
 export interface TaxRate {
@@ -138,9 +145,10 @@ export function priceCart(
   const gross = lineInputs.map((l) => mulDivRound(l.unitPriceCents, l.quantity, 1));
   const lineDisc = lineInputs.map((l, i) => discountAmount(gross[i]!, l.discount));
   const afterLine = gross.map((g, i) => g - lineDisc[i]!);
-  const afterLineSum = afterLine.reduce((a, b) => a + b, 0);
-  const cartDiscTotal = discountAmount(afterLineSum, cartDiscount);
-  const cartDisc = allocate(cartDiscTotal, afterLine);
+  const cartBase = afterLine.map((a, i) => (lineInputs[i]!.excludeFromCartDiscount ? 0 : a));
+  const cartBaseSum = cartBase.reduce((a, b) => a + b, 0);
+  const cartDiscTotal = discountAmount(cartBaseSum, cartDiscount);
+  const cartDisc = allocate(cartDiscTotal, cartBase);
   const net = afterLine.map((a, i) => a - cartDisc[i]!);
 
   const lineTax = lineInputs.map(() => 0);
