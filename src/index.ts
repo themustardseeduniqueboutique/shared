@@ -9,3 +9,4 @@ export * from './code128.js';
 export * from './receipt-html.js';
 export * from './customers.js';
 export * from './inventory.js';
+export * from './receipt-image.js';
