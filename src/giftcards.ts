@@ -158,7 +158,20 @@ export type GiftCardDetail = z.infer<typeof GiftCardDetailSchema>;
 
 // ---------- register endpoints ----------
 
-export const GiftCardLookupRequestSchema = z.object({ code: z.string().min(1).max(64) });
+/** Codes this short (Erply's 6- and 8-digit cards) are guessable: registers limit how often they can be checked. */
+export const GIFT_CARD_SHORT_CODE_MAX_LENGTH = 8;
+export function isShortGiftCardCode(code: string): boolean {
+  return code.length <= GIFT_CARD_SHORT_CODE_MAX_LENGTH;
+}
+
+export const GiftCardLookupRequestSchema = z.object({
+  code: z.string().min(1).max(80),
+  /**
+   * A manager who approved this check with their PIN at the register (checked there). Needed once a
+   * register has made 3 failed or short-code checks within 10 minutes (QC Q31).
+   */
+  approvedBy: id.nullable().optional(),
+});
 
 export const GiftCardLookupResponseSchema = z.object({
   /** Normalized code. */
@@ -255,6 +268,28 @@ export const GiftCardImportResultSchema = z.object({
   warnings: z.array(z.object({ row: z.number().int(), code: z.string(), message: z.string() })),
 });
 export type GiftCardImportResult = z.infer<typeof GiftCardImportResultSchema>;
+
+/**
+ * Move a card's whole balance to a new card at the register (retire a short-code plastic card onto a
+ * new long-number card): the old card is zeroed and closed. A manager does it, or approves it.
+ */
+export const RegisterGiftCardTransferSchema = z.object({
+  fromCode: z.string().min(1).max(80),
+  /** The new card's code (16+ characters), or an existing active card. */
+  toCode: z.string().min(1).max(80),
+  staffUserId: id,
+  approvedBy: id.nullable().optional(),
+  reason: z.string().trim().min(2).max(300).default('Moved to a new card'),
+});
+export type RegisterGiftCardTransfer = z.infer<typeof RegisterGiftCardTransferSchema>;
+
+export const RegisterGiftCardTransferResponseSchema = z.object({
+  /** last 4 only (the codes are like cash). */
+  fromLast4: z.string(),
+  toLast4: z.string(),
+  movedCents: nonNegCents,
+  balanceCents: nonNegCents,
+});
 
 // ---------- the website (Online Store register key) ----------
 //
