@@ -1,3 +1,4 @@
+import { foldCashRounding } from './cash-rounding.js';
 import { assertCents, assertNonNegativeCents, type Cents } from './money.js';
 
 /**
@@ -8,8 +9,12 @@ import { assertCents, assertNonNegativeCents, type Cents } from './money.js';
  * 'check' = a paper check (Erply payment type CHECK, 42 in the last 12 months): the check number is
  * the tender's `reference`; no change is given; it goes in the drawer but never counts as cash on
  * the Z report; a refund of a check-paid purchase goes back as cash, store credit or a gift card.
+ *
+ * 'cash_rounding' = PAY-11 (cash-rounding.ts): the pennies a cash payment or refund was rounded by,
+ * right after that cash tender, when the store rounds cash to 5¢ (off by default). Never chosen
+ * by the cashier, never money in the drawer; its sign can differ from the transaction's.
  */
-export const TENDER_TYPES = ['cash', 'card', 'gift_card', 'store_credit', 'points', 'deposit', 'online', 'check'] as const;
+export const TENDER_TYPES = ['cash', 'card', 'gift_card', 'store_credit', 'points', 'deposit', 'online', 'check', 'cash_rounding'] as const;
 export type TenderType = (typeof TENDER_TYPES)[number];
 
 export interface AppliedTender {
@@ -27,12 +32,13 @@ export interface TenderSummary {
 /**
  * For a sale (total >= 0) tenders are positive. For a return (total < 0) tenders are
  * negative (money going back out). Overpayment is not allowed here: cash change is
- * handled by `applyCash` before the tender is recorded.
+ * handled by `applyCash` before the tender is recorded. Cash rounding counts with the cash
+ * tender it follows (its own sign may differ).
  */
 export function summarizeTenders(totalCents: Cents, tenders: readonly AppliedTender[]): TenderSummary {
   assertCents(totalCents, 'total');
   let paid = 0;
-  for (const t of tenders) {
+  for (const t of foldCashRounding(tenders)) {
     assertCents(t.amountCents, `${t.type} tender`);
     if (totalCents >= 0 ? t.amountCents < 0 : t.amountCents > 0) {
       throw new RangeError(`${t.type} tender has the wrong sign for this transaction`);

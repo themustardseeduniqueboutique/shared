@@ -161,6 +161,8 @@ export type CatalogChanges = z.infer<typeof CatalogChangesSchema>;
 export const CatalogSettingsSchema = z.object({
   /** Days a receipt can be returned within; 0 = no limit. */
   returnWindowDays: z.int().min(0).max(999),
+  /** PAY-11 (cash-rounding.ts): 0 = cash is exact (the default), 5 = cash rounds to the nearest 5¢. */
+  cashRoundingCents: z.literal([0, 5]),
 });
 export type CatalogSettings = Partial<z.infer<typeof CatalogSettingsSchema>>;
 
@@ -171,7 +173,7 @@ export function catalogSettings(raw: unknown): CatalogSettings {
   const shape = CatalogSettingsSchema.shape;
   for (const key of Object.keys(shape) as (keyof typeof shape)[]) {
     const v = shape[key].safeParse((raw as Record<string, unknown>)[key]);
-    if (v.success) out[key] = v.data;
+    if (v.success) (out as Record<string, unknown>)[key] = v.data;
   }
   return out;
 }
