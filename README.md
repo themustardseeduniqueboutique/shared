@@ -18,6 +18,7 @@ Shared TypeScript code for the boutique POS system:
 - `archive.ts`: Erply's sales history as read-only archived receipts (look-ups, past purchases,
   returns from Erply receipts)
 - `open-price.ts`: items whose price the cashier enters at the sale (alterations, gift wrap, misc.)
+- `discount-reasons.ts`: the reason chips for manual discounts (Damaged, Price match, Staff, Loyalty, Other) and how a reason is stored (SELL-05)
 
 ## Use from another repo
 

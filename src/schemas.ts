@@ -194,6 +194,14 @@ export const SaleLineSchema = z.object({
   promotionId: id.nullable().default(null),
   /** What the line discount is called on the receipt, e.g. the promotion's name (null = "Discount"). */
   discountLabel: z.string().max(60).nullable().default(null),
+  /**
+   * Why the cashier gave this line its own discount (SELL-05): the reason chip as shown
+   * ("Damaged", "Price match", "Staff", "Loyalty") or the text typed for "Other". Only on sold lines
+   * with a manual line discount (lineDiscountCents > 0, promotionId null); missing = no reason.
+   */
+  discountReason: z.string().trim().max(60).nullable().optional(),
+  /** Sold lines with a price override (unitPriceCents below/above originalUnitPriceCents): the cashier's reason. */
+  priceReason: z.string().trim().max(60).nullable().optional(),
   /** The cashier entered this line's price (an open-price item; see open-price.ts). */
   priceEntered: z.boolean().optional(),
   /**
@@ -276,6 +284,8 @@ export const SaleRecordSchema = z.object({
    * {{note}} placeholder. Missing or false = a note for staff only (receipts, back office).
    */
   noteOnReceipt: z.boolean().optional(),
+  /** Why the order discount was given (SELL-05), like SaleLine.discountReason; it covers every line's cartDiscountCents. */
+  cartDiscountReason: z.string().trim().max(60).nullable().optional(),
   /** The register day/shift (cash office) this transaction belongs to. */
   shiftId: id.nullable().default(null),
   /** Loyalty points the customer redeemed on this transaction (value is in discounts/tenders). */
