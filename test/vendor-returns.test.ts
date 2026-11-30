@@ -76,12 +76,12 @@ describe('returns to a vendor (INV-10)', () => {
     expect(overOnHand(lines).map((l) => l.sku)).toEqual(['B', 'C']);
   });
 
-  it("lists credits for the accountant in dollars, with the difference, in the store's dates", () => {
+  it("lists credits for the accountant in dollars (numbers a spreadsheet can add), with the difference, in the store's dates", () => {
     const rows = vendorCreditsCsvRows([summary({}), summary({ id: 'r2', number: 'RV-0002', status: 'sent', creditCents: null, creditNoteNumber: null, creditedAt: null }), summary({ id: 'r3', number: 'RV-0003', expectedCents: 1999, creditCents: 2500 })]);
     expect(rows).toEqual([
       ['Credited on', 'Vendor', 'Return', 'Sent on', 'Credit note', 'Expected credit', 'Credited', 'Difference'],
-      ['2026-11-30', 'Sunny Wholesale', 'RV-0001', '2026-11-28', 'CN-881', '62.00', '60.00', '-2.00'],
-      ['2026-11-30', 'Sunny Wholesale', 'RV-0003', '2026-11-28', 'CN-881', '19.99', '25.00', '5.01'],
+      ['2026-11-30', 'Sunny Wholesale', 'RV-0001', '2026-11-28', 'CN-881', 62, 60, -2],
+      ['2026-11-30', 'Sunny Wholesale', 'RV-0003', '2026-11-28', 'CN-881', 19.99, 25, 5.01],
     ]);
     // 04:30 UTC is the evening before in the store (Central time).
     const central = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });

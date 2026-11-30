@@ -130,11 +130,12 @@ export function overOnHand<T extends { quantity: number; onHand: number; nonStoc
   return lines.filter((l) => !l.nonStock && l.quantity > l.onHand);
 }
 
-const dollars = (c: number) => `${c < 0 ? '-' : ''}${Math.floor(Math.abs(c) / 100)}.${String(Math.abs(c) % 100).padStart(2, '0')}`;
+/** Dollars as a number (cents / 100), so a spreadsheet can add them up and a negative difference stays a number. */
+const dollars = (c: number) => c / 100;
 
 /**
- * The accountant's list of vendor credits: header + one row per credited return, in dollars.
- * `dayOf` turns a timestamp into the store's date (default: its UTC date).
+ * The accountant's list of vendor credits: header + one row per credited return, money in dollars
+ * (numbers). `dayOf` turns a timestamp into the store's date (default: its UTC date).
  */
 export function vendorCreditsCsvRows(returns: readonly VendorReturnSummary[], dayOf: (iso: string) => string = (iso) => iso.slice(0, 10)): (string | number)[][] {
   const rows: (string | number)[][] = [['Credited on', 'Vendor', 'Return', 'Sent on', 'Credit note', 'Expected credit', 'Credited', 'Difference']];
