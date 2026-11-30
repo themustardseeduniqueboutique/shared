@@ -1,3 +1,4 @@
+import { foldCashRounding } from './cash-rounding.js';
 import { isReturnedLine } from './customers.js';
 import { originalSaleIdOf, soldLines } from './exchange.js';
 import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
@@ -96,6 +97,8 @@ function keyLabel(key: string, tenders: readonly SaleTender[]): string {
       return 'Cash';
     case 'check':
       return 'Check';
+    case 'cash_rounding':
+      return 'Cash rounding';
     default:
       return type.replace(/_/g, ' ');
   }
@@ -151,8 +154,10 @@ export function voidRecordProblems(v: SaleRecord, sale: SaleRecord, timeZone: st
     problems.push(`a void refunds the sale's ${formatUsd(sale.totalCents)} (tax ${formatUsd(sale.taxTotalCents)}), not ${formatUsd(v.totalCents)} (tax ${formatUsd(v.taxTotalCents)})`);
   }
 
-  const paid = addUp(sale.tenders, sale.customerId, false);
-  const refunded = addUp(v.tenders, v.customerId, true);
+  // Cash rounding (PAY-11) counts with its cash tender, so a void that rounds its cash the same
+  // way as the sale (or doesn't round at all) gives back exactly what was paid.
+  const paid = addUp(foldCashRounding(sale.tenders), sale.customerId, false);
+  const refunded = addUp(foldCashRounding(v.tenders), v.customerId, true);
   for (const [k, cents] of paid) {
     const out = refunded.get(k) ?? 0;
     if (out !== cents) problems.push(`${keyLabel(k, sale.tenders)}: ${formatUsd(cents)} was paid, but ${formatUsd(out)} goes back that way`);
@@ -160,6 +165,6 @@ export function voidRecordProblems(v: SaleRecord, sale: SaleRecord, timeZone: st
   for (const [k, cents] of refunded) {
     if (!paid.has(k)) problems.push(`${keyLabel(k, v.tenders)}: ${formatUsd(cents)} goes back, but the sale wasn't paid that way`);
   }
-  if (v.tenders.some((t) => t.amountCents > 0)) problems.push('a void only pays money back');
+  if (foldCashRounding(v.tenders).some((t) => t.amountCents > 0)) problems.push('a void only pays money back');
   return problems;
 }

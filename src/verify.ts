@@ -1,4 +1,5 @@
 import type { SaleRecord } from './schemas.js';
+import { CASH_ROUNDING_TENDER, cashRoundingProblems, foldCashRounding } from './cash-rounding.js';
 import { lineSign, signedTotalCents } from './exchange.js';
 import { verifyGiftCards } from './giftcards.js';
 import { verifyOrderPayments } from './orders.js';
@@ -101,7 +102,11 @@ export function verifySaleRecord(sale: SaleRecord): string[] {
   const expected = signedTotalCents(sale);
   const tendered = sum(sale.tenders, (t) => t.amountCents);
   if (tendered !== expected) problems.push(`tenders (${tendered}) != total (${expected})`);
-  for (const t of sale.tenders) {
+  // Cash rounding (PAY-11): each rounding tender rounds the cash tender right before it, and the
+  // sign rules apply to the exact amounts (each rounding added back to its cash tender).
+  problems.push(...cashRoundingProblems(sale.tenders));
+  for (const t of foldCashRounding(sale.tenders)) {
+    if (t.type === CASH_ROUNDING_TENDER) continue; // not after a cash tender: reported just above
     if (expected >= 0 && t.amountCents < 0) problems.push(`tender ${t.id}: negative on a ${expected === 0 ? 'transaction with nothing to refund' : sale.kind}`);
     if (expected <= 0 && t.amountCents > 0) problems.push(`tender ${t.id}: positive on a ${expected === 0 ? 'transaction with nothing to pay' : sale.kind}`);
     if (t.type === 'card' && (!t.providerId || !t.processorRef)) {

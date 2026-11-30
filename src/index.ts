@@ -37,3 +37,4 @@ export * from './help-register.js';
 export * from './voids.js';
 export * from './coupons.js';
 export * from './vendor-returns.js';
+export * from './cash-rounding.js';

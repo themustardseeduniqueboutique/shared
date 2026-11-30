@@ -161,6 +161,10 @@ export type CatalogChanges = z.infer<typeof CatalogChangesSchema>;
 export const CatalogSettingsSchema = z.object({
   /** Days a receipt can be returned within; 0 = no limit. */
   returnWindowDays: z.int().min(0).max(999),
+  /** PAY-11 (cash-rounding.ts): 0 = cash is exact (the default), 5 = cash rounds to the nearest 5¢. */
+  cashRoundingCents: z.literal([0, 5]),
+  /** 1 = the register records who sold each sale ("Sold by", SELL-21); 0 = off (the default). */
+  recordSoldBy: z.int().min(0).max(1),
 });
 export type CatalogSettings = Partial<z.infer<typeof CatalogSettingsSchema>>;
 
@@ -171,7 +175,7 @@ export function catalogSettings(raw: unknown): CatalogSettings {
   const shape = CatalogSettingsSchema.shape;
   for (const key of Object.keys(shape) as (keyof typeof shape)[]) {
     const v = shape[key].safeParse((raw as Record<string, unknown>)[key]);
-    if (v.success) out[key] = v.data;
+    if (v.success) (out as Record<string, unknown>)[key] = v.data;
   }
   return out;
 }
@@ -287,6 +291,12 @@ export const SaleRecordSchema = z.object({
   registerId: id,
   receiptNumber: z.string().min(1).max(40),
   staffUserId: id,
+  /**
+   * Who sold it, when the store records it (SELL-21, store setting recordSoldBy): a staff user id,
+   * picked at the register (it defaults to the cashier). Missing = the cashier (staffUserId). The
+   * "Sales by staff" report credits sold items to it and nets returns back to the original seller.
+   */
+  soldBy: id.nullable().optional(),
   customerId: id.nullable().default(null),
   originalSaleId: z.uuid().nullable().default(null),
   completedAt: isoDate,
