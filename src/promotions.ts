@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { percentOf } from './money.js';
+import { allocate, percentOf } from './money.js';
 
 /**
  * Promotions: automatic discounts the store sets up once in the back office, which every
@@ -9,6 +9,15 @@ import { percentOf } from './money.js';
  *   - percent_off  X% off each matching item          ("25% off Holiday Fragrance")
  *   - amount_off   $X off each matching unit           ("$10 off every jacket")
  *   - sale_price   listed items sell for a set price   ("Clearance", "40% Off Fall Fragrance" price list)
+ *
+ * and two that look at the whole sale (PRO-05 / PRO-06), over the matching items that have no
+ * other promotion:
+ *
+ *   - buy_get      buy N, get M at X% off               ("Buy 2 scarves, get 1 free"): for every
+ *                  N + M matching units, the M cheapest of all of them get X% off (100% = free)
+ *   - spend_get    spend $X, get $Y off                 ("Spend $100, get $10 off"): once the
+ *                  matching items add up to $X (at their price, before discounts), $Y comes off,
+ *                  shared across them in proportion to their price; once per sale
  *
  * Matching items: everything in the store, or the selected products / variants / categories /
  * brands, minus excluded products / variants. Dates are store-local calendar days (inclusive).
@@ -30,7 +39,7 @@ import { percentOf } from './money.js';
  * as a fixed line discount, so every register, the API's checks and the receipts agree.
  */
 
-export const PROMOTION_KINDS = ['percent_off', 'amount_off', 'sale_price'] as const;
+export const PROMOTION_KINDS = ['percent_off', 'amount_off', 'sale_price', 'buy_get', 'spend_get'] as const;
 export type PromotionKind = (typeof PROMOTION_KINDS)[number];
 export const PROMOTION_TRIGGERS = ['automatic', 'cashier'] as const;
 export type PromotionTrigger = (typeof PROMOTION_TRIGGERS)[number];
@@ -40,7 +49,13 @@ export const PROMOTION_KIND_LABELS: Record<PromotionKind, string> = {
   percent_off: 'Percent off',
   amount_off: 'Amount off each item',
   sale_price: 'Sale prices',
+  buy_get: 'Buy N, get M',
+  spend_get: 'Spend $X, get $Y off',
 };
+
+/** Kinds worked out over the whole sale rather than item by item (see decidePromotions). */
+export const SALE_PROMOTION_KINDS: readonly PromotionKind[] = ['buy_get', 'spend_get'];
+export const isSalePromotion = (p: Pick<Promotion, 'kind'>): boolean => p.kind === 'buy_get' || p.kind === 'spend_get';
 
 /** Large enough for the store's clearance list (4,846 products in Erply), small enough to sync. */
 export const MAX_PROMOTION_ITEMS = 20_000;
@@ -60,10 +75,15 @@ const PromotionFields = z.object({
   /** Shown to cashiers and printed on receipts next to the saving, e.g. "Holiday 25% off". */
   name: z.string().trim().min(1, 'needs a name').max(60),
   kind: z.enum(PROMOTION_KINDS),
-  /** percent_off: 1–10000 basis points (0.01%–100%). */
+  /** percent_off: 1–10000 basis points (0.01%–100%). buy_get: what the M units get off (10000 = free). */
   percentBasisPoints: z.int().min(1).max(10_000).nullable().default(null),
-  /** amount_off: cents off each unit (never more than the item's price). */
+  /** amount_off: cents off each unit (never more than the item's price). spend_get: cents off the sale ($Y). */
   amountCents: z.int().min(1).max(10_000_000).nullable().default(null),
+  /** buy_get: how many to buy (N) and how many then get the discount (M). Optional: older clients leave them out. */
+  buyQuantity: z.int().min(1).max(99).nullable().optional(),
+  getQuantity: z.int().min(1).max(99).nullable().optional(),
+  /** spend_get: what the matching items must add up to ($X, at their price before discounts). */
+  thresholdCents: z.int().min(1).max(100_000_000).nullable().optional(),
   /** sale_price: what each listed item sells for. Items priced at or below it are unaffected. */
   salePrices: z
     .array(z.object({ variantId: id, priceCents: z.int().min(0).max(100_000_000) }))
@@ -112,6 +132,21 @@ function checkPromotion(p: PromotionFieldsOut, ctx: z.RefinementCtx): void {
   const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
   if (p.kind === 'percent_off' && p.percentBasisPoints === null) issue('percentBasisPoints', 'a percent-off promotion needs a percent');
   if (p.kind === 'amount_off' && p.amountCents === null) issue('amountCents', 'an amount-off promotion needs an amount');
+  if (p.kind === 'buy_get') {
+    if (!p.buyQuantity) issue('buyQuantity', 'say how many to buy');
+    if (!p.getQuantity) issue('getQuantity', 'say how many get the discount');
+    if (p.percentBasisPoints === null) issue('percentBasisPoints', 'say what they get off (100% = free)');
+  } else {
+    if (p.buyQuantity != null) issue('buyQuantity', 'only buy-N-get-M promotions have a quantity to buy');
+    if (p.getQuantity != null) issue('getQuantity', 'only buy-N-get-M promotions have a quantity to get');
+  }
+  if (p.kind === 'spend_get') {
+    if (!p.thresholdCents) issue('thresholdCents', 'say how much the sale must reach');
+    if (p.amountCents === null) issue('amountCents', 'say how much comes off');
+    if (p.thresholdCents && p.amountCents !== null && p.amountCents > p.thresholdCents) issue('amountCents', 'what comes off is more than the amount to spend');
+  } else if (p.thresholdCents != null) {
+    issue('thresholdCents', 'only spend-and-get promotions have an amount to spend');
+  }
   if (p.kind === 'sale_price') {
     if (!p.salePrices.length) issue('salePrices', 'a sale-price promotion needs at least one item and price');
     if (p.appliesTo !== 'selected') issue('appliesTo', 'a sale-price promotion applies to the items it lists');
@@ -123,8 +158,8 @@ function checkPromotion(p: PromotionFieldsOut, ctx: z.RefinementCtx): void {
   } else if (p.appliesTo === 'selected' && !p.productIds.length && !p.variantIds.length && !p.categoryIds.length && !p.brandIds.length) {
     issue('appliesTo', 'choose the items it applies to, or "everything"');
   }
-  if (p.kind !== 'percent_off' && p.percentBasisPoints !== null) issue('percentBasisPoints', 'only percent-off promotions have a percent');
-  if (p.kind !== 'amount_off' && p.amountCents !== null) issue('amountCents', 'only amount-off promotions have an amount');
+  if (p.kind !== 'percent_off' && p.kind !== 'buy_get' && p.percentBasisPoints !== null) issue('percentBasisPoints', 'only percent-off and buy-N-get-M promotions have a percent');
+  if (p.kind !== 'amount_off' && p.kind !== 'spend_get' && p.amountCents !== null) issue('amountCents', 'only amount-off and spend-and-get promotions have an amount');
   if (p.kind !== 'sale_price' && p.salePrices.length) issue('salePrices', 'only sale-price promotions list prices');
   if (p.code !== null && p.trigger !== 'cashier') issue('code', 'only cashier promotions have a code');
   if (p.startDate && p.endDate && p.endDate < p.startDate) issue('endDate', 'the last day is before the first day');
@@ -248,6 +283,8 @@ function indexOf(p: Promotion): PromotionIndex {
  * callers decide which promotions are in play (see `applyPromotions`).
  */
 export function promotionDiscountFor(p: Promotion, line: Omit<PromotionLine, 'eligible' | 'lineId'>): number {
+  // buy_get / spend_get depend on the whole sale: see salePromotionShares.
+  if (isSalePromotion(p)) return 0;
   const ix = indexOf(p);
   if (ix.excludeVariants.has(line.variantId) || (line.productId && ix.excludeProducts.has(line.productId))) return 0;
   const gross = line.unitPriceCents * line.quantity;
@@ -256,15 +293,62 @@ export function promotionDiscountFor(p: Promotion, line: Omit<PromotionLine, 'el
     const price = ix.prices.get(line.variantId);
     return price !== undefined && price < line.unitPriceCents ? (line.unitPriceCents - price) * line.quantity : 0;
   }
-  const matches =
+  if (!promotionMatches(p, line)) return 0;
+  if (p.kind === 'percent_off') return Math.min(percentOf(gross, p.percentBasisPoints ?? 0), gross);
+  if (p.kind === 'amount_off') return Math.min((p.amountCents ?? 0) * line.quantity, gross);
+  return 0;
+}
+
+/** Whether a line is one of the items `p` lists (or everything), and not excluded. Ignores sale prices. */
+export function promotionMatches(p: Promotion, line: Pick<PromotionLine, 'variantId' | 'productId' | 'categoryId' | 'brandId'>): boolean {
+  const ix = indexOf(p);
+  if (ix.excludeVariants.has(line.variantId) || (line.productId && ix.excludeProducts.has(line.productId))) return false;
+  return (
     p.appliesTo === 'everything' ||
     ix.variants.has(line.variantId) ||
     (!!line.productId && ix.products.has(line.productId)) ||
     (!!line.categoryId && ix.categories.has(line.categoryId)) ||
-    (!!line.brandId && ix.brands.has(line.brandId));
-  if (!matches) return 0;
-  if (p.kind === 'percent_off') return Math.min(percentOf(gross, p.percentBasisPoints ?? 0), gross);
-  return Math.min((p.amountCents ?? 0) * line.quantity, gross);
+    (!!line.brandId && ix.brands.has(line.brandId))
+  );
+}
+
+/**
+ * What a buy_get or spend_get promotion takes off each of `lines` (line id -> cents; lines it
+ * takes nothing off are left out), given that these are the items it can use: the caller passes
+ * the sale's eligible lines that have no other promotion. Lines that don't match are ignored.
+ *  - buy_get: units = every matching unit; for each full group of N + M units, M units get the
+ *    percent off, always the cheapest units of the sale (ties: the line that sorts first), each
+ *    unit's saving rounded on its own price.
+ *  - spend_get: when the matching lines' price × quantity adds up to the threshold, the amount
+ *    comes off (never more than they cost), shared in proportion to each line's price × quantity.
+ */
+export function salePromotionShares(p: Promotion, lines: readonly Omit<PromotionLine, 'eligible' | 'manualDiscountCents'>[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const usable = lines.filter((l) => l.quantity > 0 && l.unitPriceCents > 0 && Number.isSafeInteger(l.unitPriceCents * l.quantity) && promotionMatches(p, l));
+  if (p.kind === 'buy_get') {
+    const n = p.buyQuantity ?? 0;
+    const m = p.getQuantity ?? 0;
+    if (n < 1 || m < 1) return out;
+    const units = usable.reduce((a, l) => a + l.quantity, 0);
+    let left = Math.floor(units / (n + m)) * m;
+    const cheapestFirst = [...usable].sort((a, b) => a.unitPriceCents - b.unitPriceCents || (a.lineId < b.lineId ? -1 : a.lineId > b.lineId ? 1 : 0));
+    for (const l of cheapestFirst) {
+      if (left <= 0) break;
+      const k = Math.min(l.quantity, left);
+      left -= k;
+      const cents = Math.min(k * percentOf(l.unitPriceCents, p.percentBasisPoints ?? 0), l.unitPriceCents * l.quantity);
+      if (cents > 0) out.set(l.lineId, cents);
+    }
+    return out;
+  }
+  if (p.kind === 'spend_get') {
+    const gross = usable.map((l) => l.unitPriceCents * l.quantity);
+    const base = gross.reduce((a, b) => a + b, 0);
+    if (!usable.length || !p.thresholdCents || base < p.thresholdCents) return out;
+    const parts = allocate(Math.min(p.amountCents ?? 0, base), gross);
+    usable.forEach((l, k) => parts[k]! > 0 && out.set(l.lineId, parts[k]!));
+  }
+  return out;
 }
 
 /** The promotions in play on `today`: automatic ones running, plus the cashier ones added to this sale. */
@@ -302,19 +386,43 @@ export function decidePromotions(
   const inPlay = promotionsInPlay(promotions, opts.today, opts.cashierPromotionIds, opts.customerTags).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (!inPlay.length) return [];
   const salePromos = inPlay.filter((p) => p.kind === 'sale_price');
-  const out: PromotionDecision[] = [];
+  const best = new Map<string, { p: Promotion; cents: number }>();
   for (const line of lines) {
     if (!line.eligible) continue;
     const onSale = salePromos.some((p) => promotionDiscountFor(p, line) > 0);
-    let best: { p: Promotion; cents: number } | null = null;
+    let top: { p: Promotion; cents: number } | null = null;
     for (const p of inPlay) {
       if (p.skipItemsOnSale && onSale && p.kind !== 'sale_price') continue;
       const cents = promotionDiscountFor(p, line);
-      if (cents > 0 && (!best || cents > best.cents)) best = { p, cents };
+      if (cents > 0 && (!top || cents > top.cents)) top = { p, cents };
     }
-    if (!best) continue;
+    if (top) best.set(line.lineId, top);
+  }
+  // buy_get / spend_get (PRO-05/06) use the items that took no other promotion: each item still
+  // gets one promotion at most. The one that saves the most goes first (ties: id order), then the
+  // next one over the items left, and so on. Items that only count towards one (the "buy" units)
+  // are used up by it too, but keep no promotion of their own.
+  let free = lines.filter((l) => l.eligible && !best.has(l.lineId));
+  let left = inPlay.filter(isSalePromotion);
+  while (free.length && left.length) {
+    let top: { p: Promotion; shares: Map<string, number>; total: number } | null = null;
+    for (const p of left) {
+      const shares = salePromotionShares(p, free);
+      const total = [...shares.values()].reduce((a, b) => a + b, 0);
+      if (total > 0 && (!top || total > top.total)) top = { p, shares, total };
+    }
+    if (!top) break;
+    const chosen = top;
+    for (const [lineId, cents] of chosen.shares) best.set(lineId, { p: chosen.p, cents });
+    free = free.filter((l) => !promotionMatches(chosen.p, l));
+    left = left.filter((p) => p !== chosen.p);
+  }
+  const out: PromotionDecision[] = [];
+  for (const line of lines) {
+    const b = best.get(line.lineId);
+    if (!b) continue;
     const manual = Math.max(0, line.manualDiscountCents ?? 0);
-    out.push({ lineId: line.lineId, promotionId: best.p.id, name: best.p.name, promotionCents: best.cents, manualCents: manual, applied: best.cents > manual ? 'promotion' : 'manual' });
+    out.push({ lineId: line.lineId, promotionId: b.p.id, name: b.p.name, promotionCents: b.cents, manualCents: manual, applied: b.cents > manual ? 'promotion' : 'manual' });
   }
   return out;
 }

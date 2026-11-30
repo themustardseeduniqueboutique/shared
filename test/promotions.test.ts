@@ -51,7 +51,7 @@ describe('promotion rules (schema)', () => {
     expect(why({ name: 'x', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything', code: 'SAVE10' })).toContain('code: only cashier promotions have a code');
     expect(why({ name: 'x', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything', startDate: '2026-12-10', endDate: '2026-12-01' })).toContain('endDate: the last day is before the first day');
     expect(why({ name: 'x', kind: 'sale_price', salePrices: [{ variantId: 'v1', priceCents: 1 }, { variantId: 'v1', priceCents: 2 }] })).toContain('salePrices: item v1 is listed twice');
-    expect(why({ name: 'x', kind: 'percent_off', percentBasisPoints: 1000, amountCents: 5, appliesTo: 'everything' })).toContain('amountCents: only amount-off promotions have an amount');
+    expect(why({ name: 'x', kind: 'percent_off', percentBasisPoints: 1000, amountCents: 5, appliesTo: 'everything' })).toContain('amountCents: only amount-off and spend-and-get promotions have an amount');
     expect(ok({ name: 'x', kind: 'percent_off', percentBasisPoints: 10_001, appliesTo: 'everything' })).toBe(false);
     expect(ok({ name: '  ', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything' })).toBe(false);
     expect(ok({ name: 'x', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything', startDate: '2026-02-30' })).toBe(false);
@@ -338,5 +338,98 @@ describe('promotions for tagged customers (CUS-06 / CUS-07)', () => {
     // A better promotion everyone gets wins over the staff price; they never add up.
     const dresses = PromotionSchema.parse({ id: 'p-dresses', updatedAt: '2026-11-30T00:00:00.000Z', name: 'Dresses 25%', kind: 'percent_off', percentBasisPoints: 2500, categoryIds: ['c-dresses'] });
     expect(applyPromotions([line], [staff, dresses], { today, customerTags: ['staff'] }).map((a) => [a.promotionId, a.discountCents])).toEqual([['p-dresses', 1250]]);
+  });
+});
+
+describe('buy N get M and spend X get Y (PRO-05 / PRO-06): worked out over the whole sale', () => {
+  const today = '2026-11-30';
+  const SCARVES = { appliesTo: 'selected' as const, categoryIds: ['c-scarves'] };
+  const b2g1 = promo({ name: 'Buy 2 scarves, get 1 free', kind: 'buy_get', buyQuantity: 2, getQuantity: 1, percentBasisPoints: 10_000, ...SCARVES }, 'p-b2g1');
+  const spend = promo({ name: 'Spend $100, get $10 off', kind: 'spend_get', thresholdCents: 10_000, amountCents: 1000, appliesTo: 'everything' }, 'p-spend');
+  const scarf = (lineId: string, price: number, quantity = 1) => line({ lineId, variantId: `v-${lineId}`, unitPriceCents: price, quantity, categoryId: 'c-scarves' });
+  const run = (lines: PromotionLine[], promotions: Promotion[]) => applyPromotions(lines, promotions, { today }).map((a) => [a.lineId, a.promotionId, a.discountCents]);
+
+  it('schema: each needs its numbers, and refuses contradictions', () => {
+    expect(PromotionInputSchema.safeParse({ name: 'B2G1', kind: 'buy_get', buyQuantity: 2, getQuantity: 1, percentBasisPoints: 10_000, appliesTo: 'everything' }).success).toBe(true);
+    expect(PromotionInputSchema.safeParse({ name: 'Spend', kind: 'spend_get', thresholdCents: 10_000, amountCents: 1000, appliesTo: 'everything' }).success).toBe(true);
+    const why = (p: PromotionInput) => {
+      const r = PromotionInputSchema.safeParse(p);
+      return r.success ? [] : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+    };
+    expect(why({ name: 'B', kind: 'buy_get', appliesTo: 'everything' })).toEqual(['buyQuantity: say how many to buy', 'getQuantity: say how many get the discount', 'percentBasisPoints: say what they get off (100% = free)']);
+    expect(why({ name: 'S', kind: 'spend_get', appliesTo: 'everything', thresholdCents: 1000, amountCents: 2000 })).toEqual(['amountCents: what comes off is more than the amount to spend']);
+    expect(why({ name: 'P', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything', buyQuantity: 2, thresholdCents: 500 })).toEqual([
+      'buyQuantity: only buy-N-get-M promotions have a quantity to buy',
+      'thresholdCents: only spend-and-get promotions have an amount to spend',
+    ]);
+    // Older stored promotions (no new fields) still read.
+    expect(PromotionSchema.parse({ id: 'old', updatedAt: UPDATED, name: 'Old', kind: 'percent_off', percentBasisPoints: 1000, appliesTo: 'everything' }).buyQuantity).toBeUndefined();
+  });
+
+  it('buy 2 get 1 free: for every 3 matching units, the cheapest units of the sale are free', () => {
+    // 5 scarves: one group of 3, so one unit free: the cheapest ($15).
+    expect(run([scarf('a', 3000), scarf('b', 2000, 2), scarf('c', 1500), scarf('d', 2500)], [b2g1])).toEqual([['c', 'p-b2g1', 1500]]);
+    // 6 scarves: two groups, so the two cheapest units (both $20 on one line of 2).
+    expect(run([scarf('a', 3000), scarf('b', 2000, 2), scarf('d', 2500, 3)], [b2g1])).toEqual([['b', 'p-b2g1', 4000]]);
+    // 2 scarves: no group yet.
+    expect(run([scarf('a', 3000), scarf('b', 2000)], [b2g1])).toEqual([]);
+    // Non-matching items don't count.
+    expect(run([scarf('a', 3000), scarf('b', 2000), line({ lineId: 'x', variantId: 'v-x', unitPriceCents: 500 })], [b2g1])).toEqual([]);
+  });
+
+  it('buy 3 get 2 at 50% off: each unit rounds on its own price; ties go to the line that sorts first', () => {
+    const half = promo({ name: 'Buy 3 get 2 half off', kind: 'buy_get', buyQuantity: 3, getQuantity: 2, percentBasisPoints: 5000, ...SCARVES }, 'p-half');
+    expect(run([scarf('a', 1999), scarf('b', 1999), scarf('c', 1999), scarf('d', 4000, 2)], [half])).toEqual([
+      ['a', 'p-half', 1000],
+      ['b', 'p-half', 1000],
+    ]);
+  });
+
+  it('spend $100 get $10: shared by price once the matching items reach $100; nothing below it; once per sale', () => {
+    expect(run([line({ lineId: 'a', variantId: 'va', unitPriceCents: 6000 }), line({ lineId: 'b', variantId: 'vb', unitPriceCents: 4000 })], [spend])).toEqual([
+      ['a', 'p-spend', 600],
+      ['b', 'p-spend', 400],
+    ]);
+    expect(run([line({ lineId: 'a', variantId: 'va', unitPriceCents: 6000 }), line({ lineId: 'b', variantId: 'vb', unitPriceCents: 3999 })], [spend])).toEqual([]);
+    const big = run([line({ lineId: 'a', variantId: 'va', unitPriceCents: 25_000 })], [spend]);
+    expect(big).toEqual([['a', 'p-spend', 1000]]);
+  });
+
+  it('never stacks: items with their own promotion keep it and don’t count; the sale-wide one that saves more goes first', () => {
+    const dresses = promo({ name: 'Dresses 25% off', kind: 'percent_off', percentBasisPoints: 2500, categoryIds: ['c-dresses'] }, 'p-dresses');
+    const dress = line({ lineId: 'dress', variantId: 'v-dress', unitPriceCents: 8000, categoryId: 'c-dresses' });
+    // The dress keeps its 25%; the $80 dress doesn't count towards "spend $100", so two scarves ($50) don't reach it.
+    expect(run([dress, scarf('a', 3000), scarf('b', 2000)], [dresses, spend])).toEqual([['dress', 'p-dresses', 2000]]);
+    // Three scarves: buy 2 get 1 ($15 free) beats spend $100 (not reached); the dress keeps its own promotion.
+    expect(run([dress, scarf('a', 3000), scarf('b', 2000), scarf('c', 1500)], [dresses, spend, b2g1])).toEqual([
+      ['dress', 'p-dresses', 2000],
+      ['c', 'p-b2g1', 1500],
+    ]);
+    // Without the dress promotion, spend $100 ($10 over $145) saves less than the free scarf ($15): the scarves
+    // take buy 2 get 1 and are used up by it, so the dress alone ($80) doesn't reach $100.
+    expect(run([dress, scarf('a', 3000), scarf('b', 2000), scarf('c', 1500)], [spend, b2g1])).toEqual([['c', 'p-b2g1', 1500]]);
+  });
+
+  it('the cashier’s discount still wins on a line where it saves more (QC Q33), and per-line pricing ignores these kinds', () => {
+    const d = decidePromotions([scarf('a', 3000), scarf('b', 2000), { ...scarf('c', 1500), manualDiscountCents: 1500 }], [b2g1], { today });
+    expect(d).toEqual([{ lineId: 'c', promotionId: 'p-b2g1', name: 'Buy 2 scarves, get 1 free', promotionCents: 1500, manualCents: 1500, applied: 'manual' }]);
+    expect(promotionDiscountFor(b2g1, { variantId: 'v', quantity: 3, unitPriceCents: 1000, categoryId: 'c-scarves' })).toBe(0);
+    expect(promotionDiscountFor(spend, { variantId: 'v', quantity: 1, unitPriceCents: 50_000 })).toBe(0);
+  });
+
+  it('prices into a sale record the API accepts (the free unit as a line discount)', () => {
+    const cart = [
+      { lineId: 'a', variantId: 'v-a', quantity: 2, unitPriceCents: 2000, taxClassId: 'general' },
+      { lineId: 'b', variantId: 'v-b', quantity: 1, unitPriceCents: 1500, taxClassId: 'general' },
+    ];
+    const applied = applyPromotions(
+      cart.map((c) => ({ ...c, categoryId: 'c-scarves', eligible: true })),
+      [b2g1],
+      { today },
+    );
+    expect(applied).toEqual([{ lineId: 'b', promotionId: 'p-b2g1', name: 'Buy 2 scarves, get 1 free', discountCents: 1500 }]);
+    const priced = priceCart(withPromotions(cart, applied), RATES);
+    expect(priced.totals.discountTotalCents).toBe(1500);
+    expect(priced.lines.find((l) => l.lineId === 'b')).toMatchObject({ lineDiscountCents: 1500, netCents: 0, taxCents: 0 });
   });
 });
