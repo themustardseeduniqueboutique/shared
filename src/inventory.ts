@@ -433,6 +433,8 @@ export const StockLookupItemSchema = z.object({
   matched: z.boolean(),
   /** Final sale (no returns). Optional: older APIs don't send it. */
   finalSale: z.boolean().optional(),
+  /** Doesn't track stock (a service or fee): show "not tracked" instead of on hand. */
+  nonStock: z.boolean().optional(),
 });
 export type StockLookupItem = z.infer<typeof StockLookupItemSchema>;
 

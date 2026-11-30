@@ -154,6 +154,19 @@ describe('adjustments and counts', () => {
   });
 });
 
+describe('items that do not track stock', () => {
+  it('the product and stock look-up schemas carry the optional nonStock flag (missing = tracked)', async () => {
+    const { ProductSchema } = await import('../src/schemas.js');
+    const { StockLookupItemSchema } = await import('../src/inventory.js');
+    const base = { id: 'p1', name: 'Alterations', description: null, categoryId: null, vendorId: null, taxClassId: null, active: true, updatedAt: '2026-11-30T00:00:00.000Z' };
+    expect(ProductSchema.parse({ ...base, nonStock: true }).nonStock).toBe(true);
+    expect(ProductSchema.parse(base).nonStock).toBeUndefined();
+    const item = { variantId: 'v1', productId: 'p1', name: 'Alterations', sku: 'ALT', barcode: null, options: {}, priceCents: 1500, onHand: 0, onOrder: 0, active: true, matched: true };
+    expect(StockLookupItemSchema.parse({ ...item, nonStock: true }).nonStock).toBe(true);
+    expect(StockLookupItemSchema.parse(item).nonStock).toBeUndefined();
+  });
+});
+
 describe('gross margin', () => {
   it('is profit over the sales that have a cost, in basis points, and null when there is nothing to divide', () => {
     expect(marginBasisPoints(2500, 10000)).toBe(2500);

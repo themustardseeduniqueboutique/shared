@@ -99,6 +99,12 @@ export const ProductSchema = z.object({
   openPrice: z.boolean().optional(),
   /** The most a cashier may enter for an open-price item (null = no limit). */
   maxPriceCents: nonNegCents.nullable().optional(),
+  /**
+   * Doesn't track stock (services and fees: alterations, gift wrap, misc items; Erply
+   * `nonStockProduct`): selling or returning it never moves stock, and it stays off stock lists,
+   * low stock, counts and stock value. Open-price items default to it.
+   */
+  nonStock: z.boolean().optional(),
 });
 export type Product = z.infer<typeof ProductSchema>;
 
