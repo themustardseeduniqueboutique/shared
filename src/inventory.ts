@@ -1,0 +1,693 @@
+import { z } from 'zod';
+
+/**
+ * Inventory contract: stock levels, the stock movement ledger, vendors, categories,
+ * purchase orders and receiving, stock counts, and barcode labels. Used by the API
+ * (storage and rules), the back office (screens) and the register (stock look-up and
+ * quick add).
+ *
+ * One store location today. Stock rows carry a location id that defaults to
+ * MAIN_LOCATION, so a second location (and transfers) can be added later without
+ * reshaping the data.
+ *
+ * Quantities are whole units. On hand may go below zero: a sale is never blocked because
+ * the count says an item is gone (the count is wrong, not the customer). Negative stock
+ * shows up in the back office as "needs a count".
+ */
+
+const id = z.string().min(1).max(64);
+const isoDate = z.iso.datetime({ offset: true });
+const cents = z.int().min(0).refine(Number.isSafeInteger, 'must be a safe integer');
+const units = z.int().min(-1_000_000).max(1_000_000);
+const options = z.record(z.string(), z.string());
+
+export const MAIN_LOCATION = 'main';
+
+// ---------- Movements ----------
+
+/** Why stock changed. Every change to on hand is one ledger row with one of these. */
+export const MOVEMENT_REASONS = ['sale', 'return', 'receive', 'adjust', 'count', 'transfer'] as const;
+export const MovementReasonSchema = z.enum(MOVEMENT_REASONS);
+export type MovementReason = z.infer<typeof MovementReasonSchema>;
+
+/** Reasons a manager picks for a manual adjustment (kept short on purpose). */
+export const ADJUST_REASONS = [
+  'Initial stock',
+  'Received without a PO',
+  'Damaged',
+  'Lost or stolen',
+  'Found',
+  'Returned to vendor',
+  'Correction',
+  'Other',
+] as const;
+export const AdjustReasonSchema = z.enum(ADJUST_REASONS);
+export type AdjustReason = z.infer<typeof AdjustReasonSchema>;
+
+export const StockMovementSchema = z.object({
+  id: z.string(),
+  variantId: id,
+  sku: z.string(),
+  name: z.string(),
+  options,
+  qtyDelta: units,
+  onHandAfter: units,
+  reason: MovementReasonSchema,
+  /** For adjustments: one of ADJUST_REASONS. */
+  reasonDetail: z.string().nullable(),
+  note: z.string().nullable(),
+  /** What caused it: 'sale' (sale/return/exchange id), 'po_receipt', 'stock_count', or null for manual changes. */
+  refType: z.string().nullable(),
+  refId: z.string().nullable(),
+  unitCostCents: cents.nullable(),
+  staffUserId: z.string().nullable(),
+  staffName: z.string().nullable(),
+  registerId: z.string().nullable(),
+  createdAt: isoDate,
+});
+export type StockMovement = z.infer<typeof StockMovementSchema>;
+
+// ---------- Stock levels ----------
+
+export const StockLevelSchema = z.object({
+  variantId: id,
+  productId: id,
+  /** Product name. */
+  name: z.string(),
+  sku: z.string(),
+  barcode: z.string().nullable(),
+  options,
+  priceCents: cents,
+  costCents: cents.nullable(),
+  categoryId: z.string().nullable(),
+  vendorId: z.string().nullable(),
+  /** Product and variant both for sale. */
+  active: z.boolean(),
+  onHand: units,
+  /** Low-stock alert level: the item is "low" when on hand is at or below this. */
+  reorderPoint: z.int().min(0).nullable(),
+  /** Suggested quantity to order when low. */
+  reorderQty: z.int().min(0).nullable(),
+  /** Ordered on open purchase orders but not received yet. */
+  onOrder: z.int().min(0),
+  /** Last time on hand changed (null = never counted or received). */
+  updatedAt: isoDate.nullable(),
+});
+export type StockLevel = z.infer<typeof StockLevelSchema>;
+
+/** Stock list filters: low = at or below its alert level; out = zero or less; negative = below zero. */
+export const STOCK_FILTERS = ['all', 'low', 'out', 'negative', 'in_stock'] as const;
+export type StockFilter = (typeof STOCK_FILTERS)[number];
+
+export const StockAdjustItemSchema = z
+  .object({
+    variantId: id,
+    /** add: units came in; remove: units went out; set: on hand becomes exactly `quantity`. */
+    mode: z.enum(['add', 'remove', 'set']),
+    quantity: z.int().min(0).max(100_000),
+  })
+  .refine((i) => i.mode === 'set' || i.quantity > 0, { message: 'Quantity must be at least 1', path: ['quantity'] });
+
+export const StockAdjustInputSchema = z
+  .object({
+    items: z.array(StockAdjustItemSchema).min(1).max(500),
+    reason: AdjustReasonSchema,
+    note: z.string().trim().max(300).nullable().default(null),
+  })
+  .refine((a) => a.reason !== 'Other' || !!a.note, { message: 'Add a note when the reason is "Other"', path: ['note'] });
+export type StockAdjustInput = z.infer<typeof StockAdjustInputSchema>;
+
+export const ReorderSettingsInputSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        variantId: id,
+        reorderPoint: z.int().min(0).max(100_000).nullable(),
+        reorderQty: z.int().min(0).max(100_000).nullable(),
+      }),
+    )
+    .min(1)
+    .max(1000),
+});
+export type ReorderSettingsInput = z.infer<typeof ReorderSettingsInputSchema>;
+
+// ---------- Categories and vendors ----------
+
+export const CategorySchema = z.object({
+  id,
+  name: z.string().min(1).max(100),
+  active: z.boolean(),
+  /** Products in this category (any status). */
+  productCount: z.int().min(0),
+});
+export type Category = z.infer<typeof CategorySchema>;
+
+export const CategoryInputSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  active: z.boolean().default(true),
+});
+export type CategoryInput = z.infer<typeof CategoryInputSchema>;
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .default(null)
+    .transform((s) => (s ? s : null));
+
+export const VendorSchema = z.object({
+  id,
+  name: z.string().min(1).max(200),
+  contactName: z.string().nullable(),
+  email: z.string().nullable(),
+  phone: z.string().nullable(),
+  accountNumber: z.string().nullable(),
+  notes: z.string().nullable(),
+  active: z.boolean(),
+  productCount: z.int().min(0),
+  createdAt: isoDate,
+  updatedAt: isoDate,
+});
+export type Vendor = z.infer<typeof VendorSchema>;
+
+export const VendorInputSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  contactName: optionalText(200),
+  email: z
+    .union([z.literal(''), z.email().max(254)])
+    .nullable()
+    .default(null)
+    .transform((s) => (s ? s : null)),
+  phone: optionalText(40),
+  accountNumber: optionalText(64),
+  notes: optionalText(2000),
+  active: z.boolean().default(true),
+});
+export type VendorInput = z.infer<typeof VendorInputSchema>;
+
+// ---------- Purchase orders and receiving ----------
+
+/** draft → ordered → partial (some received) → received; draft/ordered may be cancelled. */
+export const PO_STATUSES = ['draft', 'ordered', 'partial', 'received', 'cancelled'] as const;
+export const PoStatusSchema = z.enum(PO_STATUSES);
+export type PoStatus = z.infer<typeof PoStatusSchema>;
+
+export const PurchaseOrderLineInputSchema = z.object({
+  variantId: id,
+  qtyOrdered: z.int().min(1).max(100_000),
+  /** Cost per unit on this order (null = use the item's current cost). */
+  unitCostCents: cents.nullable().default(null),
+});
+
+export const PurchaseOrderInputSchema = z
+  .object({
+    vendorId: id.nullable().default(null),
+    /** Expected delivery day (YYYY-MM-DD), optional. */
+    expectedOn: z.iso.date().nullable().default(null),
+    note: z.string().trim().max(2000).nullable().default(null),
+    lines: z.array(PurchaseOrderLineInputSchema).max(1000).default([]),
+  })
+  .refine((po) => new Set(po.lines.map((l) => l.variantId)).size === po.lines.length, {
+    message: 'Each item can appear only once on a purchase order',
+    path: ['lines'],
+  });
+export type PurchaseOrderInput = z.infer<typeof PurchaseOrderInputSchema>;
+
+export const PurchaseOrderLineSchema = z.object({
+  id,
+  variantId: id,
+  productId: id,
+  name: z.string(),
+  sku: z.string(),
+  barcode: z.string().nullable(),
+  options,
+  priceCents: cents,
+  qtyOrdered: z.int().min(0),
+  qtyReceived: z.int().min(0),
+  unitCostCents: cents.nullable(),
+});
+export type PurchaseOrderLine = z.infer<typeof PurchaseOrderLineSchema>;
+
+export const PurchaseOrderReceiptSchema = z.object({
+  id,
+  receivedAt: isoDate,
+  staffUserId: z.string().nullable(),
+  staffName: z.string().nullable(),
+  note: z.string().nullable(),
+  lines: z.array(z.object({ lineId: id, variantId: id, quantity: z.int(), unitCostCents: cents.nullable() })),
+});
+export type PurchaseOrderReceipt = z.infer<typeof PurchaseOrderReceiptSchema>;
+
+export const PurchaseOrderSummarySchema = z.object({
+  id,
+  /** Human-friendly number, e.g. "PO-0012". */
+  number: z.string(),
+  vendorId: z.string().nullable(),
+  vendorName: z.string().nullable(),
+  status: PoStatusSchema,
+  expectedOn: z.string().nullable(),
+  note: z.string().nullable(),
+  createdAt: isoDate,
+  updatedAt: isoDate,
+  orderedAt: isoDate.nullable(),
+  receivedAt: isoDate.nullable(),
+  createdBy: z.string().nullable(),
+  lineCount: z.int().min(0),
+  qtyOrdered: z.int().min(0),
+  qtyReceived: z.int().min(0),
+  /** Sum of ordered quantity × unit cost (lines without a cost count as 0). */
+  costCents: cents,
+});
+export type PurchaseOrderSummary = z.infer<typeof PurchaseOrderSummarySchema>;
+
+export const PurchaseOrderSchema = PurchaseOrderSummarySchema.extend({
+  lines: z.array(PurchaseOrderLineSchema),
+  receipts: z.array(PurchaseOrderReceiptSchema),
+});
+export type PurchaseOrder = z.infer<typeof PurchaseOrderSchema>;
+
+export const ReceiveInputSchema = z.object({
+  lines: z
+    .array(
+      z.object({
+        lineId: id,
+        quantity: z.int().min(0).max(100_000),
+        /** Actual cost on the delivery; omit to keep the order's cost. */
+        unitCostCents: cents.nullable().optional(),
+      }),
+    )
+    .min(1)
+    .max(1000),
+  note: z.string().trim().max(300).nullable().default(null),
+  /** Also set each item's cost to the delivery cost (default yes). */
+  updateCosts: z.boolean().default(true),
+});
+export type ReceiveInput = z.infer<typeof ReceiveInputSchema>;
+
+/** Status of an ordered PO after a delivery. Receiving more than ordered is allowed (vendors ship extras). */
+export function purchaseOrderStatusAfterReceiving(lines: readonly { qtyOrdered: number; qtyReceived: number }[]): 'ordered' | 'partial' | 'received' {
+  const anyReceived = lines.some((l) => l.qtyReceived > 0);
+  const allReceived = lines.length > 0 && lines.every((l) => l.qtyReceived >= l.qtyOrdered);
+  return allReceived ? 'received' : anyReceived ? 'partial' : 'ordered';
+}
+
+/** Units to suggest when ordering a low item: its reorder quantity, else enough to get back above the alert level. */
+export function suggestedOrderQty(item: { onHand: number; reorderPoint: number | null; reorderQty: number | null; onOrder?: number }): number {
+  if (item.reorderQty && item.reorderQty > 0) return item.reorderQty;
+  const target = (item.reorderPoint ?? 0) + 1;
+  return Math.max(1, target - item.onHand - (item.onOrder ?? 0));
+}
+
+// ---------- Stock counts ----------
+
+export const STOCK_COUNT_STATUSES = ['open', 'finalized', 'cancelled'] as const;
+export const StockCountStatusSchema = z.enum(STOCK_COUNT_STATUSES);
+export type StockCountStatus = z.infer<typeof StockCountStatusSchema>;
+
+export const StockCountInputSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  /** Limit the count to one category (null = whole store). */
+  categoryId: id.nullable().default(null),
+  /**
+   * Full count: items in scope that were never scanned are set to 0 when the count is
+   * finalized. Leave off for a partial count (only scanned items change).
+   */
+  zeroUncounted: z.boolean().default(false),
+  note: z.string().trim().max(1000).nullable().default(null),
+});
+export type StockCountInput = z.infer<typeof StockCountInputSchema>;
+
+/** One scan (USB scanners type the code and press Enter). Negative quantity undoes scans. */
+export const StockCountScanSchema = z.object({
+  code: z.string().trim().min(1).max(64),
+  quantity: z.int().min(-10_000).max(10_000).default(1),
+});
+export type StockCountScan = z.infer<typeof StockCountScanSchema>;
+
+export const StockCountSetSchema = z.object({ countedQty: z.int().min(0).max(100_000) });
+
+export const StockCountLineSchema = z.object({
+  variantId: id,
+  productId: id,
+  name: z.string(),
+  sku: z.string(),
+  barcode: z.string().nullable(),
+  options,
+  costCents: cents.nullable(),
+  countedQty: z.int(),
+  /** On hand when this item was first scanned (sales after that are not variance). */
+  expectedQty: z.int(),
+  /** counted − expected. */
+  variance: z.int(),
+  updatedAt: isoDate,
+});
+export type StockCountLine = z.infer<typeof StockCountLineSchema>;
+
+export const StockCountSummarySchema = z.object({
+  id,
+  number: z.string(),
+  name: z.string(),
+  status: StockCountStatusSchema,
+  categoryId: z.string().nullable(),
+  categoryName: z.string().nullable(),
+  zeroUncounted: z.boolean(),
+  note: z.string().nullable(),
+  createdAt: isoDate,
+  createdBy: z.string().nullable(),
+  finalizedAt: isoDate.nullable(),
+  finalizedBy: z.string().nullable(),
+  itemsCounted: z.int().min(0),
+  unitsCounted: z.int(),
+});
+export type StockCountSummary = z.infer<typeof StockCountSummarySchema>;
+
+export const StockCountSchema = StockCountSummarySchema.extend({
+  lines: z.array(StockCountLineSchema),
+  /** Items in scope with stock that nobody scanned yet (set to 0 on finalize when zeroUncounted). */
+  uncounted: z.array(
+    z.object({ variantId: id, name: z.string(), sku: z.string(), options, onHand: z.int(), costCents: cents.nullable() }),
+  ),
+  totals: z.object({
+    unitsShort: z.int().min(0),
+    unitsOver: z.int().min(0),
+    /** Net variance at cost (negative = shrinkage), items without a cost count as 0. */
+    varianceCostCents: z.int(),
+  }),
+});
+export type StockCount = z.infer<typeof StockCountSchema>;
+
+/** Totals for a count's review screen. */
+export function countVarianceTotals(
+  lines: readonly { variance: number; costCents: number | null }[],
+  uncountedToZero: readonly { onHand: number; costCents: number | null }[] = [],
+): { unitsShort: number; unitsOver: number; varianceCostCents: number } {
+  let unitsShort = 0;
+  let unitsOver = 0;
+  let varianceCostCents = 0;
+  const add = (variance: number, cost: number | null) => {
+    if (variance < 0) unitsShort += -variance;
+    else unitsOver += variance;
+    varianceCostCents += variance * (cost ?? 0);
+  };
+  for (const l of lines) add(l.variance, l.costCents);
+  for (const u of uncountedToZero) if (u.onHand > 0) add(-u.onHand, u.costCents);
+  return { unitsShort, unitsOver, varianceCostCents };
+}
+
+// ---------- Register: stock look-up and quick add ----------
+
+export const StockLookupRequestSchema = z.object({ code: z.string().trim().min(1).max(100) });
+
+export const StockLookupItemSchema = z.object({
+  variantId: id,
+  productId: id,
+  name: z.string(),
+  sku: z.string(),
+  barcode: z.string().nullable(),
+  options,
+  priceCents: cents,
+  onHand: units,
+  onOrder: z.int().min(0),
+  active: z.boolean(),
+  /** True for the item whose barcode/SKU was scanned; its other sizes/colors come with it. */
+  matched: z.boolean(),
+});
+export type StockLookupItem = z.infer<typeof StockLookupItemSchema>;
+
+export const StockLookupResponseSchema = z.object({ items: z.array(StockLookupItemSchema) });
+
+export const QuickAddProductSchema = z.object({
+  /** Who is logged in at the register. The API checks this person is an active manager or admin. */
+  staffUserId: id,
+  name: z.string().trim().min(1).max(200),
+  priceCents: cents,
+  /** Leave empty to have one made up (e.g. "QA-7K2M9P"). */
+  sku: z
+    .string()
+    .trim()
+    .max(64)
+    .nullable()
+    .default(null)
+    .transform((s) => (s ? s : null)),
+  barcode: z
+    .string()
+    .trim()
+    .max(64)
+    .nullable()
+    .default(null)
+    .transform((s) => (s ? s : null)),
+  /** e.g. { size: 'M', color: 'Blue' } */
+  options: z.record(z.string().trim().min(1).max(30), z.string().trim().min(1).max(60)).default({}),
+  taxClassId: id.nullable().default(null),
+  categoryId: id.nullable().default(null),
+  vendorId: id.nullable().default(null),
+  costCents: cents.nullable().default(null),
+  /** Units on the shelf now (recorded as an "Initial stock" adjustment). */
+  onHand: z.int().min(0).max(100_000).default(0),
+});
+export type QuickAddProductInput = z.input<typeof QuickAddProductSchema>;
+
+export const QuickAddProductResponseSchema = z.object({
+  productId: id,
+  variantId: id,
+  name: z.string(),
+  sku: z.string(),
+  barcode: z.string().nullable(),
+  options,
+  priceCents: cents,
+  taxClassId: z.string().nullable(),
+});
+export type QuickAddProductResult = z.infer<typeof QuickAddProductResponseSchema>;
+
+// ---------- Reports ----------
+
+export interface InventoryValueReport {
+  units: number;
+  costCents: number;
+  retailCents: number;
+  /** In-stock items with no cost entered (their value at cost counts as 0). */
+  itemsMissingCost: number;
+  byCategory: { categoryId: string | null; name: string; units: number; costCents: number; retailCents: number }[];
+}
+
+export interface DeadStockRow {
+  variantId: string;
+  name: string;
+  sku: string;
+  options: Record<string, string>;
+  onHand: number;
+  costCents: number | null;
+  valueCents: number;
+  /** Last sale of this item (null = never sold since records began). */
+  lastSoldAt: string | null;
+}
+
+export interface SellThroughRow {
+  productId: string;
+  name: string;
+  sold: number;
+  received: number;
+  onHand: number;
+  /** sold ÷ (sold + on hand now), in basis points (10000 = 100%). Null when nothing to sell. */
+  sellThroughBp: number | null;
+  netSalesCents: number;
+}
+
+/** Sell-through in basis points: units sold ÷ (units sold + units still on hand). */
+export function sellThroughBasisPoints(sold: number, onHand: number): number | null {
+  const denominator = sold + Math.max(0, onHand);
+  return denominator > 0 ? Math.round((Math.max(0, sold) * 10_000) / denominator) : null;
+}
+
+// ---------- Labels ----------
+
+export const LabelRequestSchema = z.object({
+  items: z.array(z.object({ variantId: id, quantity: z.int().min(1).max(1000) })).min(1).max(1000),
+});
+export type LabelRequest = z.infer<typeof LabelRequestSchema>;
+
+export const LabelItemSchema = z.object({
+  variantId: id,
+  name: z.string(),
+  sku: z.string(),
+  /** What the barcode encodes (the variant barcode, else the SKU); null if neither fits Code 128. */
+  barcodeValue: z.string().nullable(),
+  options,
+  priceCents: cents,
+  quantity: z.int().min(1),
+});
+export type LabelItem = z.infer<typeof LabelItemSchema>;
+
+/** Code 128 subset B covers printable ASCII (space to ~). */
+const CODE128_PRINTABLE = /^[\x20-\x7e]{1,48}$/;
+
+/** The value to put in a label's barcode: the item's barcode when it has one, else its SKU. The register's scan box finds either. */
+export function labelBarcodeValue(v: { barcode: string | null; sku: string }): string | null {
+  if (v.barcode && CODE128_PRINTABLE.test(v.barcode)) return v.barcode;
+  return CODE128_PRINTABLE.test(v.sku) ? v.sku : null;
+}
+
+/**
+ * Label stock. Sheet sizes follow Avery's published templates for US Letter (UNVERIFIED by
+ * a test print here: print one page on plain paper and hold it over a sheet first; the
+ * back office has nudge offsets). The thermal sizes print one label per page through the
+ * printer's driver, with the driver's paper size set to the label size.
+ */
+export interface LabelPreset {
+  id: string;
+  name: string;
+  kind: 'sheet' | 'roll';
+  pageWidthIn: number;
+  pageHeightIn: number;
+  labelWidthIn: number;
+  labelHeightIn: number;
+  columns: number;
+  rows: number;
+  marginTopIn: number;
+  marginLeftIn: number;
+  /** Left edge to left edge of neighbouring labels. */
+  pitchXIn: number;
+  /** Top edge to top edge of neighbouring rows. */
+  pitchYIn: number;
+}
+
+export const LABEL_PRESETS: readonly LabelPreset[] = [
+  {
+    id: 'thermal-2.25x1.25',
+    name: 'Thermal label printer 2.25" × 1.25"',
+    kind: 'roll',
+    pageWidthIn: 2.25,
+    pageHeightIn: 1.25,
+    labelWidthIn: 2.25,
+    labelHeightIn: 1.25,
+    columns: 1,
+    rows: 1,
+    marginTopIn: 0,
+    marginLeftIn: 0,
+    pitchXIn: 2.25,
+    pitchYIn: 1.25,
+  },
+  {
+    id: 'thermal-2x1',
+    name: 'Thermal label printer 2" × 1"',
+    kind: 'roll',
+    pageWidthIn: 2,
+    pageHeightIn: 1,
+    labelWidthIn: 2,
+    labelHeightIn: 1,
+    columns: 1,
+    rows: 1,
+    marginTopIn: 0,
+    marginLeftIn: 0,
+    pitchXIn: 2,
+    pitchYIn: 1,
+  },
+  {
+    id: 'avery-5160',
+    name: 'Avery 5160 / 8160 (30 per sheet, 1" × 2⅝")',
+    kind: 'sheet',
+    pageWidthIn: 8.5,
+    pageHeightIn: 11,
+    labelWidthIn: 2.625,
+    labelHeightIn: 1,
+    columns: 3,
+    rows: 10,
+    marginTopIn: 0.5,
+    marginLeftIn: 0.1875,
+    pitchXIn: 2.75,
+    pitchYIn: 1,
+  },
+  {
+    id: 'avery-5195',
+    name: 'Avery 5195 / 8195 (60 per sheet, ⅔" × 1¾")',
+    kind: 'sheet',
+    pageWidthIn: 8.5,
+    pageHeightIn: 11,
+    labelWidthIn: 1.75,
+    labelHeightIn: 2 / 3,
+    columns: 4,
+    rows: 15,
+    marginTopIn: 0.5,
+    marginLeftIn: 0.28125,
+    pitchXIn: 2.0625,
+    pitchYIn: 2 / 3,
+  },
+  {
+    id: 'avery-5167',
+    name: 'Avery 5167 / 8167 (80 per sheet, ½" × 1¾")',
+    kind: 'sheet',
+    pageWidthIn: 8.5,
+    pageHeightIn: 11,
+    labelWidthIn: 1.75,
+    labelHeightIn: 0.5,
+    columns: 4,
+    rows: 20,
+    marginTopIn: 0.5,
+    marginLeftIn: 0.28125,
+    pitchXIn: 2.0625,
+    pitchYIn: 0.5,
+  },
+  {
+    id: 'avery-5163',
+    name: 'Avery 5163 / 8163 (10 per sheet, 2" × 4")',
+    kind: 'sheet',
+    pageWidthIn: 8.5,
+    pageHeightIn: 11,
+    labelWidthIn: 4,
+    labelHeightIn: 2,
+    columns: 2,
+    rows: 5,
+    marginTopIn: 0.5,
+    marginLeftIn: 0.15625,
+    pitchXIn: 4.1875,
+    pitchYIn: 2,
+  },
+];
+
+export interface LabelPosition {
+  /** Index into the expanded label list. */
+  index: number;
+  row: number;
+  column: number;
+  /** Top-left corner on the page, in inches. */
+  xIn: number;
+  yIn: number;
+}
+
+/**
+ * Places `count` labels on pages. `skip` leaves the first labels of the first sheet empty
+ * so a partly used sheet can be fed again (ignored for roll labels).
+ */
+export function layoutLabels(preset: LabelPreset, count: number, skip = 0): LabelPosition[][] {
+  const perPage = Math.max(1, preset.columns * preset.rows);
+  const offset = preset.kind === 'roll' ? 0 : Math.max(0, Math.min(Math.floor(skip) || 0, perPage - 1));
+  const pages: LabelPosition[][] = [];
+  for (let index = 0; index < count; index++) {
+    const slot = index + offset;
+    const page = Math.floor(slot / perPage);
+    const within = slot % perPage;
+    const row = Math.floor(within / preset.columns);
+    const column = within % preset.columns;
+    (pages[page] ??= []).push({
+      index,
+      row,
+      column,
+      xIn: preset.marginLeftIn + column * preset.pitchXIn,
+      yIn: preset.marginTopIn + row * preset.pitchYIn,
+    });
+  }
+  return pages;
+}
+
+/** One entry per physical label (an item with quantity 3 appears 3 times). */
+export function expandLabels<T extends { quantity: number }>(items: readonly T[]): T[] {
+  return items.flatMap((i) => Array.from({ length: Math.max(0, Math.floor(i.quantity)) }, () => i));
+}
+
+/** "Linen Dress" + { size: 'M', color: 'Blue' } → "Linen Dress (M / Blue)", the register's naming. */
+export function variantDisplayName(name: string, opts: Record<string, string>): string {
+  const o = Object.values(opts).filter(Boolean).join(' / ');
+  return o ? `${name} (${o})` : name;
+}
