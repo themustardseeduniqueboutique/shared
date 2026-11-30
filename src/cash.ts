@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { formatUsd } from './money.js';
 import { TENDER_TYPES, type TenderType } from './tender.js';
-import type { SaleLine, SaleRecord } from './schemas.js';
+import type { SaleRecord } from './schemas.js';
+import { isReturnedLine } from './customers.js';
 import { wrap, type ReceiptLine } from './receipt.js';
 
 /**
@@ -216,11 +217,6 @@ export const ShiftNoteInputSchema = z.object({ note: z.string().trim().max(1000)
 
 // ---------------------------------------------------------------- math
 
-/** A line coming back from the customer: every line of a 'return', or a line flagged returned (exchanges). */
-export function isReturnedLine(record: Pick<SaleRecord, 'kind'>, line: Pick<SaleLine, 'returned'>): boolean {
-  return record.kind === 'return' || line.returned === true;
-}
-
 export interface ShiftSummaryInput {
   type: 'x' | 'z';
   shift: { id: string; registerId: string; openedAt: string; openedBy: string; openingFloatCents: number };
@@ -382,7 +378,7 @@ export interface ShiftReportOptions {
   reprint?: boolean;
 }
 
-const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', gift_card: 'Gift card', store_credit: 'Store credit' };
+const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points' };
 export const tenderLabel = (type: string) => TENDER_LABELS[type] ?? type.replace(/_/g, ' ');
 
 function cols(left: string, right: string, width: number): string {
