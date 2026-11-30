@@ -637,6 +637,8 @@ export const LabelItemSchema = z.object({
   options,
   priceCents: cents,
   quantity: z.int().min(1),
+  /** The product's brand, for labels that show it (older APIs leave it out). */
+  brand: z.string().nullable().optional(),
 });
 export type LabelItem = z.infer<typeof LabelItemSchema>;
 
@@ -652,13 +654,29 @@ export function labelBarcodeValue(v: { barcode: string | null; sku: string }): s
 /**
  * Label stock. Sheet sizes follow Avery's published templates for US Letter (UNVERIFIED by
  * a test print here: print one page on plain paper and hold it over a sheet first; the
- * back office has nudge offsets). The thermal sizes print one label per page through the
- * printer's driver, with the driver's paper size set to the label size.
+ * back office has nudge offsets). Roll labels (DYMO LabelWriter and other label printers)
+ * print one label per page through the printer's driver: the page is the label as it reads,
+ * and the driver's paper size is set to that label (DYMO: the paper named by its number).
+ * DYMO sizes are DYMO's published ones; not yet test-printed on the store's printer.
  */
 export interface LabelPreset {
   id: string;
   name: string;
   kind: 'sheet' | 'roll';
+  /** Picker group: DYMO LabelWriter rolls, other label printers, or sheets for an office printer. */
+  group: 'dymo' | 'label-printer' | 'sheet';
+  /** The paper size to choose in the print dialog / printer driver (roll labels). */
+  paperName?: string;
+  /**
+   * 'stack': name, size/color, code, price top to bottom (default).
+   * 'barbell': a jewelry tag with two small printable ends (`areas`): side A price and
+   * size/color, side B item name and code as text; the tail between them wraps the item.
+   */
+  layout?: 'stack' | 'barbell';
+  /** Barbell tags: the printable ends inside the label (side A, side B), from its top left corner. */
+  areas?: readonly { xIn: number; yIn: number; widthIn: number; heightIn: number }[];
+  /** Code printed unless staff choose another: Code 128 barcode, QR code (tiny squares), or none. */
+  defaultCode?: LabelCodeType;
   pageWidthIn: number;
   pageHeightIn: number;
   labelWidthIn: number;
@@ -673,11 +691,76 @@ export interface LabelPreset {
   pitchYIn: number;
 }
 
+/** What a label carries for scanning. */
+export const LABEL_CODE_TYPES = ['code128', 'qr', 'none'] as const;
+export type LabelCodeType = (typeof LABEL_CODE_TYPES)[number];
+
+/** A roll label: one label per page, the page being the label as it reads. */
+const roll = (p: Omit<LabelPreset, 'kind' | 'pageWidthIn' | 'pageHeightIn' | 'columns' | 'rows' | 'marginTopIn' | 'marginLeftIn' | 'pitchXIn' | 'pitchYIn'>): LabelPreset => ({
+  kind: 'roll',
+  pageWidthIn: p.labelWidthIn,
+  pageHeightIn: p.labelHeightIn,
+  columns: 1,
+  rows: 1,
+  marginTopIn: 0,
+  marginLeftIn: 0,
+  pitchXIn: p.labelWidthIn,
+  pitchYIn: p.labelHeightIn,
+  ...p,
+});
+
+/** First = the default: DYMO 30336 is what the store prints on today (its old label page's default). */
 export const LABEL_PRESETS: readonly LabelPreset[] = [
+  roll({
+    id: 'dymo-30336',
+    name: 'DYMO 30336 (1" × 2⅛", small multipurpose)',
+    group: 'dymo',
+    paperName: '30336',
+    labelWidthIn: 2.125,
+    labelHeightIn: 1,
+    defaultCode: 'code128',
+  }),
+  roll({
+    id: 'dymo-30252',
+    name: 'DYMO 30252 (1⅛" × 3½", address)',
+    group: 'dymo',
+    paperName: '30252',
+    labelWidthIn: 3.5,
+    labelHeightIn: 1.125,
+    defaultCode: 'code128',
+  }),
+  roll({
+    // Too narrow for a readable Code 128 of a long SKU: QR by default (the store's old page did the same).
+    id: 'dymo-30332',
+    name: 'DYMO 30332 (1" × 1", square)',
+    group: 'dymo',
+    paperName: '30332',
+    labelWidthIn: 1,
+    labelHeightIn: 1,
+    defaultCode: 'qr',
+  }),
+  roll({
+    // Barbell jewelry tag: 7/16" × 2-1/8" overall, a 3/8" × 3/4" printable end on each side of
+    // the tail (DYMO's published sizes; the ends' exact position is UNVERIFIED by a test print:
+    // use the nudge offsets if the print is off the ends).
+    id: 'dymo-30299',
+    name: 'DYMO 30299 (jewelry tag, two ⅜" × ¾" sides)',
+    group: 'dymo',
+    paperName: '30299',
+    labelWidthIn: 2.125,
+    labelHeightIn: 0.4375,
+    layout: 'barbell',
+    areas: [
+      { xIn: 0, yIn: 0.03125, widthIn: 0.75, heightIn: 0.375 },
+      { xIn: 1.375, yIn: 0.03125, widthIn: 0.75, heightIn: 0.375 },
+    ],
+    defaultCode: 'none',
+  }),
   {
     id: 'thermal-2.25x1.25',
     name: 'Thermal label printer 2.25" × 1.25"',
     kind: 'roll',
+    group: 'label-printer',
     pageWidthIn: 2.25,
     pageHeightIn: 1.25,
     labelWidthIn: 2.25,
@@ -693,6 +776,7 @@ export const LABEL_PRESETS: readonly LabelPreset[] = [
     id: 'thermal-2x1',
     name: 'Thermal label printer 2" × 1"',
     kind: 'roll',
+    group: 'label-printer',
     pageWidthIn: 2,
     pageHeightIn: 1,
     labelWidthIn: 2,
@@ -708,6 +792,7 @@ export const LABEL_PRESETS: readonly LabelPreset[] = [
     id: 'avery-5160',
     name: 'Avery 5160 / 8160 (30 per sheet, 1" × 2⅝")',
     kind: 'sheet',
+    group: 'sheet',
     pageWidthIn: 8.5,
     pageHeightIn: 11,
     labelWidthIn: 2.625,
@@ -723,6 +808,7 @@ export const LABEL_PRESETS: readonly LabelPreset[] = [
     id: 'avery-5195',
     name: 'Avery 5195 / 8195 (60 per sheet, ⅔" × 1¾")',
     kind: 'sheet',
+    group: 'sheet',
     pageWidthIn: 8.5,
     pageHeightIn: 11,
     labelWidthIn: 1.75,
@@ -738,6 +824,7 @@ export const LABEL_PRESETS: readonly LabelPreset[] = [
     id: 'avery-5167',
     name: 'Avery 5167 / 8167 (80 per sheet, ½" × 1¾")',
     kind: 'sheet',
+    group: 'sheet',
     pageWidthIn: 8.5,
     pageHeightIn: 11,
     labelWidthIn: 1.75,
@@ -753,6 +840,7 @@ export const LABEL_PRESETS: readonly LabelPreset[] = [
     id: 'avery-5163',
     name: 'Avery 5163 / 8163 (10 per sheet, 2" × 4")',
     kind: 'sheet',
+    group: 'sheet',
     pageWidthIn: 8.5,
     pageHeightIn: 11,
     labelWidthIn: 4,
