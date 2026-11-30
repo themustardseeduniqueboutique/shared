@@ -14,8 +14,11 @@ import { IMAGE_DATA_URL_PATTERN, MAX_IMAGE_DATA_URL_CHARS } from './receipt-imag
  *  - A line of a text block, or a row of a table, whose placeholders all come out empty is left out
  *    (e.g. "Receipt {{receipt.number}}" on a balance check that has no receipt).
  *  - Any block can be switched off (`hidden`) and stays in the design, ready to switch on.
- *  - Gift cards are like cash: the full card code ({{card.code}}) is only ever filled in barcode and
- *    QR blocks. Everywhere else it prints empty; the masked number is {{card.number}}.
+ *  - Gift cards are like cash. The slip shows ****last4. The whole number prints only when the print
+ *    request carries it (`code`), i.e. the person printing asked for it (owner, 2026-11-30: "Having
+ *    the option to print the whole number could be useful"); the register decides who may ask and
+ *    logs it. Without `code`, {{card.code}} is empty, so its line or barcode is left out. The sales
+ *    receipt's gift card payment line is always last 4.
  */
 
 export const RECEIPT_DOCUMENT_KINDS = ['giftCard', 'order'] as const;
@@ -37,10 +40,13 @@ export type GiftCardSlipAction = (typeof GIFT_CARD_SLIP_ACTIONS)[number];
 export const GiftCardSlipSchema = z.object({
   /** sold = sold or activated; reloaded = money added; balance = balance check (nothing added). */
   action: z.enum(GIFT_CARD_SLIP_ACTIONS),
-  /** The full card code. Printed ONLY by a barcode or QR block using {{card.code}} (off in the standard design). */
-  code: z.string().min(1).max(64),
-  /** Last 4 characters for the masked number; taken from `code` when left out. */
-  last4: z.string().min(1).max(4).optional(),
+  /** The last 4 characters of the card number (printed as ****1234). Always given. */
+  last4: z.string().regex(/^[A-Za-z0-9]{1,4}$/, 'last4 holds at most the last 4 characters of the card.'),
+  /**
+   * The WHOLE card number, only when the person printing asked for it. Leave it out otherwise:
+   * without it nothing but ****last4 can print.
+   */
+  code: z.string().regex(/^[A-Za-z0-9]{4,64}$/).optional(),
   /** Added to the card by this transaction (0 for a balance check). */
   amountCents: nonNegCents.default(0),
   /** Balance on the card after this transaction. */
@@ -52,7 +58,7 @@ export const GiftCardSlipSchema = z.object({
   registerName: z.string().max(100).nullable().default(null),
   /** The sale that sold or reloaded the card (null for a balance check). */
   receiptNumber: z.string().max(40).nullable().default(null),
-});
+}).refine((d) => d.code === undefined || d.code.toUpperCase().endsWith(d.last4.toUpperCase()), { message: 'The whole number must end with last4.', path: ['code'] });
 export type GiftCardSlipData = z.input<typeof GiftCardSlipSchema>;
 
 export const ORDER_SLIP_ACTIONS = ['deposit', 'payment', 'completed', 'cancelled'] as const;
@@ -199,6 +205,9 @@ export const DEFAULT_GIFT_CARD_TEMPLATE: GiftCardTemplate = GiftCardTemplateSche
     { type: 'text', text: '{{action}}', align: 'center', bold: true },
     { type: 'rule' },
     { type: 'table', columns: twoCols, rows: [['Card', '{{card.number}}']] },
+    // Print only when the whole number was asked for at the register (the row is left out otherwise).
+    { type: 'table', columns: twoCols, rows: [['Card number', '{{card.code}}']] },
+    { type: 'barcode', value: '{{card.code}}', showText: false, hidden: true },
     { type: 'table', columns: twoCols, rows: [['Amount added', '{{amount}}']], showOn: 'loads' },
     { type: 'table', columns: twoCols, rows: [['Balance now', '{{balance}}']], headerRow: true },
     { type: 'text', text: '{{expiry}}' },
@@ -206,8 +215,6 @@ export const DEFAULT_GIFT_CARD_TEMPLATE: GiftCardTemplate = GiftCardTemplateSche
     ...signOff,
     { type: 'feed', lines: 1 },
     { type: 'text', text: 'Treat your gift card like cash: it cannot be replaced if it is lost or stolen.', align: 'center' },
-    // For a store that hands this printout over as the card itself. Prints the FULL card number.
-    { type: 'barcode', value: '{{card.code}}', showText: true, hidden: true },
     { type: 'text', text: '{{store.footer}}', align: 'center' },
     { type: 'feed', lines: 2 },
   ],
@@ -258,7 +265,7 @@ export const GIFT_CARD_PLACEHOLDERS: { key: string; description: string }[] = [
   ...COMMON_PLACEHOLDERS.slice(0, 5),
   { key: 'card.number', description: 'Card number, masked: ****1234' },
   { key: 'card.last4', description: 'Last 4 characters of the card number' },
-  { key: 'card.code', description: 'FULL card number: only in barcode and QR blocks (it is like cash)' },
+  { key: 'card.code', description: 'Whole card number: only when asked for at the register (otherwise its line is left out)' },
   { key: 'amount', description: 'Amount added to the card' },
   { key: 'balance', description: 'Balance on the card now' },
   { key: 'expiry', description: '"No expiration date" or "Expires 12/31/27"' },
@@ -323,8 +330,8 @@ function allPlaceholdersEmpty(text: string, values: Record<string, string>): boo
 
 type CommonBlock = Extract<GiftCardBlock | OrderBlock, { type: 'text' | 'image' | 'rule' | 'feed' | 'table' | 'barcode' | 'qr' }>;
 
-/** Renders the blocks every document shares. `codeValues` adds values only barcode and QR blocks may use. */
-function renderCommon(block: CommonBlock, values: Record<string, string>, codeValues: Record<string, string>, width: number, out: ReceiptLine[]): void {
+/** Renders the blocks every document shares. */
+function renderCommon(block: CommonBlock, values: Record<string, string>, width: number, out: ReceiptLine[]): void {
   switch (block.type) {
     case 'text': {
       const chars = charsFor(width, block.size);
@@ -358,12 +365,12 @@ function renderCommon(block: CommonBlock, values: Record<string, string>, codeVa
       break;
     }
     case 'barcode': {
-      const value = fillPlaceholders(block.value, { ...values, ...codeValues }).replace(/[^\x20-\x7e]/g, '');
+      const value = fillPlaceholders(block.value, values).replace(/[^\x20-\x7e]/g, '');
       if (value) out.push({ kind: 'barcode', value, height: block.height, showText: block.showText, align: block.align });
       break;
     }
     case 'qr': {
-      const value = fillPlaceholders(block.value, { ...values, ...codeValues });
+      const value = fillPlaceholders(block.value, values);
       if (value) out.push({ kind: 'qr', value, size: block.size, align: block.align as Align });
       break;
     }
@@ -381,14 +388,13 @@ export function renderGiftCardSlip(template: GiftCardTemplate, input: GiftCardSl
   const d = GiftCardSlipSchema.parse(input);
   const tz = opts.timeZone ?? 'America/Chicago';
   const width = opts.width ?? 42;
-  const last4 = d.last4 ?? d.code.slice(-4);
+  const last4 = d.last4;
   const values: Record<string, string> = {
     ...commonValues(store, d, tz),
     action: GIFT_CARD_ACTION_LABELS[d.action],
     'card.number': `****${last4}`,
     'card.last4': last4,
-    // Never in text or tables: see codeValues.
-    'card.code': '',
+    'card.code': d.code ?? '',
     amount: formatUsd(d.amountCents),
     balance: formatUsd(d.balanceCents),
     expiry: d.expiresAt ? `Expires ${dayLabel(d.expiresAt, tz)}` : 'No expiration date',
@@ -396,7 +402,7 @@ export function renderGiftCardSlip(template: GiftCardTemplate, input: GiftCardSl
   const out: ReceiptLine[] = [];
   for (const block of template.blocks) {
     if (block.hidden || !giftCardVisible(block.showOn, d.action)) continue;
-    renderCommon(block, values, { 'card.code': d.code }, width, out);
+    renderCommon(block, values, width, out);
   }
   return out;
 }
@@ -456,7 +462,7 @@ export function renderOrderSlip(template: OrderTemplate, input: OrderSlipData, s
       }
       continue;
     }
-    renderCommon(block, values, {}, width, out);
+    renderCommon(block, values, width, out);
   }
   return out;
 }

@@ -26,7 +26,7 @@ const store = { name: 'The Mustard Seed', addressLines: ['123 Main St', 'Tahlequ
 const CODE = '6011234567891234';
 const card = (extra: Partial<GiftCardSlipData> = {}): GiftCardSlipData => ({
   action: 'sold',
-  code: CODE,
+  last4: '1234',
   amountCents: 5000,
   balanceCents: 5000,
   expiresAt: null,
@@ -49,26 +49,33 @@ describe('gift card slip', () => {
     expect(t).toContain('Date: 11/30/26 2:15 PM');
   });
 
-  it('never prints the full card number unless a barcode or QR block asks for it', () => {
+  it('shows only ****last4 unless the whole number was asked for', () => {
     const lines = renderGiftCardSlip(DEFAULT_GIFT_CARD_TEMPLATE, card(), store);
     expect(JSON.stringify(lines)).not.toContain(CODE);
-    // Even a text or table block that names {{card.code}} prints it empty.
-    const sneaky = GiftCardTemplateSchema.parse({
-      blocks: [
-        { type: 'text', text: 'Code: {{card.code}} / {{card.number}}' },
-        { type: 'table', columns: [{}, {}], rows: [['Full', '{{card.code}}']] },
-      ],
-    });
-    expect(JSON.stringify(renderGiftCardSlip(sneaky, card(), store))).not.toContain(CODE);
-    expect(text(renderGiftCardSlip(sneaky, card(), store))).toContain('Code:  / ****1234');
+    expect(text(lines)).not.toContain('Card number');
+    expect(lines.some((l) => l.kind === 'barcode' || l.kind === 'qr')).toBe(false);
+    // A text block naming {{card.code}} prints nothing for it when no whole number was given.
+    const t = GiftCardTemplateSchema.parse({ blocks: [{ type: 'text', text: 'Code: {{card.code}}' }, { type: 'text', text: 'Mine: {{card.number}}' }] });
+    expect(text(renderGiftCardSlip(t, card(), store))).toBe('Mine: ****1234');
   });
 
-  it('has a full-number barcode that is off in the standard design and prints when switched on', () => {
-    const barcode = DEFAULT_GIFT_CARD_TEMPLATE.blocks.find((b) => b.type === 'barcode');
-    expect(barcode).toMatchObject({ value: '{{card.code}}', hidden: true });
-    const on = GiftCardTemplateSchema.parse({ blocks: DEFAULT_GIFT_CARD_TEMPLATE.blocks.map((b) => (b.type === 'barcode' ? { ...b, hidden: false } : b)) });
-    const lines = renderGiftCardSlip(on, card(), store);
-    expect(lines).toContainEqual(expect.objectContaining({ kind: 'barcode', value: CODE, showText: true }));
+  it('prints the whole number (row in the standard design; barcode once switched on) when the print request carries it', () => {
+    const full = card({ code: CODE });
+    const t = text(renderGiftCardSlip(DEFAULT_GIFT_CARD_TEMPLATE, full, store));
+    expect(t).toMatch(new RegExp(`Card number\\s+${CODE}`));
+    expect(t).toContain('****1234');
+    expect(renderGiftCardSlip(DEFAULT_GIFT_CARD_TEMPLATE, full, store).some((l) => l.kind === 'barcode')).toBe(false);
+    const barcodeOn = GiftCardTemplateSchema.parse({ blocks: DEFAULT_GIFT_CARD_TEMPLATE.blocks.map((b) => (b.type === 'barcode' ? { ...b, hidden: false } : b)) });
+    expect(renderGiftCardSlip(barcodeOn, full, store)).toContainEqual(expect.objectContaining({ kind: 'barcode', value: CODE }));
+    expect(renderGiftCardSlip(barcodeOn, card(), store).some((l) => l.kind === 'barcode')).toBe(false);
+  });
+
+  it('checks the whole number belongs with last4, and last4 is never more than 4', () => {
+    expect(GiftCardSlipSchema.safeParse({ ...card(), last4: CODE }).success).toBe(false);
+    expect(GiftCardSlipSchema.safeParse({ ...card(), last4: '12345' }).success).toBe(false);
+    expect(GiftCardSlipSchema.safeParse({ ...card(), code: '6011234567899999' }).success).toBe(false);
+    expect(GiftCardSlipSchema.safeParse({ ...card(), code: 'not a code!' }).success).toBe(false);
+    expect(GiftCardSlipSchema.safeParse({ ...card(), code: CODE }).success).toBe(true);
   });
 
   it('a reload shows what was added; a balance check shows no amount and no receipt line', () => {
@@ -97,8 +104,8 @@ describe('gift card slip', () => {
   it('checks the data it is given', () => {
     expect(GiftCardSlipSchema.safeParse({ ...card(), amountCents: -1 }).success).toBe(false);
     expect(GiftCardSlipSchema.safeParse({ ...card(), action: 'stolen' }).success).toBe(false);
-    expect(GiftCardSlipSchema.safeParse({ ...card(), code: '' }).success).toBe(false);
-    expect(GiftCardSlipSchema.parse({ action: 'balance', code: 'ABC123', balanceCents: 0, at: '2026-11-30T20:15:00Z' })).toMatchObject({ amountCents: 0, expiresAt: null, staffName: null, receiptNumber: null });
+    expect(GiftCardSlipSchema.safeParse({ ...card(), last4: '' }).success).toBe(false);
+    expect(GiftCardSlipSchema.parse({ action: 'balance', last4: 'C123', balanceCents: 0, at: '2026-11-30T20:15:00Z' })).toMatchObject({ amountCents: 0, expiresAt: null, staffName: null, receiptNumber: null });
   });
 });
 
