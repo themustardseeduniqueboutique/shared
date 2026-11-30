@@ -5,6 +5,7 @@ import type { SaleRecord } from './schemas.js';
 import { returnedLines, soldLines } from './exchange.js';
 import { IMAGE_DATA_URL_PATTERN, MAX_IMAGE_DATA_URL_CHARS } from './receipt-image.js';
 import { isVoidRecord } from './voids.js';
+import { formatCouponCode, normalizeCouponCode } from './coupons.js';
 
 /**
  * Customizable receipts.
@@ -28,8 +29,12 @@ const align = z.enum(['left', 'center', 'right']).default('left');
  * Which receipts a block appears on. 'sales' = sales and exchanges (the customer bought
  * something), 'returns' = returns only, 'exchanges' = exchanges only.
  */
-const showOn = z.enum(['always', 'sales', 'returns', 'exchanges', 'reprints', 'originals']).default('always');
+const SHOW_ON = z.enum(['always', 'sales', 'returns', 'exchanges', 'reprints', 'originals']);
+const showOn = SHOW_ON.default('always');
 const base = { showOn, id: z.string().max(40).optional() };
+
+/** The coupon block's standard text (see the 'coupon' block below). */
+export const COUPON_BLOCK_TEXT = 'Thank you! Bring this code back for\n{{coupon.offer}}\nUse by {{coupon.expires}}';
 
 export const RasterImageSchema = z.object({
   /** Width in printer dots (80 mm Epson paper is about 512 dots wide; UNVERIFIED per model). */
@@ -128,6 +133,32 @@ export const ReceiptBlockSchema = z.discriminatedUnion('type', [
     align: align.default('center'),
   }),
   z.object({ ...base, type: z.literal('qr'), value: z.string().min(1).max(400), size: z.int().min(2).max(10).default(5), align: align.default('center') }),
+  z.object({
+    ...base,
+    /** Sales and exchanges unless the store chooses otherwise. */
+    showOn: SHOW_ON.default('sales'),
+    /**
+     * A bounce-back offer (PRO-07, coupons.ts): a single-use code for a promotion, made by the server
+     * when the sale completes and printed on that first receipt only. Prints nothing when the register
+     * had no code for it (offline at the sale, an older server), on reprints, gift receipts and voids.
+     */
+    type: z.literal('coupon'),
+    /** The promotion the code is for: one the cashier adds, set to "Single-use codes only" ('' = not chosen yet: prints nothing). */
+    promotionId: z.string().max(64).default(''),
+    /**
+     * Printed above the code. {{coupon.offer}} = the promotion's name, {{coupon.expires}} = the last day
+     * to use it, {{coupon.code}} = the code; the receipt's other placeholders work too. A line whose
+     * placeholders all come out empty is left out ("Use by {{coupon.expires}}" for a code with no last day).
+     */
+    text: z.string().max(400).default(COUPON_BLOCK_TEXT),
+    /** Days the code works after the sale's day; null = no last day (the promotion's own last day still applies). */
+    validDays: z.int().min(1).max(366).nullable().default(30),
+    /** Only sales whose total is at least this get a code (0 = every sale). */
+    minTotalCents: z.int().min(0).max(100_000_000).default(0),
+    /** Also print the code as a barcode (CODE128, no text under it), so the register can scan it back. */
+    showBarcode: z.boolean().default(true),
+    align: align.default('center'),
+  }),
 ]);
 export type ReceiptBlock = z.infer<typeof ReceiptBlockSchema>;
 export type ReceiptBlockInput = z.input<typeof ReceiptBlockSchema>;
@@ -204,6 +235,13 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'taxExempt.type', description: 'Tax exemption type, e.g. "Resale" (empty when tax was charged)' },
 ];
 
+/** Placeholders only the coupon block's text has (as well as the ones above). */
+export const COUPON_PLACEHOLDERS: { key: string; description: string }[] = [
+  { key: 'coupon.offer', description: "The promotion's name, e.g. 10% off your next visit" },
+  { key: 'coupon.expires', description: 'Last day to use the code, e.g. 12/30/26 (its line is left out when the code has no last day)' },
+  { key: 'coupon.code', description: 'The code, e.g. K7QX-M3PA (it also prints big under the text)' },
+];
+
 // ---------------------------------------------------------------- render output
 
 export type Align = 'left' | 'center' | 'right';
@@ -238,6 +276,20 @@ export interface ReceiptCustomer {
   storeCreditCents?: number | null;
 }
 
+/**
+ * A bounce-back code the server made for this sale (PRO-07), passed by the register at print time;
+ * the template's coupon block for the same promotion prints it.
+ */
+export interface ReceiptCoupon {
+  promotionId: string;
+  /** The code (8 characters, printed as ABCD-EFGH). */
+  code: string;
+  /** Last day to use it (YYYY-MM-DD); null = no last day. */
+  expiresOn: string | null;
+  /** The promotion's name ({{coupon.offer}}). */
+  offer: string;
+}
+
 export interface ReceiptOptions {
   width?: number;
   staffName?: string;
@@ -259,6 +311,8 @@ export interface ReceiptOptions {
    */
   voidOf?: { receiptNumber: string } | null;
   voided?: { receiptNumber: string } | null;
+  /** Bounce-back codes made for this sale (coupon blocks print nothing without theirs). */
+  coupons?: readonly ReceiptCoupon[] | null;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -390,6 +444,37 @@ function visible(block: ReceiptBlock, sale: SaleRecord, reprint: boolean): boole
     default:
       return true;
   }
+}
+
+type CouponBlock = Extract<ReceiptBlock, { type: 'coupon' }>;
+
+/** What a coupon block's minimum is compared with: the sale's total (an exchange: what was bought today). */
+function couponBasisCents(sale: SaleRecord): number {
+  return sale.kind === 'exchange' ? soldLines(sale).reduce((a, l) => a + l.totalCents, 0) : sale.totalCents;
+}
+
+/**
+ * The template's coupon blocks that print on this sale's receipt (PRO-07): when the sale completes,
+ * the register asks the server for one code for each of their promotions. Only on the first printing
+ * (a reprint never prints the code again), never on gift receipts, voids or voided sales, nor below a
+ * block's minimum total.
+ */
+export function receiptCouponBlocks(template: ReceiptTemplate, sale: SaleRecord, opts: Pick<ReceiptOptions, 'reprint' | 'gift' | 'voided'> = {}): CouponBlock[] {
+  if (opts.reprint || opts.gift || opts.voided || isVoidRecord(sale)) return [];
+  return template.blocks.filter((b): b is CouponBlock => b.type === 'coupon' && !!b.promotionId && visible(b, sale, false) && couponBasisCents(sale) >= b.minTotalCents);
+}
+
+const PLACEHOLDER = /\{\{\s*([\w.]+)\s*\}\}/g;
+/** True when the text has placeholders and every one of them is empty (such a line is left out). */
+function placeholdersAllEmpty(text: string, values: Record<string, string>): boolean {
+  const keys = [...text.matchAll(PLACEHOLDER)].map((m) => m[1]!);
+  return keys.length > 0 && keys.every((k) => !(values[k] ?? '').trim());
+}
+
+/** "2027-01-31" -> "1/31/27" (like {{date}}). */
+function shortDay(day: string): string {
+  const d = new Date(`${day}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString('en-US', { timeZone: 'UTC', year: '2-digit', month: 'numeric', day: 'numeric' });
 }
 
 // ---------------------------------------------------------------- render
@@ -546,6 +631,21 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
       case 'qr': {
         const value = fillPlaceholders(block.value, values);
         if (value) out.push({ kind: 'qr', value, size: block.size, align: block.align });
+        break;
+      }
+      case 'coupon': {
+        if (!receiptCouponBlocks({ version: 1, blocks: [block] }, sale, opts).length) break;
+        const coupon = opts.coupons?.find((c) => c.promotionId === block.promotionId);
+        const code = normalizeCouponCode(coupon?.code);
+        if (!coupon || !code) break;
+        const own = { ...values, 'coupon.offer': coupon.offer, 'coupon.code': formatCouponCode(code), 'coupon.expires': coupon.expiresOn ? shortDay(coupon.expiresOn) : '' };
+        for (const raw of block.text.split('\n')) {
+          if (placeholdersAllEmpty(raw, own)) continue;
+          for (const part of fillPlaceholders(raw, own).split('\n')) for (const l of wrap(part.trimEnd(), width)) text(l, { align: block.align });
+        }
+        text(formatCouponCode(code), { align: block.align, bold: true, size: 'large' });
+        // The code is printed big just above, so the barcode carries no text of its own.
+        if (block.showBarcode) out.push({ kind: 'barcode', value: code, height: 60, showText: false, align: block.align });
         break;
       }
     }

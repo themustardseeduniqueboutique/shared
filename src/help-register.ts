@@ -305,7 +305,17 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Reprint last receipt, or Gift receipt (last sale).',
         ],
       },
-      { id: 'promotions', title: 'Promotions and coupons', steps: ['Store promotions apply by themselves.', 'For a coupon: More…, then Promotions, and type or scan the code.'] },
+      {
+        id: 'promotions',
+        title: 'Promotions and coupons',
+        steps: [
+          'Store promotions apply by themselves.',
+          'For a coupon: More…, then Promotions, and type or scan the code.',
+          'A single-use coupon (a code like ABCD-EFGH, printed or emailed): scan or type it in the scan box. The register checks it with the server, so it needs the internet; each code works once.',
+          'Returning a sale that used a single-use coupon does not give the code back. A manager can issue a new one in the back office (Promotions).',
+          'If the store prints a code for the next visit on receipts, it prints on the first receipt only when the register is online, never on reprints or gift receipts.',
+        ],
+      },
     ],
     where: ['Lock register signs you out and keeps the sale open for when you come back.', 'Back office opens the back office in the browser.'],
     manager: ['Open drawer.', 'Quick add product (a new product made at the register).'],

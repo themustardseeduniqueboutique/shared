@@ -312,6 +312,11 @@ export const SaleRecordSchema = z.object({
   noteOnReceipt: z.boolean().optional(),
   /** Why the order discount was given (SELL-05), like SaleLine.discountReason; it covers every line's cartDiscountCents. */
   cartDiscountReason: z.string().trim().max(60).nullable().optional(),
+  /**
+   * Single-use coupon codes (PRO-07, coupons.ts) this sale used, normalized (8 characters, no dash).
+   * Each added its promotion; the API marks them used. Optional: older records have none.
+   */
+  couponCodes: z.array(z.string().max(16)).max(5).optional(),
   /** The register day/shift (cash office) this transaction belongs to. */
   shiftId: id.nullable().default(null),
   /** Loyalty points the customer redeemed on this transaction (value is in discounts/tenders). */

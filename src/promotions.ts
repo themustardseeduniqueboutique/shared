@@ -121,6 +121,12 @@ const PromotionFields = z.object({
     .default([])
     // Drop repeats, ignoring case (keeps the first spelling, like a customer's own tags).
     .transform((tags) => tags.filter((t, i) => tags.findIndex((u) => u.toLowerCase() === t.toLowerCase()) === i)),
+  /**
+   * Cashier promotions only (PRO-07, coupons.ts): it can be added only with a single-use code the
+   * register checks online, never picked from the list or with a shared code. Optional: older
+   * clients leave it out.
+   */
+  singleUseCodes: z.boolean().optional(),
   /** Switched off promotions never apply, whatever their dates. */
   active: z.boolean().default(true),
 });
@@ -162,6 +168,8 @@ function checkPromotion(p: PromotionFieldsOut, ctx: z.RefinementCtx): void {
   if (p.kind !== 'amount_off' && p.kind !== 'spend_get' && p.amountCents !== null) issue('amountCents', 'only amount-off and spend-and-get promotions have an amount');
   if (p.kind !== 'sale_price' && p.salePrices.length) issue('salePrices', 'only sale-price promotions list prices');
   if (p.code !== null && p.trigger !== 'cashier') issue('code', 'only cashier promotions have a code');
+  if (p.singleUseCodes && p.trigger !== 'cashier') issue('singleUseCodes', 'only promotions the cashier adds can use single-use codes');
+  if (p.singleUseCodes && p.code !== null) issue('code', 'a promotion used with single-use codes has no shared code');
   if (p.startDate && p.endDate && p.endDate < p.startDate) issue('endDate', 'the last day is before the first day');
 }
 
