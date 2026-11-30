@@ -165,6 +165,8 @@ export const DEFAULT_RECEIPT_TEMPLATE: ReceiptTemplate = ReceiptTemplateSchema.p
     { type: 'discountTotal' },
     // Prints only when a customer is attached to the sale.
     { type: 'customer' },
+    // The sale note, only when the cashier ticked "Print on receipt" (prints nothing otherwise).
+    { type: 'text', text: '{{note}}' },
     { type: 'feed', lines: 1 },
     { type: 'text', text: '{{store.footer}}', align: 'center' },
     // The return policy from Store details (back office); prints nothing until an admin sets one.
@@ -193,7 +195,7 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'totals.tax', description: 'Total tax' },
   { key: 'totals.total', description: 'Total' },
   { key: 'change', description: 'Cash change given' },
-  { key: 'note', description: 'Sale note / return reason' },
+  { key: 'note', description: 'Sale note, when the cashier ticked "Print on receipt" (empty otherwise, and on gift receipts)' },
   { key: 'customer.name', description: 'Customer name (empty when no customer is attached)' },
   { key: 'customer.points', description: 'Points earned on this sale (when loyalty is on)' },
   { key: 'customer.balance', description: 'Points balance after this sale (when loyalty is on)' },
@@ -350,7 +352,8 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'totals.tax': formatUsd(sale.taxTotalCents * sign),
     'totals.total': formatUsd(sale.totalCents * sign),
     change: formatUsd(sale.changeDueCents),
-    note: sale.note ?? '',
+    // Only a note the cashier chose to print; otherwise it is for staff (SELL-09).
+    note: sale.noteOnReceipt ? (sale.note ?? '') : '',
     'customer.name': opts.customer?.name ?? '',
     'customer.points': opts.customer?.pointsEarned != null ? opts.customer.pointsEarned.toLocaleString('en-US') : '',
     'customer.balance': opts.customer?.pointsBalance != null ? opts.customer.pointsBalance.toLocaleString('en-US') : '',
@@ -399,7 +402,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
   const gift = !!opts.gift;
   const values = placeholderValues(sale, store, opts);
   // A gift receipt must not show any price, including through custom text/table placeholders.
-  if (gift) for (const k of ['totals.subtotal', 'totals.discounts', 'totals.tax', 'totals.total', 'change', 'customer.name', 'customer.points', 'customer.balance', 'customer.credit']) values[k] = '';
+  // Nor the sale note: it was written for the buyer (a balance due, a pick-up day), not for the person receiving the gift.
+  if (gift) for (const k of ['totals.subtotal', 'totals.discounts', 'totals.tax', 'totals.total', 'change', 'customer.name', 'customer.points', 'customer.balance', 'customer.credit', 'note']) values[k] = '';
   const out: ReceiptLine[] = [];
   const text = (t: string, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) => out.push({ kind: 'text', text: t, ...extra });
   if (gift) text('GIFT RECEIPT', { align: 'center', bold: true, size: 'large' });
@@ -477,6 +481,9 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         if (block.showTaxLines) for (const t of sale.taxes) text(twoCol(`${t.name} ${formatPpm(t.ratePpm)}`, money(t.taxCents), width));
         // Always printed: the certificate is the store's record of why no tax was charged.
         if (sale.taxExemption) text(`Tax exempt: ${taxExemptionLabel(sale.taxExemption)}`);
+        // Items that carried no tax because of a sales tax holiday (tax-holiday.ts).
+        const holidayItems = sale.lines.filter((l) => l.taxHolidayId).reduce((a, l) => a + l.quantity, 0);
+        if (holidayItems) text(`Tax-free (sales tax holiday): ${holidayItems} item${holidayItems === 1 ? '' : 's'}`);
         const label =
           sale.kind === 'return'
             ? `REFUND ${block.totalLabel}`.trim()

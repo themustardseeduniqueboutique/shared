@@ -201,6 +201,8 @@ export const SaleLineSchema = z.object({
    * off as "Damaged (return)"). Missing or false = back to stock, as registers did before.
    */
   damaged: z.boolean().optional(),
+  /** The sales tax holiday that took this line's tax off (tax-holiday.ts); missing = none. */
+  taxHolidayId: id.nullable().optional(),
 });
 export type SaleLine = z.infer<typeof SaleLineSchema>;
 
@@ -269,6 +271,11 @@ export const SaleRecordSchema = z.object({
   tenders: z.array(SaleTenderSchema),
   changeDueCents: nonNegCents,
   note: z.string().max(1000).nullable().default(null),
+  /**
+   * The cashier ticked "Print on receipt" for the note (SELL-09): it prints through the receipt's
+   * {{note}} placeholder. Missing or false = a note for staff only (receipts, back office).
+   */
+  noteOnReceipt: z.boolean().optional(),
   /** The register day/shift (cash office) this transaction belongs to. */
   shiftId: id.nullable().default(null),
   /** Loyalty points the customer redeemed on this transaction (value is in discounts/tenders). */
