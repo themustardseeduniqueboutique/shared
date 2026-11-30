@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { TaxExemptionSchema } from './tax-exempt.js';
 import { mulDivRound, type Cents } from './money.js';
 import type { SaleRecord } from './schemas.js';
+import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 
 /**
  * Customers, loyalty points and store credit: the contract between the register (pos),
@@ -18,7 +19,12 @@ import type { SaleRecord } from './schemas.js';
  *    accepting the tender.
  *  - Points earned: when a sale with a customerId syncs and loyalty is enabled,
  *    `pointsEarnedFor(loyaltyEligibleCents(sale))`: whole points per $1 of net spend
- *    (after discounts, before tax), not counting gift-card lines or what was paid with points.
+ *    (after discounts, before tax), not counting gift-card lines, layaway / special order
+ *    deposits (`earnsPoints`) or what was paid with points.
+ *  - Layaways and special orders earn once, at pickup, on the items. A deposit or payment line
+ *    (ORDER_PAYMENT_VARIANT_ID) is money held for the customer, not a sale: it earns nothing, so a
+ *    refunded or cancelled deposit takes nothing back, and a cancellation fee (the part of the
+ *    deposit the store keeps) earns nothing either.
  *  - Points reversed: returned lines take back the points their original sale earned, in
  *    proportion to the amount returned (`pointsToReverse`); returning everything takes back
  *    exactly what was earned.
@@ -367,25 +373,33 @@ export function isReturnedLine(sale: Pick<SaleRecord, 'kind'>, line: SaleRecord[
   return line.returned || sale.kind === 'return';
 }
 
-/** Net of the lines sold on this transaction, not counting gift cards. */
-export function soldNetCents(sale: Pick<SaleRecord, 'kind' | 'lines'>): Cents {
-  return sale.lines.filter((l) => !isReturnedLine(sale, l) && !l.giftCardCode).reduce((a, l) => a + l.netCents, 0);
+/**
+ * Can this line earn points (and its return take points back)? Not a gift card (money, not an item)
+ * and not a layaway / special order deposit (held for the customer; the items earn at pickup).
+ */
+export function earnsPoints(line: Pick<SaleRecord['lines'][number], 'giftCardCode' | 'variantId'>): boolean {
+  return !line.giftCardCode && line.variantId !== ORDER_PAYMENT_VARIANT_ID;
 }
 
-/** Spend that earns points: sold net (no gift cards, before tax) minus what was paid with points. */
+/** Net of the lines sold on this transaction that earn points (no gift cards, no deposits). */
+export function soldNetCents(sale: Pick<SaleRecord, 'kind' | 'lines'>): Cents {
+  return sale.lines.filter((l) => !isReturnedLine(sale, l) && earnsPoints(l)).reduce((a, l) => a + l.netCents, 0);
+}
+
+/** Spend that earns points: sold net (no gift cards or deposits, before tax) minus what was paid with points. */
 export function loyaltyEligibleCents(sale: LoyaltySale): Cents {
   const paidWithPoints = sale.tenders.filter((t) => t.type === 'points' && t.amountCents > 0).reduce((a, t) => a + t.amountCents, 0);
   return Math.max(0, soldNetCents(sale) - paidWithPoints);
 }
 
 /**
- * Net returned on this transaction, per original sale (gift cards excluded).
- * `fallbackOriginalId` is the record's own originalSaleId (old-style returns).
+ * Net returned on this transaction, per original sale (gift cards and deposits excluded: they never
+ * earned). `fallbackOriginalId` is the record's own originalSaleId (old-style returns).
  */
 export function returnedNetByOriginal(sale: LoyaltySale & Pick<SaleRecord, 'originalSaleId'>): Map<string, Cents> {
   const out = new Map<string, Cents>();
   for (const l of sale.lines) {
-    if (!isReturnedLine(sale, l) || l.giftCardCode) continue;
+    if (!isReturnedLine(sale, l) || !earnsPoints(l)) continue;
     const orig = l.originalSaleId ?? sale.originalSaleId;
     if (!orig) continue;
     out.set(orig, (out.get(orig) ?? 0) + l.netCents);

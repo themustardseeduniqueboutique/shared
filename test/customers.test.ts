@@ -18,6 +18,8 @@ import {
   returnedNetByOriginal,
   soldNetCents,
   type LoyaltySettings,
+  earnsPoints,
+  ORDER_PAYMENT_VARIANT_ID,
 } from '../src/index.js';
 
 const on: LoyaltySettings = { ...DEFAULT_LOYALTY_SETTINGS, enabled: true };
@@ -154,6 +156,28 @@ describe('loyalty math', () => {
     const ret = record({ kind: 'return', originalSaleId: '7b3c5f3e-8d1b-4c39-9a4b-2f4f9c5a1b02', lines: [line({ originalLineId: 'x' })] });
     expect(soldNetCents(ret)).toBe(0);
     expect(returnedNetByOriginal(ret).get('7b3c5f3e-8d1b-4c39-9a4b-2f4f9c5a1b02')).toBe(5000);
+  });
+
+  it('layaway / special order deposits never earn: the items earn once, at pickup (and a refunded deposit takes nothing back)', () => {
+    const LOYALTY_ON = { ...DEFAULT_LOYALTY_SETTINGS, enabled: true, pointsPerDollar: 1 };
+    // Layla: an $11.00 deposit on a $48.00 dress, then the pickup.
+    const deposit = record({ lines: [line({ variantId: ORDER_PAYMENT_VARIANT_ID, sku: 'DEPOSIT', netCents: 1100, totalCents: 1100 })], tenders: [{ id: 't1', type: 'cash', amountCents: 1100 }] });
+    expect(earnsPoints(deposit.lines[0]!)).toBe(false);
+    expect(soldNetCents(deposit)).toBe(0);
+    expect(pointsEarnedFor(loyaltyEligibleCents(deposit), LOYALTY_ON)).toBe(0);
+    const pickup = record({
+      lines: [line({ netCents: 4800 })],
+      tenders: [
+        { id: 't1', type: 'deposit', amountCents: 1100, accountId: 'order-1' },
+        { id: 't2', type: 'cash', amountCents: 3700 },
+      ],
+    });
+    expect(pointsEarnedFor(loyaltyEligibleCents(pickup), LOYALTY_ON)).toBe(48);
+    // A cancelled order's deposit refunded (a return with the deposit line): nothing was earned, nothing comes back.
+    const refund = record({ kind: 'return', originalSaleId: '7b3c5f3e-8d1b-4c39-9a4b-2f4f9c5a1b03', lines: [line({ variantId: ORDER_PAYMENT_VARIANT_ID, sku: 'DEPOSIT', netCents: 1100, originalLineId: 'l1' })] });
+    expect(returnedNetByOriginal(refund).size).toBe(0);
+    // A deposit sold together with an item earns on the item only.
+    expect(soldNetCents(record({ lines: [line({ netCents: 2500 }), line({ variantId: ORDER_PAYMENT_VARIANT_ID, sku: 'DEPOSIT', netCents: 1100 })] }))).toBe(2500);
   });
 
   it('reverses points proportionally and exactly over several returns', () => {
