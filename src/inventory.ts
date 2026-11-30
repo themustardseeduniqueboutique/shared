@@ -487,12 +487,15 @@ export interface DeadStockRow {
 export interface SellThroughRow {
   productId: string;
   name: string;
+  /** Units sold in the period (sold items of exchanges included). */
   sold: number;
+  /** Units returned in the period. */
+  returned: number;
+  /** Units received in the period. */
   received: number;
   onHand: number;
-  /** sold ÷ (sold + on hand now), in basis points (10000 = 100%). Null when nothing to sell. */
+  /** (sold − returned) ÷ (sold − returned + on hand now), in basis points (10000 = 100%). Null when nothing to sell. */
   sellThroughBp: number | null;
-  netSalesCents: number;
 }
 
 /** Sell-through in basis points: units sold ÷ (units sold + units still on hand). */
