@@ -15,7 +15,9 @@ import { percentOf } from './money.js';
  *
  * Trigger: 'automatic' promotions apply on their own during their dates; 'cashier' promotions
  * apply only when the cashier adds them to the sale (Erply's POS-triggered "coupons"), by
- * picking them or typing their optional code.
+ * picking them or typing their optional code. Either can be limited to customers with a tag
+ * (`customerTags`, CUS-06/07: "Staff 20 %", "VIP 10 %"): it applies only when the sale's customer
+ * carries one of them.
  *
  * NEVER STACKS (owner decision 2026-11-29): each item gets at most ONE promotion, the one that
  * saves the customer the most, and an item with a promotion gets no order discount. Manual
@@ -89,6 +91,15 @@ const PromotionFields = z.object({
   excludeVariantIds: ids(),
   /** Don't apply to items that already have a sale price (from a sale_price promotion running now). */
   skipItemsOnSale: z.boolean().default(false),
+  /**
+   * Only for customers tagged with one of these (CUS-06/07: "Staff 20 %", "VIP 10 %"); empty = every
+   * sale. Matched without regard to case; a sale with no customer never gets it.
+   */
+  customerTags: z
+    .array(z.string().trim().min(1).max(40))
+    .max(20)
+    .default([])
+    .transform((tags) => [...new Map(tags.map((t) => [t.toLowerCase(), t])).values()]),
   /** Switched off promotions never apply, whatever their dates. */
   active: z.boolean().default(true),
 });
@@ -256,9 +267,17 @@ export function promotionDiscountFor(p: Promotion, line: Omit<PromotionLine, 'el
 }
 
 /** The promotions in play on `today`: automatic ones running, plus the cashier ones added to this sale. */
-export function promotionsInPlay(promotions: readonly Promotion[], today: string, cashierPromotionIds: readonly string[] = []): Promotion[] {
+export function promotionsInPlay(promotions: readonly Promotion[], today: string, cashierPromotionIds: readonly string[] = [], customerTags: readonly string[] = []): Promotion[] {
   const chosen = new Set(cashierPromotionIds);
-  return promotions.filter((p) => promotionRunsOn(p, today) && (p.trigger === 'automatic' || chosen.has(p.id)));
+  return promotions.filter((p) => promotionRunsOn(p, today) && (p.trigger === 'automatic' || chosen.has(p.id)) && promotionForCustomer(p, customerTags));
+}
+
+/** Whether a promotion limited to tagged customers (customerTags) applies to a customer with these tags. */
+export function promotionForCustomer(p: Pick<Promotion, 'customerTags'>, customerTags: readonly string[]): boolean {
+  const wanted = p.customerTags ?? [];
+  if (!wanted.length) return true;
+  const have = new Set(customerTags.map((t) => t.trim().toLowerCase()));
+  return wanted.some((t) => have.has(t.trim().toLowerCase()));
 }
 
 /**
@@ -269,9 +288,9 @@ export function promotionsInPlay(promotions: readonly Promotion[], today: string
 export function decidePromotions(
   lines: readonly PromotionLine[],
   promotions: readonly Promotion[],
-  opts: { today: string; cashierPromotionIds?: readonly string[] },
+  opts: { today: string; cashierPromotionIds?: readonly string[]; customerTags?: readonly string[] },
 ): PromotionDecision[] {
-  const inPlay = promotionsInPlay(promotions, opts.today, opts.cashierPromotionIds).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const inPlay = promotionsInPlay(promotions, opts.today, opts.cashierPromotionIds, opts.customerTags).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (!inPlay.length) return [];
   const salePromos = inPlay.filter((p) => p.kind === 'sale_price');
   const out: PromotionDecision[] = [];
@@ -295,7 +314,7 @@ export function decidePromotions(
 export function applyPromotions(
   lines: readonly PromotionLine[],
   promotions: readonly Promotion[],
-  opts: { today: string; cashierPromotionIds?: readonly string[] },
+  opts: { today: string; cashierPromotionIds?: readonly string[]; customerTags?: readonly string[] },
 ): AppliedPromotion[] {
   return decidePromotions(lines, promotions, opts)
     .filter((d) => d.applied === 'promotion')

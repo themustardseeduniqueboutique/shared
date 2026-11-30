@@ -10,6 +10,7 @@ import {
   localDate,
   priceCart,
   promotionDiscountFor,
+  promotionForCustomer,
   promotionRunsOn,
   promotionStatus,
   promotionsInPlay,
@@ -314,5 +315,28 @@ describe('promotion days are store days (QC round 3)', () => {
       expect(promotionRunsOn(p, localDate(at))).toBe(true);
       expect(promotionRunsOn(p, localDate(new Date('2026-11-30T06:00:00Z')))).toBe(false); // midnight in the store
     });
+  });
+});
+
+describe('promotions for tagged customers (CUS-06 / CUS-07)', () => {
+  const staff = PromotionSchema.parse({ id: 'p-staff', updatedAt: '2026-11-30T00:00:00.000Z', name: 'Staff 20%', kind: 'percent_off', percentBasisPoints: 2000, appliesTo: 'everything', customerTags: ['Staff', 'staff', ' Owner '] });
+  const line = { lineId: 'l1', variantId: 'v1', quantity: 1, unitPriceCents: 5000, productId: 'p1', categoryId: 'c-dresses', brandId: null, eligible: true };
+
+  it('keeps each tag once (whatever the case) and matches without regard to case', () => {
+    expect(staff.customerTags).toEqual(['staff', 'Owner']);
+    expect(promotionForCustomer(staff, ['STAFF'])).toBe(true);
+    expect(promotionForCustomer(staff, ['owner'])).toBe(true);
+    expect(promotionForCustomer(staff, ['VIP'])).toBe(false);
+    expect(promotionForCustomer(staff, [])).toBe(false); // no customer, no staff price
+    expect(promotionForCustomer({ customerTags: [] }, [])).toBe(true); // everyone's promotions
+  });
+
+  it('applies only when the sale’s customer has the tag, and still never stacks', () => {
+    const today = '2026-11-30';
+    expect(applyPromotions([line], [staff], { today })).toEqual([]);
+    expect(applyPromotions([line], [staff], { today, customerTags: ['staff'] })).toEqual([{ lineId: 'l1', promotionId: 'p-staff', name: 'Staff 20%', discountCents: 1000 }]);
+    // A better promotion everyone gets wins over the staff price; they never add up.
+    const dresses = PromotionSchema.parse({ id: 'p-dresses', updatedAt: '2026-11-30T00:00:00.000Z', name: 'Dresses 25%', kind: 'percent_off', percentBasisPoints: 2500, categoryIds: ['c-dresses'] });
+    expect(applyPromotions([line], [staff, dresses], { today, customerTags: ['staff'] }).map((a) => [a.promotionId, a.discountCents])).toEqual([['p-dresses', 1250]]);
   });
 });
