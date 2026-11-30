@@ -1,0 +1,251 @@
+import { z } from 'zod';
+import type { SaleLine, SaleRecord } from './schemas.js';
+
+/**
+ * Gift cards (Erply wiki 2422, simplified): sell or reload a card from the register, pay with
+ * it, check its balance. Balances live in the cloud (api), so redeeming needs the internet;
+ * that is what stops one card being spent twice on two registers.
+ *
+ * How a gift card moves through the system:
+ *  - SELL / RELOAD: the register adds a cart line with variantId GIFT_CARD_VARIANT_ID and
+ *    `giftCardCode`. It is not taxable and cannot be discounted. When the sale syncs, the API
+ *    activates the card (first load) or reloads it by the line's net amount.
+ *  - REDEEM: a tender `{ type: 'gift_card', amountCents > 0, accountId: code }`. The register
+ *    checks the balance online first; the API deducts it when the sale syncs.
+ *  - REFUND TO A GIFT CARD (returns, no-receipt returns, exchanges): a tender
+ *    `{ type: 'gift_card', amountCents < 0, accountId: code }`; the API creates or reloads the
+ *    card by that amount when the transaction syncs.
+ *  - Every change is a ledger row (balance after, sale, staff, reason). Sync is idempotent:
+ *    a re-sent sale never moves a balance twice.
+ */
+
+const cents = z.int().refine(Number.isSafeInteger, 'must be a safe integer');
+const nonNegCents = cents.refine((v) => v >= 0, 'must not be negative');
+const id = z.string().min(1).max(64);
+const isoDate = z.iso.datetime({ offset: true });
+
+/** Pseudo variant id of a "Gift card" cart line (there is no catalog product for it). */
+export const GIFT_CARD_VARIANT_ID = 'giftcard';
+export const GIFT_CARD_SKU = 'GIFTCARD';
+/** Largest amount one sale may load onto a card, a guard against typos ($2,000.00). */
+export const GIFT_CARD_MAX_LOAD_CENTS = 200_000;
+
+/**
+ * Codes are 6-32 letters/digits after normalizing (scanned barcodes, typed codes with spaces or
+ * dashes). Short codes are accepted only for EXISTING cards (balances imported from Erply);
+ * a NEW card needs at least GIFT_CARD_MIN_NEW_CODE_LENGTH characters so codes can't be guessed.
+ */
+export const GIFT_CARD_CODE_PATTERN = /^[A-Z0-9]{6,32}$/;
+export const GIFT_CARD_MIN_NEW_CODE_LENGTH = 16;
+
+export function normalizeGiftCardCode(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[\s-]+/g, '');
+}
+
+export function isValidGiftCardCode(code: string): boolean {
+  return GIFT_CARD_CODE_PATTERN.test(code);
+}
+
+/** May this code start a NEW card? (Long enough to be unguessable.) */
+export function isValidNewGiftCardCode(code: string): boolean {
+  return isValidGiftCardCode(code) && code.length >= GIFT_CARD_MIN_NEW_CODE_LENGTH;
+}
+
+/** Printed on receipts and screens instead of the full code (the code is the card's value). */
+export function maskGiftCardCode(code: string): string {
+  return `****${code.slice(-4)}`;
+}
+
+/** Luhn check digit for a string of digits (the same scheme payment card numbers use). */
+export function luhnCheckDigit(digits: string): string {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 0) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return String((10 - (sum % 10)) % 10);
+}
+
+/** True for an all-digit code whose last digit is a valid Luhn check digit (catches most typos). */
+export function isLuhnValid(code: string): boolean {
+  return /^\d{2,}$/.test(code) && luhnCheckDigit(code.slice(0, -1)) === code.slice(-1);
+}
+
+/**
+ * A new random 19-digit code: 18 random digits plus a Luhn check digit (the usual gift card
+ * number length; digits only, so it can be typed on a keypad and printed as a barcode). About
+ * 60 bits of randomness from the platform's cryptographic source, with rejection sampling so
+ * every digit is uniform. Collisions are checked by the API (the code column is unique).
+ */
+export function generateGiftCardCode(): string {
+  const out: string[] = [];
+  const buf = new Uint8Array(32);
+  while (out.length < 18) {
+    globalThis.crypto.getRandomValues(buf);
+    for (const b of buf) {
+      if (b < 250 && out.length < 18) out.push(String(b % 10));
+    }
+  }
+  // Never start with 0 (spreadsheets drop leading zeros when balances are exported/imported).
+  if (out[0] === '0') out[0] = '9';
+  const body = out.join('');
+  return body + luhnCheckDigit(body);
+}
+
+export const GIFT_CARD_STATUSES = ['active', 'disabled'] as const;
+export type GiftCardStatus = (typeof GIFT_CARD_STATUSES)[number];
+
+/**
+ * Ledger entry types:
+ *  activate = first load from a register sale · reload = later load from a sale ·
+ *  redeem = paid for a sale · refund = refund loaded onto the card (return/exchange) ·
+ *  issue = created in the back office (manager, reason) · adjust = manual correction
+ *  (manager, reason) · import = balance brought over from Erply.
+ */
+export const GIFT_CARD_ENTRY_TYPES = ['activate', 'reload', 'redeem', 'refund', 'issue', 'adjust', 'import'] as const;
+export type GiftCardEntryType = (typeof GIFT_CARD_ENTRY_TYPES)[number];
+
+export const GiftCardSchema = z.object({
+  code: z.string(),
+  /** Can be negative only after an overdraw that was caught at sync (flagged for a manager). */
+  balanceCents: cents,
+  status: z.enum(GIFT_CARD_STATUSES),
+  customerId: id.nullable(),
+  issuedAt: isoDate,
+  expiresAt: isoDate.nullable(),
+  lastUsedAt: isoDate.nullable(),
+  updatedAt: isoDate,
+});
+export type GiftCard = z.infer<typeof GiftCardSchema>;
+
+export const GiftCardLedgerEntrySchema = z.object({
+  id: z.number().int(),
+  type: z.enum(GIFT_CARD_ENTRY_TYPES),
+  /** Signed: positive adds value to the card, negative takes value off. */
+  amountCents: cents,
+  balanceAfterCents: cents,
+  saleId: z.string().nullable(),
+  receiptNumber: z.string().nullable(),
+  registerId: z.string().nullable(),
+  staffUserId: z.string().nullable(),
+  reason: z.string().nullable(),
+  /** True when this entry took the balance below zero (two registers spent it at once). */
+  overdrawn: z.boolean(),
+  at: isoDate,
+});
+export type GiftCardLedgerEntry = z.infer<typeof GiftCardLedgerEntrySchema>;
+
+export const GiftCardDetailSchema = GiftCardSchema.extend({ ledger: z.array(GiftCardLedgerEntrySchema) });
+export type GiftCardDetail = z.infer<typeof GiftCardDetailSchema>;
+
+// ---------- register endpoints ----------
+
+export const GiftCardLookupRequestSchema = z.object({ code: z.string().min(1).max(64) });
+
+export const GiftCardLookupResponseSchema = z.object({
+  /** Normalized code. */
+  code: z.string(),
+  found: z.boolean(),
+  balanceCents: cents,
+  status: z.enum(GIFT_CARD_STATUSES).nullable(),
+  expiresAt: isoDate.nullable(),
+  /** Can pay for something now (found, active, not expired, balance > 0). */
+  redeemable: z.boolean(),
+  /** Can take value: an unused code (new card) or an active card. */
+  loadable: z.boolean(),
+  /** Plain-language status for the cashier, e.g. "Balance $25.00". */
+  message: z.string(),
+});
+export type GiftCardLookup = z.infer<typeof GiftCardLookupResponseSchema>;
+
+// ---------- back office endpoints ----------
+
+export const GiftCardIssueSchema = z.object({
+  /** Leave out to generate a random 16-digit code. */
+  code: z.string().max(64).optional(),
+  amountCents: cents.refine((v) => v > 0 && v <= GIFT_CARD_MAX_LOAD_CENTS * 5, 'must be more than $0 and at most $10,000'),
+  reason: z.string().trim().min(2).max(300),
+  customerId: id.nullable().optional(),
+  expiresAt: isoDate.nullable().optional(),
+});
+export type GiftCardIssue = z.infer<typeof GiftCardIssueSchema>;
+
+export const GiftCardAdjustSchema = z.object({
+  /** Signed: positive adds, negative removes. The balance may not go below zero. */
+  amountCents: cents.refine((v) => v !== 0 && Math.abs(v) <= GIFT_CARD_MAX_LOAD_CENTS * 5, 'must be non-zero and at most $10,000'),
+  reason: z.string().trim().min(2).max(300),
+});
+export type GiftCardAdjust = z.infer<typeof GiftCardAdjustSchema>;
+
+export const GiftCardUpdateSchema = z.object({
+  status: z.enum(GIFT_CARD_STATUSES).optional(),
+  expiresAt: isoDate.nullable().optional(),
+  customerId: id.nullable().optional(),
+  /** Required when disabling or re-enabling a card. */
+  reason: z.string().trim().max(300).optional(),
+});
+export type GiftCardUpdate = z.infer<typeof GiftCardUpdateSchema>;
+
+/** Bring balances over from Erply (CSV in the back office). Idempotent by code: existing cards are skipped. */
+export const GiftCardImportSchema = z.object({
+  dryRun: z.boolean().default(false),
+  rows: z
+    .array(
+      z.object({
+        code: z.string().min(1).max(64),
+        balanceCents: nonNegCents,
+        expiresAt: isoDate.nullable().optional(),
+        customerId: id.nullable().optional(),
+      }),
+    )
+    .min(1)
+    .max(5000),
+});
+export type GiftCardImport = z.infer<typeof GiftCardImportSchema>;
+
+export const GiftCardImportResultSchema = z.object({
+  dryRun: z.boolean(),
+  created: z.number().int(),
+  totalCents: z.number().int(),
+  skipped: z.array(z.object({ row: z.number().int(), code: z.string(), reason: z.string() })),
+  errors: z.array(z.object({ row: z.number().int(), code: z.string(), message: z.string() })),
+});
+export type GiftCardImportResult = z.infer<typeof GiftCardImportResultSchema>;
+
+// ---------- rules shared by register and API ----------
+
+export function isGiftCardLine(line: Pick<SaleLine, 'variantId' | 'giftCardCode'>): boolean {
+  return line.variantId === GIFT_CARD_VARIANT_ID || line.giftCardCode !== null;
+}
+
+/**
+ * Arithmetic and shape checks for gift card lines and tenders (part of verifySaleRecord).
+ * A gift card line sells stored value: not taxable, never discounted, one card per line.
+ * A sold gift card cannot be returned for money (the value is still on the card); a manager
+ * corrects mistakes by adjusting the card in the back office.
+ */
+export function verifyGiftCards(sale: Pick<SaleRecord, 'lines' | 'tenders'>): string[] {
+  const problems: string[] = [];
+  for (const l of sale.lines) {
+    if (!isGiftCardLine(l)) continue;
+    const tag = `line ${l.lineId}`;
+    if (l.returned || l.originalLineId !== null) {
+      problems.push(`${tag}: gift cards cannot be returned (a manager can adjust the card's balance in the back office)`);
+      continue;
+    }
+    if (l.variantId !== GIFT_CARD_VARIANT_ID) problems.push(`${tag}: gift card line must use variant "${GIFT_CARD_VARIANT_ID}"`);
+    if (!l.giftCardCode || !isValidGiftCardCode(l.giftCardCode)) problems.push(`${tag}: gift card line needs a valid giftCardCode`);
+    if (l.quantity !== 1) problems.push(`${tag}: gift card line quantity must be 1`);
+    if (l.taxCents !== 0 || l.taxClassId !== null) problems.push(`${tag}: gift cards are not taxable`);
+    if (l.lineDiscountCents !== 0 || l.cartDiscountCents !== 0) problems.push(`${tag}: gift cards cannot be discounted`);
+  }
+  for (const t of sale.tenders) {
+    if (t.type !== 'gift_card') continue;
+    if (!t.accountId || !isValidGiftCardCode(t.accountId)) problems.push(`tender ${t.id}: gift card tender needs the card code in accountId`);
+  }
+  return problems;
+}

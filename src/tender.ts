@@ -1,6 +1,6 @@
 import { assertCents, assertNonNegativeCents, type Cents } from './money.js';
 
-export const TENDER_TYPES = ['cash', 'card', 'gift_card', 'store_credit', 'points'] as const;
+export const TENDER_TYPES = ['cash', 'card', 'gift_card', 'store_credit', 'points', 'deposit'] as const;
 export type TenderType = (typeof TENDER_TYPES)[number];
 
 export interface AppliedTender {

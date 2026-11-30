@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { formatUsd } from './money.js';
 import type { SaleRecord } from './schemas.js';
 import { returnedLines, soldLines } from './exchange.js';
+import { IMAGE_DATA_URL_PATTERN, MAX_IMAGE_DATA_URL_CHARS } from './receipt-image.js';
 
 /**
  * Customizable receipts.
@@ -47,7 +48,18 @@ export const ReceiptBlockSchema = z.discriminatedUnion('type', [
     bold: z.boolean().default(false),
     size: z.enum(['normal', 'large', 'wide', 'tall']).default('normal'),
   }),
-  z.object({ ...base, type: z.literal('image'), image: RasterImageSchema, dataUrl: z.string().max(400_000).optional(), align: align.default('center') }),
+  z.object({
+    ...base,
+    type: z.literal('image'),
+    image: RasterImageSchema,
+    /** Preview picture only (printers use `image`): an embedded PNG/JPEG/GIF/WebP/BMP, never a URL (QC Q12). */
+    dataUrl: z
+      .string()
+      .max(MAX_IMAGE_DATA_URL_CHARS)
+      .regex(IMAGE_DATA_URL_PATTERN, 'The preview picture must be an embedded PNG, JPEG, GIF, WebP or BMP image.')
+      .optional(),
+    align: align.default('center'),
+  }),
   z.object({ ...base, type: z.literal('rule'), char: z.enum(['-', '=', '*', '.', '_']).default('-') }),
   z.object({ ...base, type: z.literal('feed'), lines: z.int().min(1).max(6).default(1) }),
   z.object({
@@ -373,7 +385,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
       case 'tenders':
         for (const t of sale.tenders) {
           const label =
-            t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? 'Gift card' : t.type === 'store_credit' ? 'Store credit' : t.type === 'points' ? 'Points' : 'Cash';
+            t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? `Gift card${t.accountId ? ` ****${t.accountId.slice(-4)}` : ''}` : t.type === 'store_credit' ? 'Store credit' : t.type === 'points' ? 'Points' : t.type === 'deposit' ? 'Deposit applied' : 'Cash';
           text(twoCol(label, formatUsd(t.amountCents), width));
           if (block.showAuthCode && t.type === 'card' && t.authCode) text(`  Auth ${t.authCode}`);
         }

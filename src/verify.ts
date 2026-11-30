@@ -1,5 +1,7 @@
 import type { SaleRecord } from './schemas.js';
 import { lineSign, signedTotalCents } from './exchange.js';
+import { verifyGiftCards } from './giftcards.js';
+import { verifyOrderPayments } from './orders.js';
 
 /**
  * Checks that a sale, return or exchange record adds up. The API runs this on every synced
@@ -39,7 +41,6 @@ export function verifySaleRecord(sale: SaleRecord): string[] {
       if (l.originalLineId === null && l.originalSaleId !== null) problems.push(`${tag}: returned line names a sale but not the sale line`);
       const originalSale = l.originalSaleId ?? (sale.kind === 'return' ? sale.originalSaleId : null);
       if (l.originalLineId !== null && originalSale === null) problems.push(`${tag}: returned line has no original sale`);
-      if (l.giftCardCode !== null) problems.push(`${tag}: gift cards can't be returned as items`);
     }
   }
   if (sale.kind === 'exchange' && (!soldCount || !returnedCount)) {
@@ -88,5 +89,6 @@ export function verifySaleRecord(sale: SaleRecord): string[] {
     if (!sale.tenders.some((t) => t.type === 'cash')) problems.push('change due without a cash tender');
     else if (expected <= 0) problems.push('change due on a refund');
   }
+  problems.push(...verifyGiftCards(sale), ...verifyOrderPayments(sale));
   return problems;
 }

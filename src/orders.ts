@@ -1,0 +1,224 @@
+import { z } from 'zod';
+import type { SaleRecord } from './schemas.js';
+
+/**
+ * Layaway and special orders (Erply wiki 1710 layaway prepayment, 1815 cancellation fee;
+ * simplified to one "order" with a type).
+ *
+ *  - LAYAWAY: the customer picks items, pays a deposit, pays the rest over time, and takes the
+ *    items home at pickup. Status: open → ready (paid in full) → picked_up, or cancelled.
+ *  - SPECIAL ORDER: the store orders an item for a customer, usually with a deposit. Status:
+ *    open (ordered) → ready (arrived; staff call the customer) → picked_up, or cancelled.
+ *
+ * Money rules (deposits are LIABILITIES, not sales):
+ *  - A deposit or payment is a register transaction with one line: variantId
+ *    ORDER_PAYMENT_VARIANT_ID, `orderId`, not taxable, no discount. It syncs like any sale (so
+ *    cash, card and the cash drawer all work as usual); the API adds it to the order and the
+ *    daily report lists it under deposits, not sales.
+ *  - Pickup is a normal sale of the order's items (revenue and tax are recognized then) paid
+ *    first with a `deposit` tender (accountId = order id) for the money already paid.
+ *  - Cancelling keeps an optional fee; the rest of the deposit is refunded with a return
+ *    transaction whose line is an ORDER_PAYMENT line (cash, gift card or store credit).
+ */
+
+const cents = z.int().refine(Number.isSafeInteger, 'must be a safe integer');
+const nonNegCents = cents.refine((v) => v >= 0, 'must not be negative');
+const id = z.string().min(1).max(64);
+const isoDate = z.iso.datetime({ offset: true });
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD');
+
+/** Pseudo variant id of a deposit/payment line (no catalog product). */
+export const ORDER_PAYMENT_VARIANT_ID = 'order-payment';
+export const ORDER_PAYMENT_SKU = 'DEPOSIT';
+
+export const ORDER_TYPES = ['layaway', 'special_order'] as const;
+export type OrderType = (typeof ORDER_TYPES)[number];
+export const ORDER_STATUSES = ['open', 'ready', 'picked_up', 'cancelled'] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
+export const ORDER_TYPE_LABELS: Record<OrderType, string> = { layaway: 'Layaway', special_order: 'Special order' };
+
+/** Words staff see for a status, by order type. */
+export function orderStatusLabel(type: OrderType, status: OrderStatus): string {
+  if (status === 'open') return type === 'layaway' ? 'Open' : 'Ordered';
+  if (status === 'ready') return type === 'layaway' ? 'Paid in full' : 'Arrived';
+  if (status === 'picked_up') return 'Picked up';
+  return 'Cancelled';
+}
+
+export const DiscountSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('percent'), basisPoints: z.int().min(0).max(10_000), reason: z.string().max(200).optional() }),
+  z.object({ kind: z.literal('amount'), cents: nonNegCents, reason: z.string().max(200).optional() }),
+]);
+
+/** One item on an order, priced as it was in the cart when the order was created. */
+export const OrderItemSchema = z.object({
+  lineId: id,
+  variantId: id,
+  sku: z.string().max(64),
+  description: z.string().max(300),
+  quantity: z.int().min(1).max(999),
+  unitPriceCents: nonNegCents,
+  taxClassId: id.nullable(),
+  discount: DiscountSchema.nullable().default(null),
+});
+export type OrderItem = z.infer<typeof OrderItemSchema>;
+
+export const OrderCreateSchema = z.object({
+  /** UUID made by the register: creating the same order twice (a retry) returns the first one. */
+  id: z.uuid(),
+  type: z.enum(ORDER_TYPES),
+  customerId: id.nullable().default(null),
+  customerName: z.string().trim().min(1).max(200),
+  customerPhone: z.string().trim().max(40).nullable().default(null),
+  customerEmail: z.string().trim().max(200).nullable().default(null),
+  items: z.array(OrderItemSchema).min(1).max(100),
+  cartDiscount: DiscountSchema.nullable().default(null),
+  dueDate: day.nullable().default(null),
+  notes: z.string().max(1000).nullable().default(null),
+  staffUserId: id,
+});
+export type OrderCreate = z.infer<typeof OrderCreateSchema>;
+
+export const ORDER_PAYMENT_KINDS = ['payment', 'refund', 'applied'] as const;
+
+export const OrderPaymentSchema = z.object({
+  id: z.number().int(),
+  /** payment = deposit or later payment · refund = deposit given back · applied = used at pickup. */
+  kind: z.enum(ORDER_PAYMENT_KINDS),
+  amountCents: cents,
+  saleId: z.string().nullable(),
+  receiptNumber: z.string().nullable(),
+  registerId: z.string().nullable(),
+  at: isoDate,
+});
+export type OrderPayment = z.infer<typeof OrderPaymentSchema>;
+
+export const OrderSchema = z.object({
+  id: z.string(),
+  /** Short number staff say out loud, e.g. "L1001" or "S1002". */
+  number: z.string(),
+  type: z.enum(ORDER_TYPES),
+  status: z.enum(ORDER_STATUSES),
+  statusLabel: z.string(),
+  customerId: z.string().nullable(),
+  customerName: z.string(),
+  customerPhone: z.string().nullable(),
+  customerEmail: z.string().nullable(),
+  itemCount: z.number().int(),
+  /** Items' total including tax, estimated with the tax rates at creation (pickup uses current rates). */
+  totalCents: cents,
+  /** Deposits and payments, minus refunds. */
+  paidCents: cents,
+  /** Deposit money used to pay for the pickup sale. */
+  appliedCents: cents,
+  /** Cancellation fee kept by the store. */
+  feeCents: cents,
+  /** Still to pay before (or at) pickup. */
+  balanceCents: cents,
+  /** Cancelled orders: deposit money still to give back. */
+  refundDueCents: cents,
+  dueDate: day.nullable(),
+  overdue: z.boolean(),
+  notes: z.string().nullable(),
+  createdAt: isoDate,
+  updatedAt: isoDate,
+  readyAt: isoDate.nullable(),
+  pickedUpAt: isoDate.nullable(),
+  cancelledAt: isoDate.nullable(),
+  pickupSaleId: z.string().nullable(),
+});
+export type Order = z.infer<typeof OrderSchema>;
+
+export const OrderDetailSchema = OrderSchema.extend({
+  items: z.array(OrderItemSchema),
+  cartDiscount: DiscountSchema.nullable(),
+  cancelReason: z.string().nullable(),
+  payments: z.array(OrderPaymentSchema),
+});
+export type OrderDetail = z.infer<typeof OrderDetailSchema>;
+
+export const OrderSearchSchema = z.object({
+  text: z.string().trim().max(100).optional(),
+  /** 'active' = open or ready (default at the register). */
+  status: z.enum([...ORDER_STATUSES, 'active', 'all']).default('active'),
+  type: z.enum(ORDER_TYPES).optional(),
+  overdue: z.boolean().optional(),
+  limit: z.int().min(1).max(200).default(50),
+  offset: z.int().min(0).default(0),
+});
+export type OrderSearch = z.infer<typeof OrderSearchSchema>;
+
+export const OrderCancelSchema = z.object({
+  /** Kept by the store; the rest of the deposit is refunded. */
+  feeCents: nonNegCents.default(0),
+  reason: z.string().trim().min(2).max(300),
+});
+export type OrderCancel = z.infer<typeof OrderCancelSchema>;
+
+export const OrderUpdateSchema = z.object({
+  dueDate: day.nullable().optional(),
+  notes: z.string().max(1000).nullable().optional(),
+  customerPhone: z.string().trim().max(40).nullable().optional(),
+  customerEmail: z.string().trim().max(200).nullable().optional(),
+});
+export type OrderUpdate = z.infer<typeof OrderUpdateSchema>;
+
+// ---------- money math (integer cents) ----------
+
+export interface OrderMoney {
+  totalCents: number;
+  paidCents: number;
+  appliedCents: number;
+  feeCents: number;
+}
+
+/** Deposit money that can still pay for the pickup sale. */
+export function availableDeposit(o: OrderMoney): number {
+  return Math.max(0, o.paidCents - o.appliedCents - o.feeCents);
+}
+
+/** What the customer still owes before (or at) pickup. Never negative. */
+export function orderBalance(o: OrderMoney): number {
+  return Math.max(0, o.totalCents - o.paidCents);
+}
+
+/**
+ * Suggested first deposit: `percent` of the total (default 20%), rounded UP to whole dollars,
+ * never more than the total. Erply has a "default layaway prepayment percent" setting (wiki 1710).
+ */
+export function suggestedDeposit(totalCents: number, percent = 20): number {
+  if (!Number.isSafeInteger(totalCents) || totalCents <= 0) return 0;
+  const raw = Math.ceil((totalCents * percent) / 100);
+  return Math.min(totalCents, Math.ceil(raw / 100) * 100);
+}
+
+/** Is this a past-due open order (store-local date YYYY-MM-DD)? */
+export function isOverdue(o: { status: OrderStatus; dueDate: string | null }, today: string): boolean {
+  return (o.status === 'open' || o.status === 'ready') && o.dueDate !== null && o.dueDate < today;
+}
+
+/**
+ * Shape checks for deposit lines and deposit tenders (part of verifySaleRecord).
+ * A deposit line moves money onto an order: not taxable, never discounted, one per line.
+ */
+export function verifyOrderPayments(sale: Pick<SaleRecord, 'lines' | 'tenders'>): string[] {
+  const problems: string[] = [];
+  for (const l of sale.lines) {
+    if (l.variantId !== ORDER_PAYMENT_VARIANT_ID) continue;
+    const tag = `line ${l.lineId}`;
+    if (!l.orderId) problems.push(`${tag}: deposit line needs an orderId`);
+    if (l.quantity !== 1) problems.push(`${tag}: deposit line quantity must be 1`);
+    if (l.taxCents !== 0 || l.taxClassId !== null) problems.push(`${tag}: deposits are not taxable`);
+    if (l.lineDiscountCents !== 0 || l.cartDiscountCents !== 0) problems.push(`${tag}: deposits cannot be discounted`);
+  }
+  for (const t of sale.tenders) {
+    if (t.type !== 'deposit') continue;
+    if (!t.accountId) problems.push(`tender ${t.id}: deposit tender needs the order id in accountId`);
+    if (t.amountCents < 0) problems.push(`tender ${t.id}: deposit tender cannot be negative (refund deposits with a return)`);
+    if (!sale.lines.some((l) => l.orderId === t.accountId && l.variantId !== ORDER_PAYMENT_VARIANT_ID)) {
+      problems.push(`tender ${t.id}: a deposit can only pay for that order's items`);
+    }
+  }
+  return problems;
+}
