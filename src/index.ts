@@ -29,3 +29,5 @@ export * from './archive-returns.js';
 export * from './open-price.js';
 export * from './store-details.js';
 export * from './quick-keys.js';
+export * from './help.js';
+export * from './help-register.js';

@@ -1,0 +1,422 @@
+import type { HelpGuide, HelpTopic } from './help.js';
+
+/**
+ * The register's help (HELP-01): one topic per screen or panel, opened by the "?" button, and the
+ * staff quick-start printed from it (in the register and the back office). Plain words, the screen's
+ * own button names, 3 to 5 everyday tasks each. Change it in the same commit as the screen.
+ */
+export const REGISTER_HELP: HelpTopic[] = [
+  {
+    id: 'setup',
+    title: 'Set up this register',
+    purpose: 'Connects this computer to the store, once. After that it opens on the sign-in screen with the products, prices and staff ready.',
+    tasks: [
+      {
+        id: 'sign-in',
+        title: 'Set it up by signing in',
+        steps: [
+          'An admin or manager signs in with their back office email and password (and the 6-digit code from their phone if two-step login is on).',
+          'Pick which register this computer is. Only an admin can add a new register.',
+          'Wait while it downloads the products, prices and staff: then the sign-in screen shows.',
+        ],
+      },
+      {
+        id: 'key',
+        title: 'Set it up with a register key',
+        steps: [
+          'In the back office, go to Registers, add the register (or Replace key) and copy its key.',
+          'Here, tap Use a register key instead.',
+          'Fill in the server address, paste the key and choose a receipt prefix (R1, R2, R3: one per register), then Connect.',
+        ],
+      },
+      {
+        id: 'move',
+        title: 'Move a register to a new computer',
+        steps: [
+          'On the old computer, check the top bar says Synced (every sale sent).',
+          'Set up the new computer as that same register.',
+          'Stop using the old computer for selling.',
+        ],
+      },
+    ],
+    manager: ['Setting up needs an admin or a manager. Only admins add a new register.'],
+  },
+  {
+    id: 'login',
+    title: 'Sign in',
+    purpose: 'Everyone signs in with their own PIN, so sales and hours are recorded under the right name.',
+    tasks: [
+      { id: 'sign-in', title: 'Sign in', steps: ['Tap your name.', 'Type your PIN on the keypad (or the keyboard) and press Enter.'] },
+      {
+        id: 'clock',
+        title: 'Clock in or out',
+        steps: ['Tap Clock in / out.', 'Tap your name and type your PIN.', 'It records your time only: sign in as usual to sell.'],
+      },
+      {
+        id: 'pin-trouble',
+        title: 'Wrong or forgotten PIN',
+        steps: [
+          'After 5 wrong PINs in a row your name is locked for a minute, and managers are told.',
+          'Forgot it? An admin sets a new PIN in the back office (Staff, then PIN).',
+        ],
+      },
+      {
+        id: 'missing',
+        title: 'Your name is not on the list',
+        steps: ['An admin adds you in the back office (Staff) with a register PIN.', 'Then tap Sync now here to fetch the new list.'],
+      },
+    ],
+    where: [
+      'Clock in / out is under the names.',
+      'The register signs itself out after some idle minutes (set in Settings). A sale in progress stays and comes back when you sign in.',
+    ],
+  },
+  {
+    id: 'sell',
+    title: 'Sell',
+    purpose: 'Ring up a sale: add items, change them if needed, take payment and print the receipt.',
+    tasks: [
+      {
+        id: 'add',
+        title: 'Add items',
+        steps: [
+          'Scan the barcode, or type a name or SKU in the box and press Enter.',
+          'Several of the same item: type the number and * first (3* for three), then scan.',
+          'More than one match: pick the right size or color from the list.',
+          'Tap the quantity to change it. Remove takes the line off.',
+        ],
+      },
+      {
+        id: 'discount',
+        title: 'Give a discount or change a price',
+        steps: [
+          'Whole sale: tap Discount (F8) and type a percent like 20% or an amount like 5.00.',
+          'One item: tap Discount on its line.',
+          'Wrong price on the tag: tap Price on the line, type the new price and the reason.',
+          'A manager approves discounts and price changes with their PIN.',
+        ],
+      },
+      {
+        id: 'pay',
+        title: 'Take payment',
+        steps: [
+          'Cash: type what the customer gave you in Cash received (blank = the exact amount), then Cash (F2). The change shows on screen.',
+          'Card: tap Card (F4) and let the customer follow the card terminal.',
+          'Gift card, store credit or points: tap that button under Cash and Card.',
+          'Paying two ways: take the first payment for part of the amount, then the rest the other way.',
+        ],
+      },
+      {
+        id: 'finish',
+        title: 'Finish and print',
+        steps: [
+          'When nothing is left to pay, the sale finishes and the receipt prints.',
+          'Gift receipt prints one without prices.',
+          'Tap Next customer to start the next sale.',
+        ],
+      },
+      {
+        id: 'hold',
+        title: 'Hold a sale for later',
+        steps: ['Tap Hold (F9) and type a name to find it by.', 'To bring it back: More…, then Held sales, and pick it.'],
+      },
+    ],
+    where: [
+      'Shortcut keys are on the buttons: F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold, F10 gift card.',
+      'More… has everything else: held sales, notes, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, the X report and closing the day.',
+      'The top bar says Synced when every sale has been sent. Selling works without internet: sales send by themselves when it is back.',
+    ],
+    manager: ['Discounts and price changes.', 'Opening the drawer without a sale.', 'Custom items over the store limit.', 'Tax-exempt sales on an expired certificate.'],
+    related: ['returns', 'customers', 'gift-cards', 'layaways', 'more'],
+  },
+  {
+    id: 'returns',
+    title: 'Returns and exchanges',
+    purpose: 'Take items back on the Sell screen. The money goes back the way it was paid, and an exchange is a return and a sale on one receipt.',
+    tasks: [
+      {
+        id: 'with-receipt',
+        title: 'Return with a receipt',
+        steps: [
+          'Tap Return items (F3).',
+          'Scan the receipt barcode or type its number (or pick it from Recent receipts on this register). Old receipts from Erply are found the same way.',
+          'Tap + next to each item coming back and choose why it is coming back.',
+          'Tap Add to sale.',
+        ],
+      },
+      {
+        id: 'refund',
+        title: 'Give the money back',
+        steps: [
+          'With only returns on the sale, the screen shows Refund due.',
+          'Tap the refund button shown, for example Refund to the card it was paid with, or Refund cash.',
+          'The receipt prints with the reason.',
+        ],
+      },
+      {
+        id: 'exchange',
+        title: 'Exchange',
+        steps: [
+          'Add the items coming back as above, then scan the new items on the same sale.',
+          'If the new items cost more, take payment for the difference. If they cost less, refund it.',
+          'Same value: tap Even exchange: finish.',
+        ],
+      },
+      {
+        id: 'no-receipt',
+        title: 'No receipt',
+        steps: [
+          'Tap Return items, then No receipt (manager).',
+          'After a manager approves, scan or search the item and choose why it is coming back.',
+          'The money goes back as cash, store credit or a gift card (never to a card).',
+        ],
+      },
+    ],
+    manager: [
+      'Returns without a receipt.',
+      'Final-sale items.',
+      'Purchases older than the return window.',
+      'Giving money back a different way than it was paid (Refund another way).',
+    ],
+    related: ['sell', 'receipts'],
+  },
+  {
+    id: 'gift-cards',
+    title: 'Gift cards',
+    purpose: 'Sell, reload and check gift cards, and take them as payment. The money on a card belongs to the customer until it is spent.',
+    tasks: [
+      {
+        id: 'sell',
+        title: 'Sell or reload a card',
+        steps: [
+          'Tap More…, then Gift card (F10), then Sell or reload.',
+          'Scan the card (or type its number) and type the amount.',
+          'The card goes on the sale: take payment as usual.',
+          'A gift card slip with the balance prints with the receipt.',
+        ],
+      },
+      { id: 'balance', title: 'Check a balance', steps: ['More…, then Gift card, then Balance.', 'Scan the card and tap Check balance. Print balance slip if the customer wants it on paper.'] },
+      { id: 'pay', title: 'Pay with a gift card', steps: ['At payment, tap Gift card.', 'Scan the card: it pays up to what the sale owes, and the receipt shows what is left on it.'] },
+      {
+        id: 'replace',
+        title: 'Replace a card or reprint its slip',
+        steps: [
+          'Move to a new card (manager): scan the old card and the new one. The whole balance moves and the old card is closed.',
+          'Reprint slip: type the receipt number of the sale.',
+        ],
+      },
+    ],
+    where: ['Slips print only the last 4 digits of the card number.'],
+    manager: ['Printing the whole card number.', 'Moving a balance to a new card.', 'Checking more cards after several wrong numbers.'],
+    related: ['sell'],
+  },
+  {
+    id: 'layaways',
+    title: 'Layaways and special orders',
+    purpose: 'Hold items for a customer with a deposit (layaway), or order something in (special order), then take payments until they pick up.',
+    tasks: [
+      {
+        id: 'layaway',
+        title: 'Start a layaway',
+        steps: [
+          'Ring up the items and add the customer.',
+          'Tap More…, then Layaway / Orders, then Put this sale on layaway.',
+          'Type the deposit and tap Take deposit (or No deposit now), then take the payment.',
+          'The order slip prints with what is still owed.',
+        ],
+      },
+      {
+        id: 'special',
+        title: 'Start a special order',
+        steps: [
+          'More…, then Layaway / Orders, then New special order.',
+          'Describe each item (brand, style, size, color) and its price.',
+          'Take the deposit.',
+        ],
+      },
+      {
+        id: 'pay-pickup',
+        title: 'Take a payment or hand the order over',
+        steps: [
+          'More…, then Layaway / Orders, and find the order (name, phone, email or order number).',
+          'Take a payment puts a payment on the sale.',
+          'Pick up when the customer collects: what they already paid counts toward the total.',
+          'Mark arrived when a special order comes in.',
+        ],
+      },
+      {
+        id: 'cancel',
+        title: 'Cancel an order (manager)',
+        steps: ['Open the order and tap Cancel order (manager).', 'Enter any cancellation fee. The rest of the deposit goes back as cash, a gift card or store credit.'],
+      },
+    ],
+    manager: ['Cancelling an order and giving back the deposit.'],
+    related: ['sell', 'customers'],
+  },
+  {
+    id: 'customers',
+    title: 'Customers on a sale',
+    purpose: 'Add the customer to a sale so they earn points, can use store credit, and their purchases are kept together.',
+    tasks: [
+      { id: 'attach', title: 'Add a customer to the sale', steps: ['Tap + Customer (F6).', 'Search by name, phone or email, then tap Use for this sale.'] },
+      {
+        id: 'new',
+        title: 'Add a new customer',
+        steps: [
+          'In the customer search, tap New customer.',
+          'Type the name and a phone or email. Tick the box if they agree to offers.',
+          'If it says Already a customer?, use that record instead of making a second one.',
+        ],
+      },
+      { id: 'credit', title: 'Pay with points or store credit', steps: ['With the customer on the sale, tap Points or Store credit at payment.', 'The receipt shows the points earned and what is left.'] },
+      { id: 'change', title: 'Change or remove the customer', steps: ["Remove (next to the customer's name) takes them off the sale.", 'Details shows their purchases and notes, with Change customer.'] },
+    ],
+    manager: ['Merging two records of the same person (Merge duplicate…).'],
+    related: ['sell'],
+  },
+  {
+    id: 'more',
+    title: 'The More… menu',
+    purpose: 'Everything that is not needed on every sale.',
+    tasks: [
+      {
+        id: 'custom',
+        title: 'Custom item (alterations, gift wrap)',
+        steps: ['More…, then Custom item.', 'Pick the item, type the price and what it is for.', 'Over the store limit, a manager approves.'],
+      },
+      {
+        id: 'tax-exempt',
+        title: 'Tax-exempt sale',
+        steps: [
+          'More…, then Tax-exempt sale.',
+          "Use the customer's certificate on file, or type the certificate number and issuing state.",
+          'An expired certificate needs a manager.',
+        ],
+      },
+      { id: 'price-check', title: 'Price check and stock (F7)', steps: ['Scan or type the item: you see the price and how many are in the store and on order.', 'Add to sale puts it on the current sale.'] },
+      {
+        id: 'note-drawer',
+        title: 'Notes, the drawer and reprints',
+        steps: [
+          "Note: a note on this sale's receipt.",
+          'Open drawer (manager): opens the cash drawer without a sale (counted as a no-sale).',
+          'Reprint last receipt, or Gift receipt (last sale).',
+        ],
+      },
+      { id: 'promotions', title: 'Promotions and coupons', steps: ['Store promotions apply by themselves.', 'For a coupon: More…, then Promotions, and type or scan the code.'] },
+    ],
+    where: ['Lock register signs you out and keeps the sale open for when you come back.', 'Back office opens the back office in the browser.'],
+    manager: ['Open drawer.', 'Quick add product (a new product made at the register).'],
+    related: ['sell', 'day'],
+  },
+  {
+    id: 'receipts',
+    title: 'Receipts',
+    purpose: "This register's recent receipts: reprint them, print a gift receipt, or email them.",
+    tasks: [
+      { id: 'reprint', title: 'Reprint or email a receipt', steps: ['Open the Receipts tab.', 'Find the sale (newest first) and tap Reprint, Gift receipt or Email.'] },
+      {
+        id: 'sent',
+        title: 'Check that sales were sent',
+        steps: [
+          'Each sale shows Sent once the back office has it. Waiting sales send by themselves when the internet is back.',
+          'Tap Sync now to send them right away.',
+          'A refused sale shows in red: tell a manager (they fix it in the back office, Needs attention).',
+        ],
+      },
+      { id: 'return', title: 'Take something back from a receipt', steps: ['Go to Sell, tap Return items (F3) and type the receipt number.'] },
+    ],
+    related: ['returns'],
+  },
+  {
+    id: 'day',
+    title: 'Day (cash office)',
+    purpose: 'Open the day with the cash in the drawer, record cash put in or taken out, and close the day with a count and a Z report.',
+    tasks: [
+      {
+        id: 'open',
+        title: 'Open the day',
+        steps: ['Count the cash in the drawer: type the total, or count bills and coins.', 'Tap Open the day with $… and start selling.'],
+      },
+      {
+        id: 'cash-in-out',
+        title: 'Cash in, cash out, drop to safe (manager)',
+        steps: [
+          'More…, then Cash in / out (or on the Day tab).',
+          'Choose Cash in, Cash out or Drop to safe, type the amount and the reason.',
+          'Tap Save and open the drawer. A slip prints: keep the receipt for anything paid out.',
+        ],
+      },
+      { id: 'x-report', title: 'Check the day so far (manager)', steps: ['More…, then X report.', 'It shows the sales and the expected cash so far. The day stays open.'] },
+      {
+        id: 'close',
+        title: 'Close the day (manager)',
+        steps: [
+          'Finish or hold any sale still open.',
+          'More…, then Close the day, and count all the cash in the drawer (bills and coins).',
+          'See what was expected, then type what stays in the drawer for tomorrow: the rest is the bank deposit.',
+          'The Z report prints. Put it in the bank bag with the deposit.',
+        ],
+      },
+    ],
+    manager: ['Cash in / out, the X report and closing the day.'],
+    related: ['sell'],
+  },
+  {
+    id: 'settings',
+    title: 'Settings (managers)',
+    purpose: "This register's printer, cash drawer and card terminal, and a few store rules.",
+    tasks: [
+      {
+        id: 'printer',
+        title: 'Printer and cash drawer',
+        steps: [
+          'Choose where receipts print and the characters per line (42 for 80 mm paper, 32 for 58 mm).',
+          'Choose when the drawer opens, and the drawer pin.',
+          'Save, then Print test receipt and try both drawer tests: keep the pin that opens the drawer.',
+        ],
+      },
+      {
+        id: 'terminal',
+        title: 'Card terminal',
+        steps: ['Through the Register Helper on this computer takes real cards.', 'The test terminal never charges anyone: use it for practice only.'],
+      },
+      {
+        id: 'receipt',
+        title: 'Receipt header and footer',
+        steps: [
+          'Store name, address and footer printed on receipts from this register.',
+          'When an admin fills in Store details in the back office, those name, address and phone are used instead.',
+        ],
+      },
+      {
+        id: 'rules',
+        title: 'Store rules',
+        steps: [
+          'Idle lock minutes: how long until the register signs itself out.',
+          'Return window days: older purchases come back only with a manager.',
+          'Open-price manager limit, and the layaway and special order policy printed on order slips.',
+        ],
+      },
+    ],
+    manager: ['Only managers and admins see Settings.'],
+  },
+];
+
+/** "Your first day at the register": the staff quick-start, printed from the register help and the back office. */
+export const STAFF_QUICK_START: HelpGuide = {
+  id: 'staff',
+  title: 'Your first day at the register',
+  intro: 'The everyday steps, in the order you need them. On the register, the ? button explains the screen you are on.',
+  sections: [
+    { heading: 'Sign in', topic: 'login', tasks: ['sign-in', 'clock'] },
+    { heading: 'Open the day', topic: 'day', tasks: ['open'] },
+    { heading: 'Sell', topic: 'sell', tasks: ['add', 'pay', 'finish'] },
+    { heading: 'Discounts', topic: 'sell', tasks: ['discount'] },
+    { heading: 'Gift cards', topic: 'gift-cards', tasks: ['sell', 'pay'] },
+    { heading: 'Layaways', topic: 'layaways', tasks: ['layaway', 'pay-pickup'] },
+    { heading: 'Returns and exchanges', topic: 'returns', tasks: ['with-receipt', 'refund', 'exchange'] },
+    { heading: 'Close the day', topic: 'day', tasks: ['close'] },
+  ],
+  footer: 'Stuck? Ask a manager. Anything marked (manager) needs their PIN.',
+};
