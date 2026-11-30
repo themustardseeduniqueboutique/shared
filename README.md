@@ -10,6 +10,13 @@ Shared TypeScript code for the boutique POS system:
 - `verify.ts`: arithmetic checks the API runs on every synced sale
 - `receipt.ts`: customizable receipt templates (text with placeholders, images, tables, items, totals, payments, barcodes, QR codes) and the renderer; "Total discounts" is required
 - `receipt-html.ts`, `code128.ts`: HTML preview / browser printout with real barcodes and QR codes
+- `exchange.ts`: sale and return in one transaction (returned lines, signed totals, `exchange` kind)
+- `returns.ts`: return quotes (each unit's exact share of net, discounts and tax rate by rate) and
+  where a refund goes (which payments funded the items, split per payment)
+- `loyalty-receipt.ts`: the points and store credit a transaction moves for its customer, worked
+  out the way the API books them, for the receipt
+- `archive.ts`: Erply's sales history as read-only archived receipts (look-ups, past purchases,
+  returns from Erply receipts)
 
 ## Use from another repo
 

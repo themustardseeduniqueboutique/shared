@@ -5,6 +5,7 @@ import { verifySaleRecord } from '../src/verify.js';
 import { buildReceipt, receiptToText } from '../src/receipt.js';
 import {
   GIFT_CARD_VARIANT_ID,
+  giftCardOnlineUse,
   generateGiftCardCode,
   isLuhnValid,
   isValidGiftCardCode,
@@ -188,5 +189,22 @@ describe('orders (layaway / special orders)', () => {
     expect(isOverdue({ status: 'open', dueDate: null }, '2026-11-30')).toBe(false);
     expect(orderStatusLabel('special_order', 'ready')).toBe('Arrived');
     expect(orderStatusLabel('layaway', 'ready')).toBe('Paid in full');
+  });
+});
+
+describe('gift cards online: who may use a card (owner rule, as the website plugin does it)', () => {
+  const card = (customerId: string | null, ownerCustomerId: string | null, redeemingCustomerId: string | null) => ({ customerId, ownerCustomerId, redeemingCustomerId });
+  it('guests: only cards with some customer on record', () => {
+    expect(giftCardOnlineUse(card('c1', null, null), null)).toEqual({ ok: true });
+    expect(giftCardOnlineUse(card(null, null, 'c2'), null)).toEqual({ ok: true });
+    expect(giftCardOnlineUse(card(null, null, null), null)).toMatchObject({ ok: false, code: 'gift_card_not_verifiable' });
+  });
+  it('signed in: saved to me; or saved to nobody and I bought it, used it, or nobody bought it', () => {
+    expect(giftCardOnlineUse(card('c1', 'me', null), 'me')).toEqual({ ok: true });
+    expect(giftCardOnlineUse(card('me', 'c9', null), 'me')).toMatchObject({ ok: false, code: 'gift_card_not_yours' }); // given away
+    expect(giftCardOnlineUse(card('me', null, null), 'me')).toEqual({ ok: true });
+    expect(giftCardOnlineUse(card('c1', null, 'me'), 'me')).toEqual({ ok: true });
+    expect(giftCardOnlineUse(card(null, null, null), 'me')).toEqual({ ok: true }); // staff-issued
+    expect(giftCardOnlineUse(card('c1', null, null), 'me')).toMatchObject({ ok: false, message: 'That gift card is not associated with your account.' });
   });
 });
