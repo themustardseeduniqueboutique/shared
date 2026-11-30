@@ -129,7 +129,7 @@ export const REGISTER_HELP: HelpTopic[] = [
       'The top bar says Synced when every sale has been sent. Selling works without internet: sales send by themselves when it is back.',
     ],
     manager: ['Discounts and price changes.', 'Opening the drawer without a sale.', 'Custom items over the store limit.', 'Tax-exempt sales on an expired certificate.'],
-    related: ['returns', 'customers', 'gift-cards', 'layaways', 'more'],
+    related: ['returns', 'customers', 'gift-cards', 'layaways', 'more', 'training'],
   },
   {
     id: 'returns',
@@ -388,6 +388,49 @@ export const REGISTER_HELP: HelpTopic[] = [
     related: ['sell'],
   },
   {
+    id: 'training',
+    title: 'Training mode',
+    purpose: 'Practise on the real register without anything counting: sales, returns, exchanges, holds and a practice day.',
+    tasks: [
+      {
+        id: 'start',
+        title: 'Start training (manager)',
+        steps: [
+          'Settings, then Training mode, then Start training mode… and confirm.',
+          'Everyone is signed out, and a striped TRAINING MODE bar shows on every screen, the PIN screen too.',
+          "Held sales and today's day wait, untouched, until training ends.",
+        ],
+      },
+      {
+        id: 'practise',
+        title: 'Practise',
+        steps: [
+          'Sign in as usual and ring practice sales, returns, exchanges and holds, or open and close a practice day.',
+          'Practice receipts are numbered TRAIN-000001 and so on, print TRAINING - NOT A RECEIPT, and never go to the back office.',
+        ],
+      },
+      {
+        id: 'different',
+        title: 'What is different in training',
+        steps: [
+          'Cards go to a test terminal that charges nobody, and the cash drawer never opens.',
+          'Customers, products, layaways, gift card moves, emailed receipts and register setup are turned off.',
+          'Clock in / out still records your real hours.',
+        ],
+      },
+      {
+        id: 'end',
+        title: 'End training (manager)',
+        steps: [
+          'Tap Leave training… in the bar, on any screen, and enter a manager PIN.',
+          'Practice sales, receipts and the practice day are thrown away, and everyone signs in again. The back office Activity page shows who practised.',
+        ],
+      },
+    ],
+    manager: ['Starting and ending training mode.'],
+    related: ['sell', 'settings'],
+  },
+  {
     id: 'settings',
     title: 'Settings (managers)',
     purpose: "This register's printer, cash drawer and card terminal, and a few store rules.",
@@ -425,6 +468,7 @@ export const REGISTER_HELP: HelpTopic[] = [
       },
     ],
     manager: ['Only managers and admins see Settings.'],
+    related: ['training'],
   },
 ];
 
@@ -432,7 +476,8 @@ export const REGISTER_HELP: HelpTopic[] = [
 export const STAFF_QUICK_START: HelpGuide = {
   id: 'staff',
   title: 'Your first day at the register',
-  intro: 'The everyday steps, in the order you need them. On the register, Help (F1) explains the screen you are on.',
+  intro:
+    'The everyday steps, in the order you need them. Before the store switches to the new register, everyone practises them in training mode (a manager starts it in Settings). On the register, Help (F1) explains the screen you are on.',
   sections: [
     { heading: 'Sign in', topic: 'login', tasks: ['sign-in', 'clock'] },
     { heading: 'Open the day', topic: 'day', tasks: ['open'] },
