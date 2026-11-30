@@ -46,6 +46,12 @@ export interface TaxRate {
   taxClassIds: readonly string[];
 }
 
+/** One tax rate's part of a line's tax. */
+export interface LineTax {
+  taxRateId: string;
+  taxCents: Cents;
+}
+
 export interface PricedLine {
   lineId: string;
   variantId: string;
@@ -60,6 +66,11 @@ export interface PricedLine {
   taxCents: Cents;
   /** net + tax */
   totalCents: Cents;
+  /**
+   * The line's tax by rate, for every rate that applies to it (sums to taxCents). Kept on the
+   * sale so a return refunds each rate exactly (see returns.ts).
+   */
+  taxBreakdown: LineTax[];
 }
 
 export interface TaxLine {
@@ -133,6 +144,7 @@ export function priceCart(
   const net = afterLine.map((a, i) => a - cartDisc[i]!);
 
   const lineTax = lineInputs.map(() => 0);
+  const breakdown: LineTax[][] = lineInputs.map(() => []);
   const taxes: TaxLine[] = [];
   for (const rate of taxRates) {
     const applies = lineInputs.map(
@@ -144,6 +156,7 @@ export function priceCart(
     const tax = mulDivRound(taxable, rate.ratePpm, PPM);
     allocate(tax, weights).forEach((t, i) => {
       lineTax[i] = lineTax[i]! + t;
+      if (applies[i]) breakdown[i]!.push({ taxRateId: rate.id, taxCents: t });
     });
     taxes.push({
       taxRateId: rate.id,
@@ -166,6 +179,7 @@ export function priceCart(
     netCents: net[i]!,
     taxCents: lineTax[i]!,
     totalCents: net[i]! + lineTax[i]!,
+    taxBreakdown: breakdown[i]!,
   }));
 
   const sum = (f: (l: PricedLine) => number) => lines.reduce((a, l) => a + f(l), 0);

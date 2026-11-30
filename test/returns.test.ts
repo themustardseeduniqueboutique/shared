@@ -1,0 +1,253 @@
+import { describe, expect, it } from 'vitest';
+import { priceCart, refundForLine, type TaxRate } from '../src/pricing.js';
+import { SaleRecordSchema, type SaleRecord } from '../src/schemas.js';
+import { verifySaleRecord } from '../src/verify.js';
+import { combineTotals } from '../src/exchange.js';
+import { buildReceipt, receiptToText } from '../src/receipt.js';
+import { fundingOf, lineTaxBreakdown, quoteReturnLines, refundForUnits, refundShares, type FundingPart } from '../src/returns.js';
+
+// Two rates on clothing, one of them (a "clothing" rate) not on accessories.
+const STATE: TaxRate = { id: 'state', name: 'State', ratePpm: 45_000, taxClassIds: ['clothing', 'accessory'] };
+const CITY: TaxRate = { id: 'city', name: 'City', ratePpm: 35_000, taxClassIds: ['clothing'] };
+const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+let seq = 0;
+const newId = () => `r${++seq}`;
+
+type Item = { lineId: string; variantId: string; quantity: number; unitPriceCents: number; taxClassId: string | null; discount?: { kind: 'percent'; basisPoints: number } };
+
+function sale(n: number, items: Item[], tenders: object[] | ((total: number) => object[]), rates: TaxRate[] = [STATE, CITY], cartDiscount: { kind: 'percent'; basisPoints: number } | null = null): SaleRecord {
+  const p = priceCart(items, rates, cartDiscount);
+  return SaleRecordSchema.parse({
+    id: ID(n),
+    kind: 'sale',
+    registerId: 'reg-1',
+    receiptNumber: `R1-${String(n).padStart(6, '0')}`,
+    staffUserId: 'u1',
+    completedAt: '2026-11-28T18:30:00.000Z',
+    lines: p.lines.map((l) => ({ ...l, sku: l.variantId.toUpperCase(), description: l.variantId })),
+    taxes: p.taxes,
+    ...p.totals,
+    tenders: typeof tenders === 'function' ? tenders(p.totals.totalCents) : tenders,
+    changeDueCents: 0,
+  });
+}
+
+const cash = (amountCents: number, id = 'cash') => ({ id, type: 'cash', amountCents });
+const card = (amountCents: number, ref: string, id = `card-${ref}`) => ({ id, type: 'card', amountCents, providerId: 'mock', processorRef: ref, last4: '4242' });
+const points = (amountCents: number, customer: string) => ({ id: `pts-${customer}`, type: 'points', amountCents, accountId: customer });
+
+/** A return record from a quote (refund in cash), the way the register builds one. */
+function returnRecord(n: number, original: SaleRecord, picks: { originalLineId: string; quantity: number; reason?: string }[], already = new Map<string, number>()): SaleRecord {
+  const q = quoteReturnLines(original, picks, already, newId);
+  return SaleRecordSchema.parse({
+    id: ID(n),
+    kind: 'return',
+    registerId: 'reg-1',
+    receiptNumber: `R1-${String(n).padStart(6, '0')}`,
+    staffUserId: 'u1',
+    completedAt: '2026-11-30T18:30:00.000Z',
+    originalSaleId: original.id,
+    lines: q.lines,
+    taxes: q.taxes,
+    subtotalCents: q.subtotalCents,
+    discountTotalCents: q.discountTotalCents,
+    taxTotalCents: q.taxTotalCents,
+    totalCents: q.totalCents,
+    tenders: [cash(-q.totalCents)],
+    changeDueCents: 0,
+  });
+}
+
+describe('tax by rate on each line', () => {
+  it('priceCart records each line\'s tax per rate, only for the rates that apply', () => {
+    const p = priceCart(
+      [
+        { lineId: 'a', variantId: 'dress', quantity: 1, unitPriceCents: 4999, taxClassId: 'clothing' },
+        { lineId: 'b', variantId: 'belt', quantity: 1, unitPriceCents: 1500, taxClassId: 'accessory' },
+        { lineId: 'c', variantId: 'card', quantity: 1, unitPriceCents: 2500, taxClassId: null },
+      ],
+      [STATE, CITY],
+    );
+    const [a, b, c] = p.lines;
+    expect(a!.taxBreakdown.map((t) => t.taxRateId)).toEqual(['state', 'city']);
+    expect(b!.taxBreakdown.map((t) => t.taxRateId)).toEqual(['state']);
+    expect(c!.taxBreakdown).toEqual([]);
+    for (const l of p.lines) expect(l.taxBreakdown.reduce((s, t) => s + t.taxCents, 0)).toBe(l.taxCents);
+    for (const t of p.taxes) expect(p.lines.flatMap((l) => l.taxBreakdown).filter((x) => x.taxRateId === t.taxRateId).reduce((s, x) => s + x.taxCents, 0)).toBe(t.taxCents);
+  });
+
+  it('works out the breakdown of an older record (no taxBreakdown) exactly when the classes tell the rates apart', () => {
+    const s = sale(1, [
+      { lineId: 'a', variantId: 'dress', quantity: 2, unitPriceCents: 4999, taxClassId: 'clothing' },
+      { lineId: 'b', variantId: 'belt', quantity: 3, unitPriceCents: 1500, taxClassId: 'accessory' },
+    ], (t) => [cash(t)]);
+    const exact = new Map(s.lines.map((l) => [l.lineId, l.taxBreakdown]));
+    const old = structuredClone(s);
+    for (const l of old.lines) l.taxBreakdown = [];
+    expect(lineTaxBreakdown(old)).toEqual(exact);
+  });
+
+  it('one rate: all of a line\'s tax is that rate\'s', () => {
+    const s = sale(2, [{ lineId: 'a', variantId: 'dress', quantity: 1, unitPriceCents: 3333, taxClassId: 'clothing' }], (t) => [cash(t)], [STATE]);
+    for (const l of s.lines) l.taxBreakdown = [];
+    expect(lineTaxBreakdown(s).get('a')).toEqual([{ taxRateId: 'state', taxCents: s.lines[0]!.taxCents }]);
+  });
+
+  it('falls back to proportions when the classes cannot be told apart, still adding up per line', () => {
+    // Both classes have the same net, so either could be the one the city rate covered.
+    const s = sale(3, [
+      { lineId: 'a', variantId: 'dress', quantity: 1, unitPriceCents: 2000, taxClassId: 'clothing' },
+      { lineId: 'b', variantId: 'belt', quantity: 1, unitPriceCents: 2000, taxClassId: 'accessory' },
+    ], (t) => [cash(t)]);
+    for (const l of s.lines) l.taxBreakdown = [];
+    const b = lineTaxBreakdown(s);
+    for (const l of s.lines) expect(b.get(l.lineId)!.reduce((x, t) => x + t.taxCents, 0)).toBe(l.taxCents);
+  });
+});
+
+describe('returned tax by rate (QC Q7)', () => {
+  const original = () =>
+    sale(10, [
+      { lineId: 'a', variantId: 'dress', quantity: 3, unitPriceCents: 3333, taxClassId: 'clothing', discount: { kind: 'percent', basisPoints: 1000 } },
+      { lineId: 'b', variantId: 'belt', quantity: 1, unitPriceCents: 1500, taxClassId: 'accessory' },
+    ], (t) => [cash(t)], [STATE, CITY], { kind: 'percent', basisPoints: 500 });
+
+  it('a belt (accessory) refunds only the state rate, and the tax lines say so', () => {
+    const o = original();
+    const q = quoteReturnLines(o, [{ originalLineId: 'b', quantity: 1, reason: 'Wrong size' }], new Map(), newId);
+    expect(q.taxes.map((t) => t.taxRateId)).toEqual(['state']);
+    expect(q.taxes[0]!.taxableCents).toBe(q.lines[0]!.netCents);
+    expect(q.lines[0]).toMatchObject({ returned: true, originalSaleId: o.id, originalLineId: 'b', returnReason: 'Wrong size' });
+    expect(q.totalCents).toBe(o.lines[1]!.totalCents);
+  });
+
+  it('returning every unit over several trips gives back exactly each rate\'s tax', () => {
+    const o = original();
+    const already = new Map<string, number>();
+    const refunded = new Map<string, number>();
+    for (const picks of [[{ originalLineId: 'a', quantity: 1 }], [{ originalLineId: 'b', quantity: 1 }, { originalLineId: 'a', quantity: 1 }], [{ originalLineId: 'a', quantity: 1 }]]) {
+      const q = quoteReturnLines(o, picks, already, newId);
+      for (const t of q.taxes) refunded.set(t.taxRateId, (refunded.get(t.taxRateId) ?? 0) + t.taxCents);
+      for (const p of picks) already.set(p.originalLineId, (already.get(p.originalLineId) ?? 0) + p.quantity);
+    }
+    expect(Object.fromEntries(refunded)).toEqual(Object.fromEntries(o.taxes.map((t) => [t.taxRateId, t.taxCents])));
+  });
+
+  it('a return record built from a quote verifies, including the per-rate cross-check', () => {
+    const o = original();
+    const r = returnRecord(11, o, [{ originalLineId: 'a', quantity: 2 }, { originalLineId: 'b', quantity: 1 }]);
+    expect(verifySaleRecord(r)).toEqual([]);
+  });
+
+  it('with one rate, per-rate refunds equal refundForLine', () => {
+    const o = sale(12, [{ lineId: 'a', variantId: 'dress', quantity: 7, unitPriceCents: 1999, taxClassId: 'clothing' }], (t) => [cash(t)], [STATE]);
+    const l = o.lines[0]!;
+    for (let prev = 0; prev < 7; prev++) {
+      const r = refundForUnits(l, l.taxBreakdown, 1, prev);
+      const old = refundForLine(l, 1, prev);
+      expect([r.netCents, r.taxCents]).toEqual([old.netCents, old.taxCents]);
+    }
+  });
+
+  it('refuses more than what is left, items not on the receipt, and returns of returns', () => {
+    const o = original();
+    expect(() => quoteReturnLines(o, [{ originalLineId: 'a', quantity: 2 }], new Map([['a', 2]]), newId)).toThrow('Only 1 of "dress"');
+    expect(() => quoteReturnLines(o, [{ originalLineId: 'b', quantity: 1 }], new Map([['b', 1]]), newId)).toThrow('was already returned');
+    expect(() => quoteReturnLines(o, [{ originalLineId: 'zz', quantity: 1 }], new Map(), newId)).toThrow('not on receipt');
+    const r = returnRecord(13, o, [{ originalLineId: 'b', quantity: 1 }]);
+    expect(() => quoteReturnLines(r, [{ originalLineId: r.lines[0]!.lineId, quantity: 1 }], new Map(), newId)).toThrow('is a return');
+    expect(() => quoteReturnLines(o, [], new Map(), newId)).toThrow('Choose at least one item');
+  });
+
+  it('verify catches a breakdown that does not add up to the line or the tax lines', () => {
+    const o = original();
+    const bad = structuredClone(o);
+    bad.lines[0]!.taxBreakdown[0]!.taxCents += 1;
+    expect(verifySaleRecord(bad)).toContain('line a: tax by rate != line tax');
+    const moved = structuredClone(o);
+    // Move a cent of tax from one rate to the other on a line: the line still adds up, the rates don't.
+    moved.lines[0]!.taxBreakdown[0]!.taxCents += 1;
+    moved.lines[0]!.taxBreakdown[1]!.taxCents -= 1;
+    expect(verifySaleRecord(moved).some((p) => p.startsWith('tax rate state: lines\' tax'))).toBe(true);
+  });
+
+  it('the receipt prints each returned item\'s reason', () => {
+    const o = original();
+    const r = returnRecord(14, o, [{ originalLineId: 'b', quantity: 1, reason: 'Defective or damaged' }]);
+    expect(receiptToText(buildReceipt(r, { name: 'Store', addressLines: [] }))).toContain('Reason: Defective or damaged');
+  });
+});
+
+describe('where a refund goes', () => {
+  it('a sale is paid for by its payments', () => {
+    const s = sale(20, [{ lineId: 'a', variantId: 'dress', quantity: 2, unitPriceCents: 5000, taxClassId: null }], [card(6000, 'REF-1'), cash(4000)]);
+    expect(fundingOf(s, () => null).map((p) => [p.tender?.type, p.amountCents])).toEqual([
+      ['card', 6000],
+      ['cash', 4000],
+    ]);
+  });
+
+  it('several partial returns give each payment back exactly what it paid', () => {
+    const s = sale(21, [{ lineId: 'a', variantId: 'dress', quantity: 3, unitPriceCents: 3333, taxClassId: null }], [card(5000, 'REF-2'), points(1999, 'cust-1'), cash(3000)]);
+    const funding = fundingOf(s, () => null);
+    const got = new Map<string, number>();
+    let before = 0;
+    for (const now of [3333, 3333, 3333]) {
+      for (const sh of refundShares([{ funding, returnedBeforeCents: before, returnedNowCents: now }])) got.set(sh.key, (got.get(sh.key) ?? 0) + sh.amountCents);
+      before += now;
+    }
+    expect(Object.fromEntries(got)).toEqual({ 'card:REF-2': 5000, 'points:cust-1': 1999, cash: 3000 });
+  });
+
+  it('rounding never puts more on cash than the exact share (a missing cent goes to points first)', () => {
+    const funding: FundingPart[] = [
+      { saleId: ID(1), tender: SaleRecordSchema.shape.tenders.element.parse(points(1001, 'c1')), amountCents: 1001 },
+      { saleId: ID(1), tender: SaleRecordSchema.shape.tenders.element.parse(cash(999)), amountCents: 999 },
+    ];
+    const shares = refundShares([{ funding, returnedBeforeCents: 0, returnedNowCents: 1000 }]);
+    const byKey = Object.fromEntries(shares.map((s) => [s.key, s.amountCents]));
+    expect(byKey.cash).toBeLessThanOrEqual(Math.ceil((1000 * 999) / 2000));
+    expect(byKey['points:c1']! + byKey.cash!).toBe(1000);
+  });
+
+  it('an exchange is paid for by its own payment plus the returned items\' original payments', () => {
+    const s = sale(22, [{ lineId: 'a', variantId: 'dress', quantity: 1, unitPriceCents: 5000, taxClassId: null }], [card(5000, 'REF-3')]);
+    // Exchange: dress back ($50, paid by card), new coat $80, customer pays $30 cash.
+    const back = quoteReturnLines(s, [{ originalLineId: 'a', quantity: 1 }], new Map(), newId);
+    const sold = priceCart([{ lineId: 'n', variantId: 'coat', quantity: 1, unitPriceCents: 8000, taxClassId: null }], []);
+    const t = combineTotals(sold, back);
+    const x = SaleRecordSchema.parse({
+      ...s,
+      id: ID(23),
+      kind: t.kind,
+      receiptNumber: 'R1-000023',
+      lines: [...sold.lines.map((l) => ({ ...l, sku: 'COAT', description: 'coat' })), ...back.lines],
+      taxes: t.taxes,
+      subtotalCents: t.subtotalCents,
+      discountTotalCents: t.discountTotalCents,
+      taxTotalCents: t.taxTotalCents,
+      totalCents: t.totalCents,
+      tenders: [cash(3000)],
+    });
+    expect(verifySaleRecord(x)).toEqual([]);
+    const f = fundingOf(x, (id) => (id === s.id ? s : null));
+    expect(f.map((p) => [p.saleId, p.tender?.type, p.amountCents])).toEqual([
+      [x.id, 'cash', 3000],
+      [s.id, 'card', 5000],
+    ]);
+    // Without the original, the carried part can't be traced.
+    expect(fundingOf(x, () => null).find((p) => p.tender === null)?.amountCents).toBe(5000);
+  });
+
+  it('no-receipt returns and untraceable value go to the "other" share', () => {
+    const shares = refundShares([], 2500);
+    expect(shares).toEqual([{ key: 'other', type: 'other', tender: null, saleIds: [], amountCents: 2500 }]);
+  });
+
+  it('records carry manager approvals (default none)', () => {
+    const s = sale(24, [{ lineId: 'a', variantId: 'dress', quantity: 1, unitPriceCents: 100, taxClassId: null }], [cash(100)]);
+    expect(s.approvals).toEqual([]);
+    const withApproval = SaleRecordSchema.parse({ ...s, approvals: [{ action: 'refund_tender_change', approvedBy: 'mgr-1' }] });
+    expect(withApproval.approvals[0]).toEqual({ action: 'refund_tender_change', approvedBy: 'mgr-1', reason: null });
+  });
+});

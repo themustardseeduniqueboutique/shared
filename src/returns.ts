@@ -1,0 +1,417 @@
+import { allocate, mulDivRound, type Cents } from './money.js';
+import type { LineTax } from './pricing.js';
+import type { SaleLine, SaleRecord, SaleTender } from './schemas.js';
+import type { TenderType } from './tender.js';
+import { originalSaleIdOf, returnedLines, soldLines } from './exchange.js';
+
+/**
+ * Returns: what each returned unit refunds (by tax rate), and which payments a refund goes
+ * back to. The register quotes with these and the API checks with them, so they agree.
+ *
+ * 1. Tax by rate (QC Q7). A returned unit refunds its share of each tax rate that applied to
+ *    its line, with cumulative rounding PER RATE, so returning everything (in any number of
+ *    trips) gives back exactly each rate's tax and the sales-tax-by-rate report stays right.
+ *    Lines carry `taxBreakdown` (written by priceCart since 2026-11-30); for older records
+ *    `lineTaxBreakdown` works it out (exact in the common cases, see there).
+ * 2. Where a refund goes (owner decision 2026-11-30): each part of a refund goes back to the
+ *    payment it came from: card to the same card (by reference), points as points, store credit
+ *    to store credit, gift card onto a gift card, cash as cash. `fundingOf` says what paid for a
+ *    receipt's items (following exchanges back to the receipts they came from) and
+ *    `refundShares` splits what comes back now across those payments, cumulatively, so several
+ *    partial returns add up to exactly what each payment paid.
+ */
+
+type Line = SaleRecord['lines'][number];
+const sum = <T>(xs: readonly T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0);
+
+// ---------------------------------------------------------------- tax by rate
+
+interface RateTotals {
+  taxRateId: string;
+  taxableCents: number;
+  taxCents: number;
+}
+
+/** A line's own breakdown when it is present and adds up to its tax. */
+function ownBreakdown(l: Line): LineTax[] | null {
+  if (!l.taxBreakdown.length) return null;
+  return sum(l.taxBreakdown, (t) => t.taxCents) === l.taxCents ? l.taxBreakdown.map((t) => ({ ...t })) : null;
+}
+
+/**
+ * Per-rate totals of the items SOLD on a record. A sale's tax lines are exactly that. An
+ * exchange's tax lines are nets (sold minus returned), so the returned lines' breakdowns are
+ * added back; null when a taxed returned line has no breakdown (can't be separated).
+ */
+function soldSideRates(record: SaleRecord): RateTotals[] | null {
+  const rates = new Map<string, RateTotals>(record.taxes.map((t) => [t.taxRateId, { taxRateId: t.taxRateId, taxableCents: t.taxableCents, taxCents: t.taxCents }]));
+  if (record.kind === 'exchange') {
+    for (const l of returnedLines(record)) {
+      const b = ownBreakdown(l);
+      if (!b) {
+        if (l.taxCents > 0) return null;
+        continue;
+      }
+      for (const t of b) {
+        const r = rates.get(t.taxRateId) ?? { taxRateId: t.taxRateId, taxableCents: 0, taxCents: 0 };
+        r.taxableCents += l.netCents;
+        r.taxCents += t.taxCents;
+        rates.set(t.taxRateId, r);
+      }
+    }
+  }
+  return [...rates.values()].filter((r) => r.taxCents > 0 || r.taxableCents > 0);
+}
+
+/**
+ * Each SOLD line's tax by rate on `record` (lineId -> parts that add up to the line's tax).
+ * Uses the line's own `taxBreakdown` when present; otherwise:
+ *  - one rate on the sold items: all of a line's tax is that rate's (exact);
+ *  - several rates: finds which tax classes each rate covered (the only group of classes whose
+ *    lines' net adds up to the rate's taxable amount) and spreads the rate's tax over those
+ *    lines the way priceCart does (exact whenever the classes can be told apart);
+ *  - otherwise in proportion to each rate's tax (approximate; only old multi-class records).
+ */
+export function lineTaxBreakdown(record: SaleRecord): Map<string, LineTax[]> {
+  const sold = soldLines(record);
+  const out = new Map<string, LineTax[]>();
+  const missing: Line[] = [];
+  for (const l of sold) {
+    const b = ownBreakdown(l);
+    if (b) out.set(l.lineId, b);
+    else if (l.taxCents === 0) out.set(l.lineId, []);
+    else missing.push(l);
+  }
+  if (!missing.length) return out;
+
+  const rates = soldSideRates(record) ?? [];
+  const proportional = () => {
+    const weights = rates.map((r) => Math.max(0, r.taxCents));
+    for (const l of missing) {
+      if (!rates.length || sum(weights, (w) => w) === 0) {
+        out.set(l.lineId, [{ taxRateId: 'tax', taxCents: l.taxCents }]);
+        continue;
+      }
+      out.set(
+        l.lineId,
+        allocate(l.taxCents, weights)
+          .map((c, i) => ({ taxRateId: rates[i]!.taxRateId, taxCents: c }))
+          .filter((t, i) => weights[i]! > 0 || t.taxCents > 0),
+      );
+    }
+    return out;
+  };
+  if (rates.length <= 1) {
+    for (const l of missing) out.set(l.lineId, [{ taxRateId: rates[0]?.taxRateId ?? 'tax', taxCents: l.taxCents }]);
+    return out;
+  }
+
+  // Several rates: which tax classes did each one cover?
+  const classes = [...new Set(sold.map((l) => l.taxClassId).filter((c): c is string => c !== null))];
+  if (classes.length > 10) return proportional();
+  const netOf = (subset: Set<string>) => sum(sold, (l) => (l.taxClassId !== null && subset.has(l.taxClassId) ? l.netCents : 0));
+  const inferred = new Map<string, LineTax[]>(missing.map((l) => [l.lineId, []]));
+  for (const r of rates) {
+    const matches: Set<string>[] = [];
+    for (let mask = 1; mask < 1 << classes.length; mask++) {
+      const subset = new Set(classes.filter((_, i) => mask & (1 << i)));
+      if (netOf(subset) === r.taxableCents) matches.push(subset);
+    }
+    if (matches.length !== 1) return proportional();
+    const covered = matches[0]!;
+    const weights = sold.map((l) => (l.taxClassId !== null && covered.has(l.taxClassId) ? l.netCents : 0));
+    allocate(r.taxCents, weights).forEach((c, i) => {
+      const l = sold[i]!;
+      if (weights[i]! > 0 || c > 0) inferred.get(l.lineId)?.push({ taxRateId: r.taxRateId, taxCents: c });
+    });
+  }
+  // The rebuilt parts must reproduce every line's recorded tax, or the guess was wrong.
+  for (const l of missing) if (sum(inferred.get(l.lineId)!, (t) => t.taxCents) !== l.taxCents) return proportional();
+  for (const [id, parts] of inferred) out.set(id, parts);
+  return out;
+}
+
+export interface UnitsRefund {
+  netCents: Cents;
+  taxCents: Cents;
+  totalCents: Cents;
+  lineDiscountCents: Cents;
+  cartDiscountCents: Cents;
+  /** Tax refunded per rate (every rate that applied to the line, even at 0). */
+  taxes: LineTax[];
+}
+
+/**
+ * What returning `qty` units of a sold line refunds, when `prevQty` units already came back.
+ * Net, discounts and each rate's tax use cumulative rounding, so every unit back (in any number
+ * of trips) refunds exactly what was paid, rate by rate. With one tax rate this is exactly
+ * `refundForLine`.
+ */
+export function refundForUnits(line: Line, breakdown: readonly LineTax[], qty: number, prevQty = 0): UnitsRefund {
+  if (!Number.isInteger(qty) || qty <= 0) throw new RangeError('return quantity must be a positive integer');
+  if (!Number.isInteger(prevQty) || prevQty < 0) throw new RangeError('previously returned quantity must be a non-negative integer');
+  if (prevQty + qty > line.quantity) throw new RangeError('cannot return more units than were sold');
+  const after = prevQty + qty;
+  const part = (amount: number) => mulDivRound(amount, after, line.quantity) - mulDivRound(amount, prevQty, line.quantity);
+  const netCents = part(line.netCents);
+  const taxes = breakdown.map((t) => ({ taxRateId: t.taxRateId, taxCents: part(t.taxCents) }));
+  const taxCents = breakdown.length ? sum(taxes, (t) => t.taxCents) : part(line.taxCents);
+  const gross = line.unitPriceCents * qty;
+  let lineDiscountCents = part(line.lineDiscountCents);
+  let cartDiscountCents = gross - lineDiscountCents - netCents;
+  if (cartDiscountCents < 0) {
+    // Rounding pushed the line discount + net past gross by a cent; the money (net) stays exact.
+    lineDiscountCents = gross - netCents;
+    cartDiscountCents = 0;
+  }
+  return { netCents, taxCents, totalCents: netCents + taxCents, lineDiscountCents, cartDiscountCents, taxes };
+}
+
+export interface ReturnPick {
+  /** The sold line on the original receipt. */
+  originalLineId: string;
+  quantity: number;
+  /** One of the register's return reasons. */
+  reason?: string | null;
+  /** Id for the new returned line (made up when missing). */
+  lineId?: string;
+}
+
+export interface ReturnQuote {
+  /** Returned lines (returned: true, positive amounts, pointing at the original). */
+  lines: SaleLine[];
+  /** Tax refunded per rate (positive). */
+  taxes: SaleRecord['taxes'];
+  subtotalCents: Cents;
+  discountTotalCents: Cents;
+  taxTotalCents: Cents;
+  totalCents: Cents;
+}
+
+/**
+ * Quotes returned lines against an original receipt: each picked unit refunds its exact share
+ * (net, discounts, and tax rate by rate). `already` = units of each original line returned
+ * before (all registers when known). Throws a readable error when a pick can't be returned.
+ */
+export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPick[], already: ReadonlyMap<string, number>, newId: () => string = () => globalThis.crypto.randomUUID()): ReturnQuote {
+  if (original.kind === 'return') throw new Error(`Receipt ${original.receiptNumber} is a return; it can't be returned again.`);
+  const breakdown = lineTaxBreakdown(original);
+  const rateInfo = new Map(original.taxes.map((t) => [t.taxRateId, t]));
+  const used = new Map(already);
+  const lines: SaleLine[] = [];
+  for (const pick of picks) {
+    if (!pick.quantity || pick.quantity <= 0) continue;
+    const ol = soldLines(original).find((l) => l.lineId === pick.originalLineId);
+    if (!ol) throw new Error(`That item is not on receipt ${original.receiptNumber}.`);
+    const prev = used.get(ol.lineId) ?? 0;
+    if (prev + pick.quantity > ol.quantity) {
+      const left = Math.max(0, ol.quantity - prev);
+      throw new Error(left ? `Only ${left} of "${ol.description}" can still be returned from ${original.receiptNumber}.` : `"${ol.description}" from ${original.receiptNumber} was already returned.`);
+    }
+    const r = refundForUnits(ol, breakdown.get(ol.lineId) ?? [], pick.quantity, prev);
+    used.set(ol.lineId, prev + pick.quantity);
+    lines.push({
+      lineId: pick.lineId ?? newId(),
+      variantId: ol.variantId,
+      sku: ol.sku,
+      description: ol.description,
+      quantity: pick.quantity,
+      unitPriceCents: ol.unitPriceCents,
+      taxClassId: ol.taxClassId,
+      grossCents: ol.unitPriceCents * pick.quantity,
+      lineDiscountCents: r.lineDiscountCents,
+      cartDiscountCents: r.cartDiscountCents,
+      netCents: r.netCents,
+      taxCents: r.taxCents,
+      totalCents: r.totalCents,
+      originalLineId: ol.lineId,
+      returned: true,
+      originalSaleId: original.id,
+      giftCardCode: null,
+      originalUnitPriceCents: null,
+      orderId: ol.orderId,
+      taxBreakdown: r.taxes,
+      returnReason: pick.reason?.trim() ? pick.reason.trim().slice(0, 60) : null,
+    });
+  }
+  if (!lines.length) throw new Error('Choose at least one item to return.');
+  return { lines, taxes: taxLinesFor(lines, rateInfo), ...lineTotals(lines) };
+}
+
+/** Per-rate tax lines for lines that carry breakdowns (names and rates from `rateInfo`). */
+export function taxLinesFor(lines: readonly SaleLine[], rateInfo: ReadonlyMap<string, { name: string; ratePpm: number }>): SaleRecord['taxes'] {
+  const byRate = new Map<string, { taxableCents: number; taxCents: number }>();
+  for (const l of lines) {
+    for (const t of l.taxBreakdown) {
+      const cur = byRate.get(t.taxRateId) ?? { taxableCents: 0, taxCents: 0 };
+      cur.taxableCents += l.netCents;
+      cur.taxCents += t.taxCents;
+      byRate.set(t.taxRateId, cur);
+    }
+  }
+  return [...byRate]
+    .filter(([, v]) => v.taxCents > 0 || v.taxableCents > 0)
+    .map(([taxRateId, v]) => ({ taxRateId, name: rateInfo.get(taxRateId)?.name ?? 'Tax', ratePpm: rateInfo.get(taxRateId)?.ratePpm ?? 0, ...v }));
+}
+
+function lineTotals(lines: readonly SaleLine[]) {
+  return {
+    subtotalCents: sum(lines, (l) => l.grossCents),
+    discountTotalCents: sum(lines, (l) => l.lineDiscountCents + l.cartDiscountCents),
+    taxTotalCents: sum(lines, (l) => l.taxCents),
+    totalCents: sum(lines, (l) => l.totalCents),
+  };
+}
+
+// ---------------------------------------------------------------- where a refund goes
+
+export interface FundingPart {
+  /** The receipt the money was taken on. */
+  saleId: string;
+  /** The payment (a positive tender), or null when it can't be traced (no receipt, or a receipt not available). */
+  tender: SaleTender | null;
+  amountCents: Cents;
+}
+
+/**
+ * What paid for the items SOLD on `record` (their total with tax), by payment. A sale: its
+ * payments. An exchange: what the customer paid on it, plus the value of the items it took back,
+ * which was paid by THOSE items' original receipts (found with `resolve`, up to `depth` receipts
+ * back). Parts that can't be traced have `tender: null`. The parts add up to the items' total.
+ */
+export function fundingOf(record: SaleRecord, resolve: (saleId: string) => SaleRecord | null | undefined, depth = 4): FundingPart[] {
+  if (record.kind === 'return') return [];
+  const value = sum(soldLines(record), (l) => l.totalCents);
+  if (value <= 0) return [];
+  const own = record.tenders.filter((t) => t.amountCents > 0).map((t) => ({ saleId: record.id, tender: t, amountCents: t.amountCents }));
+  const ownTotal = Math.min(value, sum(own, (p) => p.amountCents));
+  const parts: FundingPart[] = ownTotal === sum(own, (p) => p.amountCents) ? own : scale(own, ownTotal);
+  const carried = value - ownTotal;
+  if (carried > 0) {
+    // The rest was paid for with the value of the items this exchange took back.
+    const traced: FundingPart[] = [];
+    for (const l of returnedLines(record)) {
+      if (l.totalCents <= 0) continue;
+      const origId = originalSaleIdOf(record, l);
+      const orig = origId && depth > 0 ? resolve(origId) : null;
+      const origParts = orig ? fundingOf(orig, resolve, depth - 1) : [];
+      if (!origParts.length) traced.push({ saleId: origId ?? record.id, tender: null, amountCents: l.totalCents });
+      else traced.push(...scale(origParts, l.totalCents));
+    }
+    if (sum(traced, (p) => p.amountCents) > 0) parts.push(...scale(traced, carried));
+    else parts.push({ saleId: record.id, tender: null, amountCents: carried });
+  }
+  return mergeParts(parts);
+}
+
+/** Spreads `total` over parts in proportion to their amounts (exact cents). */
+function scale(parts: readonly FundingPart[], total: number): FundingPart[] {
+  if (!parts.length) return [];
+  return allocate(total, parts.map((p) => p.amountCents))
+    .map((c, i) => ({ ...parts[i]!, amountCents: c }))
+    .filter((p) => p.amountCents > 0);
+}
+
+function partKey(p: FundingPart) {
+  return `${p.saleId}|${p.tender?.id ?? '-'}`;
+}
+
+function mergeParts(parts: readonly FundingPart[]): FundingPart[] {
+  const out = new Map<string, FundingPart>();
+  for (const p of parts) {
+    const cur = out.get(partKey(p));
+    if (cur) cur.amountCents += p.amountCents;
+    else out.set(partKey(p), { ...p });
+  }
+  return [...out.values()];
+}
+
+export type ShareType = TenderType | 'other';
+
+export interface RefundShare {
+  /** Payments that refund to the same place share a key (e.g. one card payment, one customer's points). */
+  key: string;
+  type: ShareType;
+  /** The original payment (card brand/last 4/reference, account id); null when not traceable. */
+  tender: SaleTender | null;
+  /** Receipts this part came from. */
+  saleIds: string[];
+  amountCents: Cents;
+}
+
+/** Where a payment's refund goes, as a grouping key. */
+export function shareKeyFor(t: SaleTender | null): { key: string; type: ShareType } {
+  if (!t) return { key: 'other', type: 'other' };
+  switch (t.type) {
+    case 'card':
+      return { key: t.processorRef ? `card:${t.processorRef}` : `card:${t.id}`, type: 'card' };
+    case 'cash':
+      return { key: 'cash', type: 'cash' };
+    case 'points':
+    case 'store_credit':
+    case 'gift_card':
+      return { key: `${t.type}:${t.accountId ?? ''}`, type: t.type };
+    default:
+      // Paid online or with a layaway deposit: not refundable to that payment at a register.
+      return { key: t.type, type: t.type };
+  }
+}
+
+export interface ReturnedFromReceipt {
+  /** fundingOf(the receipt). */
+  funding: readonly FundingPart[];
+  /** Value (with tax) already refunded for items from this receipt, before this transaction. */
+  returnedBeforeCents: number;
+  /** Value (with tax) of the items from this receipt coming back on this transaction. */
+  returnedNowCents: number;
+}
+
+/**
+ * Splits what comes back now across the payments that paid for it. Each receipt's payments get
+ * their share cumulatively (after minus before), so several partial returns of one receipt add
+ * up to exactly what each payment paid. Value that can't be traced (and no-receipt returns,
+ * `noReceiptCents`) goes to the 'other' share. Shares add up to everything coming back.
+ */
+export function refundShares(receipts: readonly ReturnedFromReceipt[], noReceiptCents = 0): RefundShare[] {
+  const groups = new Map<string, RefundShare>();
+  const add = (t: SaleTender | null, saleId: string | null, cents: number) => {
+    if (cents <= 0) return;
+    const { key, type } = shareKeyFor(t);
+    const g = groups.get(key) ?? { key, type, tender: t, saleIds: [], amountCents: 0 };
+    g.amountCents += cents;
+    if (saleId && !g.saleIds.includes(saleId)) g.saleIds.push(saleId);
+    groups.set(key, g);
+  };
+  for (const r of receipts) {
+    const now = r.returnedNowCents;
+    if (now <= 0) continue;
+    const value = sum(r.funding, (p) => p.amountCents);
+    const before = Math.min(value, Math.max(0, r.returnedBeforeCents));
+    const after = Math.min(value, before + now);
+    // More back than the receipt's items were worth can't be traced to its payments.
+    add(null, r.funding[0]?.saleId ?? null, now - (after - before));
+    if (after === before || value <= 0) continue;
+    const parts = r.funding.map((p) => ({ p, cents: mulDivRound(p.amountCents, after, value) - mulDivRound(p.amountCents, before, value) }));
+    // Each part is rounded on its own, so the parts can miss the total by a cent or two. A missing
+    // cent goes to a points/store credit/gift card part first (value that must not leave as
+    // money); an extra cent comes off cash first, then card. So rounding never pays out more
+    // cash or card than the payments allow (the API checks this).
+    let diff = after - before - sum(parts, (x) => x.cents);
+    const rank = (x: (typeof parts)[number]) => {
+      const t = shareKeyFor(x.p.tender).type;
+      const order: ShareType[] = diff > 0 ? ['points', 'store_credit', 'gift_card', 'cash', 'card'] : ['cash', 'card'];
+      const i = order.indexOf(t);
+      return i < 0 ? order.length : i;
+    };
+    const order = [...parts].sort((a, b) => rank(a) - rank(b) || b.cents - a.cents);
+    for (const x of order) {
+      if (diff === 0) break;
+      const step = diff > 0 ? diff : -Math.min(-diff, x.cents);
+      x.cents += step;
+      diff -= step;
+    }
+    for (const x of parts) add(x.p.tender, x.p.saleId, x.cents);
+  }
+  add(null, null, noReceiptCents);
+  return [...groups.values()];
+}

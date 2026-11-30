@@ -378,6 +378,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
           if (block.showQuantityLine && l.quantity > 1) text(`  ${l.quantity} @ ${formatUsd(l.unitPriceCents)}`);
           if (block.showLineDiscounts && l.lineDiscountCents > 0) text(twoCol('  Discount', m(-l.lineDiscountCents), width));
           if (block.showSku) text(`  ${l.sku}`);
+          if (s < 0 && l.returnReason) for (const r of wrap(`  Reason: ${l.returnReason}`, width)) text(r);
         };
         if (sale.kind === 'exchange') {
           // Two sections: what the customer takes home, then what came back (negative).

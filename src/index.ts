@@ -15,3 +15,4 @@ export * from './receipt-image.js';
 export * from './giftcards.js';
 export * from './orders.js';
 export * from './registers.js';
+export * from './returns.js';

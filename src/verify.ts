@@ -71,6 +71,32 @@ export function verifySaleRecord(sale: SaleRecord): string[] {
     rateIds.add(t.taxRateId);
   }
 
+  // Tax by rate on each line (taxBreakdown): must add up to the line's tax, and, when every taxed
+  // line has one, the lines' parts must add up to each tax line (signed on an exchange).
+  // Older records have no breakdown; they are checked by the totals above only.
+  let everyTaxedLineHasBreakdown = true;
+  const byRate = new Map<string, number>();
+  for (const l of sale.lines) {
+    if (!l.taxBreakdown.length) {
+      if (l.taxCents !== 0) everyTaxedLineHasBreakdown = false;
+      continue;
+    }
+    const seenRates = new Set<string>();
+    for (const t of l.taxBreakdown) {
+      if (seenRates.has(t.taxRateId)) problems.push(`line ${l.lineId}: tax rate ${t.taxRateId} listed twice`);
+      seenRates.add(t.taxRateId);
+      byRate.set(t.taxRateId, (byRate.get(t.taxRateId) ?? 0) + sgn(l) * t.taxCents);
+    }
+    if (sum(l.taxBreakdown, (t) => t.taxCents) !== l.taxCents) problems.push(`line ${l.lineId}: tax by rate != line tax`);
+  }
+  if (everyTaxedLineHasBreakdown && byRate.size) {
+    for (const [rateId, cents] of byRate) {
+      const line = sale.taxes.find((t) => t.taxRateId === rateId);
+      if ((line?.taxCents ?? 0) !== cents) problems.push(`tax rate ${rateId}: lines' tax (${cents}) != tax line (${line?.taxCents ?? 0})`);
+    }
+    for (const t of sale.taxes) if (!byRate.has(t.taxRateId) && t.taxCents !== 0) problems.push(`tax rate ${t.taxRateId}: no line carries this tax`);
+  }
+
   // Money that moved: positive = customer paid, negative = refunded.
   const expected = signedTotalCents(sale);
   const tendered = sum(sale.tenders, (t) => t.amountCents);

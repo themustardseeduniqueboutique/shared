@@ -143,6 +143,14 @@ export const SaleLineSchema = z.object({
   originalUnitPriceCents: nonNegCents.nullable().default(null),
   /** Layaway / special order this line belongs to, when applicable. */
   orderId: id.nullable().default(null),
+  /**
+   * The line's tax by rate (sums to taxCents), for every rate that applied to it. Registers
+   * write it (from priceCart) so a later return refunds each rate exactly; records without it
+   * are handled by returns.ts `lineTaxBreakdown`.
+   */
+  taxBreakdown: z.array(z.object({ taxRateId: id, taxCents: nonNegCents })).max(20).default([]),
+  /** Returned lines: why the item came back (one of the register's return reasons). */
+  returnReason: z.string().max(60).nullable().default(null),
 });
 export type SaleLine = z.infer<typeof SaleLineSchema>;
 
@@ -210,8 +218,17 @@ export const SaleRecordSchema = z.object({
   shiftId: id.nullable().default(null),
   /** Loyalty points the customer redeemed on this transaction (value is in discounts/tenders). */
   pointsRedeemed: z.int().min(0).default(0),
+  /**
+   * Manager approvals the API needs to see on the record itself, e.g. `refund_tender_change`
+   * when a refund goes to a different kind of tender than the items were paid with.
+   */
+  approvals: z
+    .array(z.object({ action: z.string().max(40), approvedBy: id, reason: z.string().max(300).nullable().default(null) }))
+    .max(20)
+    .default([]),
 });
 export type SaleRecord = z.infer<typeof SaleRecordSchema>;
+export type SaleApproval = SaleRecord['approvals'][number];
 
 export const SyncSalesRequestSchema = z.object({
   sales: z.array(SaleRecordSchema).min(1).max(200),
