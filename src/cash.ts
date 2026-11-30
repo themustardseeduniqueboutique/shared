@@ -539,7 +539,7 @@ export interface ShiftReportOptions {
   reprint?: boolean;
 }
 
-const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online', check: 'Check' };
+const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online', check: 'Check', cash_rounding: 'Cash rounding' };
 export const tenderLabel = (type: string) => TENDER_LABELS[type] ?? type.replace(/_/g, ' ');
 
 function cols(left: string, right: string, width: number): string {
@@ -598,7 +598,9 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
   if (!r.tenders.length) text('  None');
   for (const t of r.tenders) {
     row(`  ${tenderLabel(t.type)} (${t.count})`, formatUsd(t.netCents));
-    if (t.outCents) row('    refunded', formatUsd(-t.outCents));
+    // PAY-11: what cash totals were rounded by (cash to 5¢); the cash row above is the real cash.
+    if (t.type === 'cash_rounding') text('    (not in the drawer)');
+    else if (t.outCents) row('    refunded', formatUsd(-t.outCents));
   }
   if (r.checks.length) {
     // Paper checks to tick off; they go to the bank with the deposit, not in the cash count.

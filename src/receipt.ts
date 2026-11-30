@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { cashRoundingCents } from './cash-rounding.js';
 import { TAX_EXEMPTION_SHORT_LABELS, taxExemptionLabel } from './tax-exempt.js';
 import { formatUsd } from './money.js';
 import type { SaleRecord } from './schemas.js';
@@ -495,8 +496,13 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         text(twoCol(label, money(sale.totalCents), width), { bold: true });
         break;
       }
-      case 'tenders':
+      case 'tenders': {
+        // PAY-11: cash rounded to 5¢ prints once, first, as the change to the total (signed like
+        // the receipt's other money: -$0.02 when a sale's cash was rounded down).
+        const rounding = cashRoundingCents(sale.tenders);
+        if (rounding) text(twoCol('Cash rounding', formatUsd(-rounding), width));
         for (const t of sale.tenders) {
+          if (t.type === 'cash_rounding') continue;
           const label =
             t.type === 'card' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? `Gift card${t.accountId ? ` ****${t.accountId.slice(-4)}` : ''}` : t.type === 'store_credit' ? 'Store credit' : t.type === 'points' ? 'Points' : t.type === 'deposit' ? 'Deposit applied' : t.type === 'online' ? 'Paid online' : t.type === 'check' ? `Check${t.reference ? ` #${t.reference}` : ''}` : t.type === 'cash' ? 'Cash' : tenderTypeLabel(t.type);
           text(twoCol(label, formatUsd(t.amountCents), width));
@@ -508,6 +514,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         if (!sale.tenders.length) text('No payment due');
         if (block.showChange && sale.changeDueCents > 0) text(twoCol('Change', formatUsd(sale.changeDueCents), width));
         break;
+      }
       case 'customer': {
         const c = opts.customer;
         if (!c?.name) break;

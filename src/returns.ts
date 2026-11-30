@@ -3,6 +3,7 @@ import type { LineTax } from './pricing.js';
 import type { SaleLine, SaleRecord, SaleTender } from './schemas.js';
 import type { TenderType } from './tender.js';
 import { originalSaleIdOf, returnedLines, soldLines } from './exchange.js';
+import { foldCashRounding } from './cash-rounding.js';
 
 /**
  * Returns: what each returned unit refunds (by tax rate), and which payments a refund goes
@@ -290,7 +291,10 @@ export function fundingOf(record: SaleRecord, resolve: (saleId: string) => SaleR
   if (record.kind === 'return') return [];
   const value = sum(soldLines(record), (l) => l.totalCents);
   if (value <= 0) return [];
-  const own = record.tenders.filter((t) => t.amountCents > 0).map((t) => ({ saleId: record.id, tender: t, amountCents: t.amountCents }));
+  // Cash rounding (PAY-11) counts with its cash tender: the cash part at its exact value.
+  const own = foldCashRounding(record.tenders)
+    .filter((t) => t.amountCents > 0)
+    .map((t) => ({ saleId: record.id, tender: t, amountCents: t.amountCents }));
   const ownTotal = Math.min(value, sum(own, (p) => p.amountCents));
   const parts: FundingPart[] = ownTotal === sum(own, (p) => p.amountCents) ? own : scale(own, ownTotal);
   const carried = value - ownTotal;
@@ -353,6 +357,7 @@ export function shareKeyFor(t: SaleTender | null): { key: string; type: ShareTyp
     case 'card':
       return { key: t.processorRef ? `card:${t.processorRef}` : `card:${t.id}`, type: 'card' };
     case 'cash':
+    case 'cash_rounding': // normally folded into its cash tender first (foldCashRounding)
       return { key: 'cash', type: 'cash' };
     case 'points':
     case 'store_credit':
