@@ -3,6 +3,8 @@ import { formatUsd } from './money.js';
 import { TENDER_TYPES, type TenderType } from './tender.js';
 import type { SaleRecord } from './schemas.js';
 import { isReturnedLine } from './customers.js';
+import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
+import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 import { wrap, type ReceiptLine } from './receipt.js';
 
 /**
@@ -18,6 +20,11 @@ import { wrap, type ReceiptLine } from './receipt.js';
  * The register records each step as a ShiftEvent (UUID = idempotency key, synced like
  * sales). `summarizeShift` computes the X/Z report from the shift's transactions and
  * events. The register and the API both use it, so their numbers can't disagree.
+ *
+ * Sales in the report are merchandise only. Gift cards sold and layaway / special-order
+ * deposits are money held for the customer (liabilities), so they are listed on their own
+ * lines; their cash still counts toward the drawer. Exchanges count their returned lines as
+ * returns and their sold lines as sales.
  */
 
 const cents = z.int().refine(Number.isSafeInteger, 'must be a safe integer');
@@ -84,6 +91,14 @@ export type CashMovement = z.infer<typeof CashMovementSchema>;
 
 // ---------------------------------------------------------------- X / Z report
 
+/** What a sale line is, for the report: goods, a gift card sold/reloaded, or an order deposit/payment. */
+export type ShiftLineCategory = 'merchandise' | 'gift_card' | 'deposit';
+export function shiftLineCategory(line: { variantId: string; giftCardCode?: string | null }): ShiftLineCategory {
+  if (line.giftCardCode || line.variantId === GIFT_CARD_VARIANT_ID) return 'gift_card';
+  if (line.variantId === ORDER_PAYMENT_VARIANT_ID) return 'deposit';
+  return 'merchandise';
+}
+
 const TotalsSchema = z.object({
   /** Transactions with at least one line of this kind (an exchange counts in both). */
   count: z.int().min(0),
@@ -106,8 +121,14 @@ export const ZReportSchema = z.object({
   closedBy: id.nullable(),
   generatedAt: isoDate,
   transactionCount: z.int().min(0),
+  /** Merchandise sold (gift cards and deposits are on their own lines below). */
   sales: TotalsSchema,
+  /** Merchandise returned. */
   returns: TotalsSchema,
+  /** Gift cards sold or reloaded, and gift card lines refunded. Reports from older registers have none. */
+  giftCards: z.object({ count: z.int().min(0), soldCents: nonNegCents, refundedCents: nonNegCents }).default({ count: 0, soldCents: 0, refundedCents: 0 }),
+  /** Layaway / special-order deposits and payments taken, and deposits refunded on cancellation. */
+  deposits: z.object({ count: z.int().min(0), takenCents: nonNegCents, refundedCents: nonNegCents }).default({ count: 0, takenCents: 0, refundedCents: 0 }),
   /** Sales minus returns. */
   net: z.object({ subtotalCents: cents, discountCents: cents, taxCents: cents, totalCents: cents }),
   /** Per payment type: money in (sales), money out (refunds), and the difference. */
@@ -215,6 +236,97 @@ export type SyncShiftEventsResponse = z.infer<typeof SyncShiftEventsResponseSche
 /** Manager note on a day closing (back office). Notes explain an over/short; numbers are never edited. */
 export const ShiftNoteInputSchema = z.object({ note: z.string().trim().max(1000) });
 
+// ---------------------------------------------------------------- day closings (API -> back office)
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD');
+const staffRef = z.object({ id, name: z.string() });
+
+/**
+ * Things a manager should look at on a day closing. Computed by the API from the synced records:
+ *  - not_synced: the register counted more transactions for the day than the cloud has received;
+ *  - numbers_differ: everything arrived, yet the register's expected cash differs from the cloud's;
+ *  - opening_differs: the opening count differs from what the last close left in the drawer;
+ *  - unapproved_movement: a cashier's cash in/out/drop has no manager approval;
+ *  - open_overnight: the day is still open from an earlier date;
+ *  - never_closed: a newer day was opened on the same register without closing this one.
+ */
+export const DAY_CLOSING_FLAGS = ['not_synced', 'numbers_differ', 'opening_differs', 'unapproved_movement', 'open_overnight', 'never_closed'] as const;
+export type DayClosingFlag = (typeof DAY_CLOSING_FLAGS)[number];
+
+export const DayClosingSchema = z.object({
+  shiftId: z.uuid(),
+  registerId: id,
+  registerName: z.string(),
+  /** Store-time date the day was opened (YYYY-MM-DD). */
+  businessDate: day,
+  status: z.enum(['open', 'closed']),
+  openedAt: isoDate,
+  openedBy: staffRef,
+  closedAt: isoDate.nullable(),
+  closedBy: staffRef.nullable(),
+  /** Manager who approved the close for a cashier. */
+  approvedBy: staffRef.nullable(),
+  openingFloatCents: nonNegCents,
+  /** What the register pre-filled (the previous close's "left in drawer"). */
+  suggestedFloatCents: nonNegCents.nullable(),
+  /** Expected cash computed by the cloud from the transactions it has received. */
+  expectedCents: cents,
+  countedCents: nonNegCents.nullable(),
+  /** counted − expected (cloud): positive = over, negative = short. */
+  overShortCents: cents.nullable(),
+  /** What the register showed and printed at closing. */
+  registerExpectedCents: cents.nullable(),
+  registerOverShortCents: cents.nullable(),
+  leftInDrawerCents: nonNegCents.nullable(),
+  depositCents: nonNegCents.nullable(),
+  cashInCents: nonNegCents,
+  cashOutCents: nonNegCents,
+  dropsCents: nonNegCents,
+  noSaleCount: z.int().min(0),
+  /** Transactions the cloud has for this day, and how many the register counted at closing. */
+  transactions: z.object({ received: z.int().min(0), atRegister: z.int().min(0).nullable() }),
+  netSalesCents: cents,
+  closeNote: z.string().nullable(),
+  managerNote: z.string().nullable(),
+  managerNoteBy: staffRef.nullable(),
+  managerNoteAt: isoDate.nullable(),
+  flags: z.array(z.enum(DAY_CLOSING_FLAGS)),
+});
+export type DayClosing = z.infer<typeof DayClosingSchema>;
+
+export const DayClosingMovementSchema = z.object({
+  id,
+  kind: z.enum([...CASH_MOVEMENT_KINDS, 'no_sale']),
+  amountCents: nonNegCents,
+  reason: z.string(),
+  at: isoDate,
+  staff: staffRef,
+  approvedBy: staffRef.nullable(),
+});
+export type DayClosingMovement = z.infer<typeof DayClosingMovementSchema>;
+
+export const DayClosingDetailSchema = DayClosingSchema.extend({
+  /** The cloud's report from the synced records: a Z report once closed, an X report while open. */
+  report: ZReportSchema,
+  /** The Z report exactly as the register printed it (null while the day is open). */
+  registerReport: ZReportSchema.nullable(),
+  movements: z.array(DayClosingMovementSchema),
+  openingDenominations: DenominationCountsSchema.nullable(),
+  closingDenominations: DenominationCountsSchema.nullable(),
+  /** Staff names by id, for printing the report. */
+  names: z.record(z.string(), z.string()),
+});
+export type DayClosingDetail = z.infer<typeof DayClosingDetailSchema>;
+
+export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
+  not_synced: 'Some transactions from this day have not reached the cloud yet. The numbers update when the register syncs.',
+  numbers_differ: "The register's expected cash differs from the cloud's for the same transactions. Check the register.",
+  opening_differs: 'The opening count was different from what the last close left in the drawer.',
+  unapproved_movement: 'A cash in/out or drop by a cashier has no manager approval.',
+  open_overnight: 'This day is still open from an earlier date. Close it at the register.',
+  never_closed: 'A newer day was opened on this register without closing this one.',
+};
+
 // ---------------------------------------------------------------- math
 
 export interface ShiftSummaryInput {
@@ -241,11 +353,30 @@ export function summarizeShift(input: ShiftSummaryInput): ZReport {
   const tenders = new Map<TenderType, { type: TenderType; count: number; inCents: number; outCents: number; netCents: number }>();
   let changeGiven = 0;
 
+  const giftCards = { count: 0, soldCents: 0, refundedCents: 0 };
+  const deposits = { count: 0, takenCents: 0, refundedCents: 0 };
   for (const r of input.records) {
     let sold = false;
     let ret = false;
     for (const l of r.lines) {
       const back = isReturnedLine(r, l);
+      const category = shiftLineCategory(l);
+      if (category === 'gift_card') {
+        if (back) giftCards.refundedCents += l.totalCents;
+        else {
+          giftCards.count++;
+          giftCards.soldCents += l.totalCents;
+        }
+        continue;
+      }
+      if (category === 'deposit') {
+        if (back) deposits.refundedCents += l.totalCents;
+        else {
+          deposits.count++;
+          deposits.takenCents += l.totalCents;
+        }
+        continue;
+      }
       const t = back ? returns : sales;
       if (back) ret = true;
       else sold = true;
@@ -294,6 +425,8 @@ export function summarizeShift(input: ShiftSummaryInput): ZReport {
     transactionCount: input.records.length,
     sales,
     returns,
+    giftCards,
+    deposits,
     net: {
       subtotalCents: sales.subtotalCents - returns.subtotalCents,
       discountCents: sales.discountCents - returns.discountCents,
@@ -378,7 +511,7 @@ export interface ShiftReportOptions {
   reprint?: boolean;
 }
 
-const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points' };
+const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online' };
 export const tenderLabel = (type: string) => TENDER_LABELS[type] ?? type.replace(/_/g, ' ');
 
 function cols(left: string, right: string, width: number): string {
@@ -418,6 +551,15 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
   row(`Returns (${r.returns.count})`, formatUsd(-r.returns.totalCents), true);
   if (r.returns.count) row('  Tax refunded', formatUsd(-r.returns.taxCents));
   row('NET SALES', formatUsd(r.net.totalCents), true);
+  if (r.giftCards.count || r.giftCards.refundedCents) {
+    row(`Gift cards sold (${r.giftCards.count})`, formatUsd(r.giftCards.soldCents));
+    if (r.giftCards.refundedCents) row('  Gift cards refunded', formatUsd(-r.giftCards.refundedCents));
+  }
+  if (r.deposits.count || r.deposits.refundedCents) {
+    row(`Deposits taken (${r.deposits.count})`, formatUsd(r.deposits.takenCents));
+    if (r.deposits.refundedCents) row('  Deposits refunded', formatUsd(-r.deposits.refundedCents));
+  }
+  if (r.giftCards.count || r.giftCards.refundedCents || r.deposits.count || r.deposits.refundedCents) text('  (gift cards and deposits are not sales)');
   row('  Net discounts', formatUsd(r.net.discountCents));
   row('  Net tax', formatUsd(r.net.taxCents));
   row('Transactions', String(r.transactionCount));
