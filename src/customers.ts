@@ -155,6 +155,9 @@ export const CustomerSaleSummarySchema = z.object({
   totalCents: cents,
   /** Units on the receipt (sold plus returned). */
   itemCount: z.int().min(0),
+  /** Voids (SELL-19; absent from older servers): this sale was voided, or this return is a void. */
+  voided: z.boolean().optional(),
+  isVoid: z.boolean().optional(),
 });
 export type CustomerSaleSummary = z.infer<typeof CustomerSaleSummarySchema>;
 
