@@ -166,6 +166,8 @@ export const DEFAULT_RECEIPT_TEMPLATE: ReceiptTemplate = ReceiptTemplateSchema.p
     { type: 'customer' },
     { type: 'feed', lines: 1 },
     { type: 'text', text: '{{store.footer}}', align: 'center' },
+    // The return policy from Store details (back office); prints nothing until an admin sets one.
+    { type: 'text', text: '{{store.returnPolicy}}', align: 'center' },
     { type: 'barcode', showOn: 'originals' },
     { type: 'feed', lines: 2 },
   ],
@@ -177,6 +179,7 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'store.address', description: 'Store address (several lines)' },
   { key: 'store.phone', description: 'Store phone' },
   { key: 'store.footer', description: 'Footer text from register settings' },
+  { key: 'store.returnPolicy', description: 'Return policy (from Store details in the back office; empty until set)' },
   { key: 'receipt.number', description: 'Receipt number, e.g. R1-000042' },
   { key: 'receipt.type', description: '"Sale", "Return" or "Exchange"' },
   { key: 'date', description: 'Date, e.g. 11/30/26' },
@@ -214,6 +217,8 @@ export interface StoreInfo {
   addressLines: string[];
   phone?: string;
   footerLines?: string[];
+  /** The return policy from the back office's Store details ({{store.returnPolicy}}); prints nothing when unset. */
+  returnPolicy?: string;
 }
 
 /**
@@ -324,6 +329,7 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'store.address': store.addressLines.join('\n'),
     'store.phone': store.phone ?? '',
     'store.footer': (store.footerLines ?? []).join('\n'),
+    'store.returnPolicy': store.returnPolicy ?? '',
     'receipt.number': sale.receiptNumber,
     'receipt.type': sale.kind === 'return' ? 'Return' : sale.kind === 'exchange' ? 'Exchange' : 'Sale',
     date: at.toLocaleDateString('en-US', { timeZone: tz, year: '2-digit', month: 'numeric', day: 'numeric' }),

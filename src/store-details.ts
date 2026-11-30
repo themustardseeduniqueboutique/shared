@@ -49,15 +49,20 @@ export type StoreDetails = z.infer<typeof StoreDetailsSchema>;
 /**
  * The header a receipt prints: the cloud's store details when an admin has set them, else the
  * register's own settings. The footer lines stay the register's (the receipt design decides what
- * prints at the bottom).
+ * prints at the bottom). The return policy ({{store.returnPolicy}}) comes from the cloud's details.
  */
-export function storeInfoFromDetails(details: Pick<StoreDetails, 'name' | 'addressLines' | 'phone'> | null | undefined, local: StoreInfo): StoreInfo {
+export function storeInfoFromDetails(
+  details: (Pick<StoreDetails, 'name' | 'addressLines' | 'phone'> & { returnPolicy?: string | null }) | null | undefined,
+  local: StoreInfo,
+): StoreInfo {
   if (!details?.name.trim()) return local;
+  const returnPolicy = details.returnPolicy?.trim() ? details.returnPolicy : local.returnPolicy;
   return {
     ...local,
     name: details.name,
     addressLines: details.addressLines.length ? [...details.addressLines] : local.addressLines,
     ...(details.phone ? { phone: details.phone } : local.phone ? { phone: local.phone } : {}),
+    ...(returnPolicy ? { returnPolicy } : {}),
   };
 }
 
