@@ -15,9 +15,8 @@ import {
   pointsDiscountRoomCents,
   pointsDiscountShares,
   pointsToGiveBack,
-  returnedPointsShareCents,
+  returnedPointsShares,
   takesPointsDiscount,
-  unitsReturnedFrom,
   verifyPointsDiscount,
 } from '../src/points-discount.js';
 
@@ -261,6 +260,27 @@ describe('the record check (verifySaleRecord)', () => {
   });
 });
 
+/**
+ * The same return with `fee` cents less money back on its first line, the way the website records a
+ * restocking fee or a partial refund: the net goes down (the tax refunded stays), the difference
+ * shows as a discount, and the money paid back follows. The line still says its full points share.
+ */
+function withFee(r: SaleRecord, fee: number): SaleRecord {
+  const [first, ...rest] = r.lines;
+  const line = { ...first!, netCents: first!.netCents - fee, cartDiscountCents: first!.cartDiscountCents + fee, totalCents: first!.totalCents - fee };
+  return SaleRecordSchema.parse({
+    ...r,
+    lines: [line, ...rest],
+    taxes: r.taxes.map((t) => (t.taxRateId === first!.taxBreakdown[0]?.taxRateId ? { ...t, taxableCents: t.taxableCents - fee } : t)),
+    discountTotalCents: r.discountTotalCents + fee,
+    totalCents: r.totalCents - fee,
+    tenders: [{ id: 'cash-back', type: 'cash', amountCents: -(r.totalCents - fee) }],
+  });
+}
+
+/** Total of a return's points shares (cents). */
+const sharesOf = (m: Map<string, number>) => [...m.values()].reduce((a, c) => a + c, 0);
+
 describe('returns give the points share back', () => {
   // 3 tops at $20 with $3.33 of points (67 points): shares 111 each.
   const original = () => sale(20, [top(3)], 333, { points: 67 });
@@ -269,36 +289,97 @@ describe('returns give the points share back', () => {
     const o = original();
     expect(o.lines[0]).toMatchObject({ pointsDiscountCents: 333, netCents: 5667 });
     const r = returning(21, o, [{ originalLineId: 'l-top', quantity: 1 }]);
-    expect(r.lines[0]).toMatchObject({ returned: true, pointsDiscountCents: 111, netCents: 1889, cartDiscountCents: 0 });
+    expect(r.lines[0]).toMatchObject({ returned: true, pointsDiscountCents: 111, netCents: 1889, cartDiscountCents: 0, totalCents: 2050 });
     expect(r.discountTotalCents).toBe(111);
     expect(verifySaleRecord(r)).toEqual([]);
-    expect(unitsReturnedFrom(r, o.id)).toEqual(new Map([['l-top', 1]]));
+    // A full refund: the rule gives the share the register's quote put on the line.
+    expect(returnedPointsShares(o, new Map(), r)).toEqual(new Map([[r.lines[0]!.lineId, 111]]));
+    // Lines from another receipt are not this receipt's points.
+    expect(returnedPointsShares(sale(28, [top()], 500), new Map(), r)).toEqual(new Map());
   });
 
   it('returning everything in several trips gives back exactly the points used', () => {
     const o = original();
-    const first = pointsToGiveBack(o, new Map(), new Map([['l-top', 1]]));
-    const second = pointsToGiveBack(o, new Map([['l-top', 1]]), new Map([['l-top', 1]]));
-    const third = pointsToGiveBack(o, new Map([['l-top', 2]]), new Map([['l-top', 1]]));
-    expect([first, second, third]).toEqual([22, 23, 22]);
-    expect(first + second + third).toBe(67);
-    expect(pointsToGiveBack(o, new Map(), new Map([['l-top', 3]]))).toBe(67);
-    expect(returnedPointsShareCents(o, new Map([['l-top', 3]]))).toBe(333);
+    const r1 = returning(24, o, [{ originalLineId: 'l-top', quantity: 1 }]);
+    const r2 = returning(25, o, [{ originalLineId: 'l-top', quantity: 1 }], new Map([['l-top', 1]]));
+    const r3 = returning(26, o, [{ originalLineId: 'l-top', quantity: 1 }], new Map([['l-top', 2]]));
+    const c1 = sharesOf(returnedPointsShares(o, new Map(), r1));
+    const c2 = sharesOf(returnedPointsShares(o, new Map([['l-top', 1]]), r2));
+    const c3 = sharesOf(returnedPointsShares(o, new Map([['l-top', 2]]), r3));
+    expect([c1, c2, c3]).toEqual([111, 111, 111]);
+    // Each line's share is what its quote put on it.
+    expect([r1, r2, r3].map((r) => r.lines[0]!.pointsDiscountCents)).toEqual([111, 111, 111]);
+    expect([pointsToGiveBack(o, 0, c1), pointsToGiveBack(o, c1, c2), pointsToGiveBack(o, c1 + c2, c3)]).toEqual([22, 23, 22]);
+    // All at once: the same.
+    const all = returning(27, o, [{ originalLineId: 'l-top', quantity: 3 }]);
+    expect(sharesOf(returnedPointsShares(o, new Map(), all))).toBe(333);
+    expect(pointsToGiveBack(o, 0, 333)).toBe(67);
     // Nothing more once everything is back.
-    expect(pointsToGiveBack(o, new Map([['l-top', 3]]), new Map([['l-top', 1]]))).toBe(0);
+    expect(pointsToGiveBack(o, 333, 111)).toBe(0);
   });
 
   it('a sale without a points discount gives nothing back this way (older points tenders refund as before)', () => {
     const o = sale(22, [top()], 0);
     expect(o.pointsDiscount).toBeNull();
-    expect(pointsToGiveBack(o, new Map(), new Map([['l-top', 1]]))).toBe(0);
+    const r = returning(29, o, [{ originalLineId: 'l-top', quantity: 1 }]);
+    expect(returnedPointsShares(o, new Map(), r)).toEqual(new Map([[r.lines[0]!.lineId, 0]]));
+    expect(pointsToGiveBack(o, 0, 500)).toBe(0);
   });
 
-  it('the units returned decide the share, whatever the returned line says', () => {
+  it('a partial refund gives back the same fraction of the points as of the money (QC Q74)', () => {
+    // $20 top with $5 of points (100 points): net $15.00 + $1.28 tax = $16.28 back in full.
+    const o = sale(30, [top()], 500);
+    const full = returning(31, o, [{ originalLineId: 'l-top', quantity: 1 }]);
+    expect(full.totalCents).toBe(1628);
+    expect(sharesOf(returnedPointsShares(o, new Map(), full))).toBe(500);
+    // Staff refund half of it ($8.14: the net goes down, the tax refunded stays): half the points.
+    const half = withFee(returning(32, o, [{ originalLineId: 'l-top', quantity: 1 }]), 814);
+    expect(verifySaleRecord(half)).toEqual([]);
+    expect(half.totalCents).toBe(814);
+    const halfShare = sharesOf(returnedPointsShares(o, new Map(), half));
+    expect([halfShare, pointsToGiveBack(o, 0, halfShare)]).toEqual([250, 50]);
+    // Only the tax refunded ($1.28 of $16.28): that fraction of the points.
+    const taxOnly = withFee(returning(33, o, [{ originalLineId: 'l-top', quantity: 1 }]), 1500);
+    expect(taxOnly.totalCents).toBe(128);
+    const taxShare = sharesOf(returnedPointsShares(o, new Map(), taxOnly));
+    expect([taxShare, pointsToGiveBack(o, 0, taxShare)]).toEqual([39, 8]);
+    // More money on the line than its units cost gives no more than the whole share.
+    const over = { ...full, lines: full.lines.map((l) => ({ ...l, totalCents: 99_999 })) };
+    expect(sharesOf(returnedPointsShares(o, new Map(), over))).toBe(500);
+  });
+
+  it("a restocking fee on one trip keeps only that trip's fraction; the rest comes back in full", () => {
     const o = original();
-    const r = returning(23, o, [{ originalLineId: 'l-top', quantity: 2 }]);
-    expect(r.lines[0]!.pointsDiscountCents).toBe(222);
-    expect(pointsToGiveBack(o, new Map(), unitsReturnedFrom(r, o.id))).toBe(45);
+    // First top back with a 10% fee ($2.05 of $20.50): 90% of its 111 cents of points.
+    const fee = withFee(returning(34, o, [{ originalLineId: 'l-top', quantity: 1 }]), 205);
+    expect(fee.totalCents).toBe(1845);
+    expect(verifySaleRecord(fee)).toEqual([]);
+    const c1 = sharesOf(returnedPointsShares(o, new Map(), fee));
+    expect([c1, pointsToGiveBack(o, 0, c1)]).toEqual([100, 20]);
+    // The other two at full refund: their whole share.
+    const rest = returning(35, o, [{ originalLineId: 'l-top', quantity: 2 }], new Map([['l-top', 1]]));
+    const c2 = sharesOf(returnedPointsShares(o, new Map([['l-top', 1]]), rest));
+    expect([c2, pointsToGiveBack(o, c1, c2)]).toEqual([222, 45]);
+    // In all, 65 of the 67 points: the fee kept 10% of one top's points.
+    expect(pointsToGiveBack(o, 0, c1 + c2)).toBe(65);
+  });
+
+  it('an item paid wholly with points comes back with all its points (no money to measure)', () => {
+    const book = { lineId: 'l-book', variantId: 'book', quantity: 1, unitPriceCents: 1000, taxClassId: null };
+    const o = sale(36, [book], 1000, { tenders: () => [] });
+    expect(o.lines[0]).toMatchObject({ netCents: 0, totalCents: 0, pointsDiscountCents: 1000 });
+    const r = returning(37, o, [{ originalLineId: 'l-book', quantity: 1 }]);
+    expect(r.totalCents).toBe(0);
+    const c = sharesOf(returnedPointsShares(o, new Map(), r));
+    expect([c, pointsToGiveBack(o, 0, c)]).toEqual([1000, 200]);
+  });
+
+  it('the same original line twice on one return counts its units in order', () => {
+    const o = original();
+    const a = returning(38, o, [{ originalLineId: 'l-top', quantity: 1 }]);
+    const b = returning(39, o, [{ originalLineId: 'l-top', quantity: 2 }], new Map([['l-top', 1]]));
+    const both = SaleRecordSchema.parse({ ...a, lines: [...a.lines, ...b.lines], totalCents: a.totalCents + b.totalCents, tenders: [{ id: 'cash-back', type: 'cash', amountCents: -(a.totalCents + b.totalCents) }] });
+    expect([...returnedPointsShares(o, new Map(), both).values()]).toEqual([111, 222]);
   });
 });
 

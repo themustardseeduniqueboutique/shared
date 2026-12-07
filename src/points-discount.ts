@@ -3,7 +3,9 @@ import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
 import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 import { lineSign, originalSaleIdOf, signedTotalCents, soldLines } from './exchange.js';
 import { foldCashRounding } from './cash-rounding.js';
-import type { SaleLine, SaleRecord } from './schemas.js';
+// returns.ts imports linePointsCents from here; both only call each other inside functions, so the cycle is safe.
+import { lineTaxBreakdown, refundForUnits } from './returns.js';
+import type { SaleRecord } from './schemas.js';
 
 /**
  * Points as a discount (M-22, contract K1; owner decision D60: points lower the taxed price).
@@ -27,10 +29,12 @@ import type { SaleLine, SaleRecord } from './schemas.js';
  *    back (no negative payment: an exchange that refunds, or a pickup whose deposit is more than
  *    the discounted total), and at the register it can't take the total below what is already
  *    paid, e.g. a layaway's deposit at pickup (`maxPointsDiscountCents`).
- *  - Returns: a returned unit gives back its share of the points to the customer who used them
- *    (`pointsToGiveBack`, cumulative like refundForUnits, so returning everything gives back exactly
- *    the points used). The money refunded is the items' net and tax, which already leave the points
- *    out.
+ *  - Returns: a returned line gives back its units' share of the points to the customer who used
+ *    them (`returnedPointsShares`, cumulative like refundForUnits; `pointsToGiveBack` turns the cents
+ *    into points, so returning everything gives back exactly the points used). The money refunded is
+ *    the items' net and tax, which already leave the points out. A partial refund (a restocking fee,
+ *    or less than the items' value, QC Q74) gives back the same fraction of the points as of the
+ *    money, never more; the returned line records the share it gives back.
  *  - Older records and imported sales paid with points as a tender (type 'points'). They stay
  *    readable, and their returns refund the old way: as points, through the refund shares
  *    (returns.ts).
@@ -122,49 +126,48 @@ export function verifyPointsDiscount(sale: SaleRecord): string[] {
   return problems;
 }
 
-/** A sold line's points share for its first `units` units (cumulative, like refundForUnits). */
-function shareOfUnits(line: Pick<SaleLine, 'quantity' | 'pointsDiscountCents'>, units: number): Cents {
-  const c = linePointsCents(line);
-  if (c === 0 || units <= 0) return 0;
-  return mulDivRound(c, Math.min(units, line.quantity), line.quantity);
-}
-
-/** Points share (cents) of the units of `original`'s sold lines in `unitsByLine` (line id -> units returned). */
-export function returnedPointsShareCents(original: Pick<SaleRecord, 'kind' | 'lines'>, unitsByLine: ReadonlyMap<string, number>): Cents {
-  let c = 0;
-  for (const l of soldLines(original)) c += shareOfUnits(l, unitsByLine.get(l.lineId) ?? 0);
-  return c;
-}
-
-/** Units of each of `originalId`'s lines that `sale` returns (original line id -> units). */
-export function unitsReturnedFrom(sale: Pick<SaleRecord, 'kind' | 'lines' | 'originalSaleId'>, originalId: string): Map<string, number> {
-  const out = new Map<string, number>();
+/**
+ * The points share each returned line of `sale` gives back (returned line id -> cents), for its lines
+ * from `original` (M-22). A line's share is its units' share of the points (refundForUnits,
+ * cumulative: `before` = units of each of `original`'s lines returned earlier, every register) times
+ * the money refunded on the line over the full refund for those units: a full refund gives back the
+ * whole share, a restocking fee or a partial refund the same fraction of the points as of the money
+ * (QC Q74), never more. Units whose full refund is $0 (points paid all of it, no tax) give back their
+ * whole share. Every line is 0 when the original used no points discount.
+ */
+export function returnedPointsShares(original: SaleRecord, before: ReadonlyMap<string, number>, sale: Pick<SaleRecord, 'kind' | 'lines' | 'originalSaleId'>): Map<string, Cents> {
+  const out = new Map<string, Cents>();
+  const pd = pointsDiscountOf(original);
+  const sold = new Map(soldLines(original).map((l) => [l.lineId, l]));
+  const breakdown = pd ? lineTaxBreakdown(original) : null;
+  const used = new Map(before);
   for (const l of sale.lines) {
-    if (lineSign(sale, l) > 0 || !l.originalLineId) continue;
-    if (originalSaleIdOf(sale, l) !== originalId) continue;
-    out.set(l.originalLineId, (out.get(l.originalLineId) ?? 0) + l.quantity);
+    if (lineSign(sale, l) > 0 || !l.originalLineId || originalSaleIdOf(sale, l) !== original.id) continue;
+    const ol = sold.get(l.originalLineId);
+    const prev = ol ? (used.get(ol.lineId) ?? 0) : 0;
+    const units = ol ? Math.min(l.quantity, ol.quantity - prev) : 0;
+    if (!breakdown || !ol || !linePointsCents(ol) || units <= 0) {
+      out.set(l.lineId, 0);
+      continue;
+    }
+    const full = refundForUnits(ol, breakdown.get(ol.lineId) ?? [], units, prev);
+    used.set(ol.lineId, prev + units);
+    out.set(l.lineId, full.totalCents > 0 ? mulDivRound(full.pointsDiscountCents, Math.min(Math.max(0, l.totalCents), full.totalCents), full.totalCents) : full.pointsDiscountCents);
   }
   return out;
 }
 
 /**
- * Points to give back when units of `original`'s items come back: `before` = units of each of its
- * lines returned earlier, `now` = units returned on this transaction. Cumulative, so returning
- * everything (in any number of trips) gives back exactly the points used. 0 when the original used
- * no points discount (older records paid with a points tender and refund through the refund shares).
- * They go back to the customer who used them (the original's customer).
+ * Points to give back for `nowCents` of `original`'s points discount coming back
+ * (returnedPointsShares), when `beforeCents` came back on its earlier returns. Cumulative, so
+ * returning everything at full refund, in any number of trips, gives back exactly the points used.
+ * They go back to the customer who used them (the original's customer). 0 when the original used no
+ * points discount (older records paid with a points tender refund through the refund shares).
  */
-export function pointsToGiveBack(
-  original: Pick<SaleRecord, 'kind' | 'lines' | 'pointsDiscount'>,
-  before: ReadonlyMap<string, number>,
-  now: ReadonlyMap<string, number>,
-): number {
+export function pointsToGiveBack(original: Pick<SaleRecord, 'pointsDiscount'>, beforeCents: Cents, nowCents: Cents): number {
   const pd = pointsDiscountOf(original);
-  if (!pd) return 0;
-  const after = new Map(before);
-  for (const [lineId, units] of now) after.set(lineId, (after.get(lineId) ?? 0) + units);
-  const b = Math.min(returnedPointsShareCents(original, before), pd.cents);
-  const a = Math.min(returnedPointsShareCents(original, after), pd.cents);
-  if (a <= b) return 0;
+  if (!pd || !(nowCents > 0)) return 0;
+  const b = Math.min(Math.max(0, beforeCents), pd.cents);
+  const a = Math.min(b + nowCents, pd.cents);
   return mulDivRound(pd.points, a, pd.cents) - mulDivRound(pd.points, b, pd.cents);
 }
