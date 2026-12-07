@@ -115,6 +115,9 @@ describe('which lines take a share, and how it is spread', () => {
     expect(takesPointsDiscount({ variantId: GIFT_CARD_VARIANT_ID })).toBe(false);
     expect(takesPointsDiscount({ variantId: 'x', giftCardCode: 'GC0000000001' })).toBe(false);
     expect(takesPointsDiscount({ variantId: ORDER_PAYMENT_VARIANT_ID })).toBe(false);
+    // The website's shipping and fee lines are charges, not items: points come off the items only.
+    expect(takesPointsDiscount({ variantId: 'shipping' })).toBe(false);
+    expect(takesPointsDiscount({ variantId: 'fee-gift-wrap' })).toBe(false);
     const p = priceCart(items, [TAX], null, { pointsDiscountCents: 333 });
     expect(p.lines.map((l) => l.pointsDiscountCents)).toEqual([196, 137, 0, 0]);
     expect(p.totals.pointsDiscountCents).toBe(333);
@@ -219,6 +222,12 @@ describe('the record check (verifySaleRecord)', () => {
     const s = sale(11, [top(), { lineId: 'g', variantId: GIFT_CARD_VARIANT_ID, quantity: 1, unitPriceCents: 2500, taxClassId: null, giftCardCode: 'GC0000000001' }], 500);
     const moved = { ...s, lines: s.lines.map((l) => (l.lineId === 'g' ? { ...l, pointsDiscountCents: 100, netCents: 2400, totalCents: 2400 } : { ...l, pointsDiscountCents: 400, netCents: 1600, totalCents: 1600 + l.taxCents })) };
     expect(verifyPointsDiscount(moved)).toContain("line g: a gift card can't take a points discount");
+    // A web order's shipping line gets no share either.
+    const shipped = sale(13, [top(), { lineId: 'ship', variantId: 'shipping', quantity: 1, unitPriceCents: 800, taxClassId: null }], 500);
+    expect(shipped.lines.find((l) => l.lineId === 'ship')!.pointsDiscountCents ?? 0).toBe(0);
+    expect(verifyPointsDiscount(shipped)).toEqual([]);
+    const onShipping = { ...shipped, lines: shipped.lines.map((l) => (l.lineId === 'ship' ? { ...l, pointsDiscountCents: 100, netCents: 700, totalCents: 700 } : { ...l, pointsDiscountCents: 400, netCents: 1600, totalCents: 1600 + l.taxCents })) };
+    expect(verifyPointsDiscount(onShipping)).toContain("line ship: shipping can't take a points discount");
     const both = { ...ok(), tenders: [{ ...ok().tenders[0]!, amountCents: ok().totalCents - 100 }, { id: 'p', type: 'points' as const, amountCents: 100, providerId: null, processorRef: null, authCode: null, cardBrand: null, last4: null, accountId: JANE, originalProcessorRef: null }] };
     expect(verifySaleRecord(both)).toContain('points were used as a discount and as a payment: use the discount only');
   });

@@ -17,7 +17,8 @@ import type { SaleRecord } from './schemas.js';
  * The rule, the same on the register, the website and the API:
  *  - Which lines take a share (`takesPointsDiscount`): the items sold on the transaction, taxable or
  *    tax-exempt, "no points" and "no discounts" items included. Never a gift card sale or reload,
- *    never a deposit or payment toward a layaway or special order.
+ *    never a deposit or payment toward a layaway or special order, never the website's shipping or
+ *    fee lines (points come off the items, as on the old website and like an order discount there).
  *  - How it is spread (`pointsDiscountShares`): in proportion to each line's amount after its own
  *    discount and the order discount, to the cent, by the largest remainder (ties go to the earlier
  *    line), the same `allocate` used for order discounts and tax. priceCart applies it after the
@@ -40,9 +41,26 @@ import type { SaleRecord } from './schemas.js';
  *    (returns.ts).
  */
 
-/** Can this line take a share of a points discount? Items only: not a gift card, not a deposit or payment toward an order. */
+/** The website's shipping line (woocommerce-integration.md §2). */
+export const WEB_SHIPPING_VARIANT_ID = 'shipping';
+/** The website's fee lines are `fee-<name>` (gift wrap, handling; woocommerce-integration.md §2). */
+export const WEB_FEE_VARIANT_PREFIX = 'fee-';
+
+/** A website shipping or fee line: a charge, not an item. */
+export function isWebChargeLine(line: { variantId: string }): boolean {
+  return line.variantId === WEB_SHIPPING_VARIANT_ID || line.variantId.startsWith(WEB_FEE_VARIANT_PREFIX);
+}
+
+/** Can this line take a share of a points discount? Items only: not a gift card, a deposit or payment toward an order, or the website's shipping or a fee. */
 export function takesPointsDiscount(line: { variantId: string; giftCardCode?: string | null }): boolean {
-  return line.variantId !== GIFT_CARD_VARIANT_ID && line.variantId !== ORDER_PAYMENT_VARIANT_ID && !line.giftCardCode;
+  return line.variantId !== GIFT_CARD_VARIANT_ID && line.variantId !== ORDER_PAYMENT_VARIANT_ID && !line.giftCardCode && !isWebChargeLine(line);
+}
+
+function notItemName(line: { variantId: string }): string {
+  if (line.variantId === ORDER_PAYMENT_VARIANT_ID) return 'a deposit';
+  if (line.variantId === WEB_SHIPPING_VARIANT_ID) return 'shipping';
+  if (isWebChargeLine(line)) return 'a fee';
+  return 'a gift card';
 }
 
 /** A line's points share in cents (0 on lines without one, and on records from before M-22). */
@@ -107,7 +125,7 @@ export function verifyPointsDiscount(sale: SaleRecord): string[] {
   for (const l of sale.lines) {
     const c = linePointsCents(l);
     if (c === 0) continue;
-    if (!takesPointsDiscount(l)) problems.push(`line ${l.lineId}: ${l.variantId === ORDER_PAYMENT_VARIANT_ID ? 'a deposit' : 'a gift card'} can't take a points discount`);
+    if (!takesPointsDiscount(l)) problems.push(`line ${l.lineId}: ${notItemName(l)} can't take a points discount`);
     if (lineSign(sale, l) > 0) soldShares += c;
   }
   const pd = sale.pointsDiscount ?? null;
