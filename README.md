@@ -19,6 +19,13 @@ Shared TypeScript code for the boutique POS system:
   returns from Erply receipts)
 - `open-price.ts`: items whose price the cashier enters at the sale (alterations, gift wrap, misc.)
 - `discount-reasons.ts`: the reason chips for manual discounts (Damaged, Price match, Staff, Loyalty, Other) and how a reason is stored (SELL-05)
+- `design-tokens.ts`: the one design system (U-01): colours, type scale, spacing, radii, focus ring,
+  touch sizes, motion and layers, with the contrast pairs they are tested against. The build writes
+  them as CSS custom properties to `dist/tokens.css`: `import '@boutique/shared/tokens.css'` (the
+  register sets `data-app="register"` on `<html>` for its larger sizes). How to use them:
+  `docs/agents/design-system.md` in the `pos` repo
+- `display-format.ts`: one way to show dates and times ("Dec 7, 2026", "2:05 PM",
+  "Dec 7, 2026, 2:05 PM") in the store's time zone; money is `formatUsd` ("$1,234.50")
 
 ## Use from another repo
 
