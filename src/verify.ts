@@ -3,6 +3,7 @@ import { CASH_ROUNDING_TENDER, cashRoundingProblems, foldCashRounding } from './
 import { lineSign, signedTotalCents } from './exchange.js';
 import { verifyGiftCards } from './giftcards.js';
 import { verifyOrderPayments } from './orders.js';
+import { linePointsCents, verifyPointsDiscount } from './points-discount.js';
 
 /**
  * Checks that a sale, return or exchange record adds up. The API runs this on every synced
@@ -27,8 +28,9 @@ export function verifySaleRecord(sale: SaleRecord): string[] {
     if (lineIds.has(l.lineId)) problems.push(`${tag}: duplicate lineId`);
     lineIds.add(l.lineId);
     if (l.grossCents !== l.unitPriceCents * l.quantity) problems.push(`${tag}: gross != unit price x quantity`);
-    if (l.lineDiscountCents + l.cartDiscountCents > l.grossCents) problems.push(`${tag}: discounts exceed gross`);
-    if (l.netCents !== l.grossCents - l.lineDiscountCents - l.cartDiscountCents) problems.push(`${tag}: net is wrong`);
+    const points = linePointsCents(l);
+    if (l.lineDiscountCents + l.cartDiscountCents + points > l.grossCents) problems.push(`${tag}: discounts exceed gross`);
+    if (l.netCents !== l.grossCents - l.lineDiscountCents - l.cartDiscountCents - points) problems.push(`${tag}: net is wrong`);
     if (l.totalCents !== l.netCents + l.taxCents) problems.push(`${tag}: total != net + tax`);
 
     const returned = lineSign(sale, l) < 0;
@@ -51,7 +53,7 @@ export function verifySaleRecord(sale: SaleRecord): string[] {
   const sum = <T>(xs: readonly T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0);
   const sgn = (l: SaleRecord['lines'][number]) => (sale.kind === 'exchange' ? lineSign(sale, l) : 1);
   const subtotal = sum(sale.lines, (l) => sgn(l) * l.grossCents);
-  const discounts = sum(sale.lines, (l) => sgn(l) * (l.lineDiscountCents + l.cartDiscountCents));
+  const discounts = sum(sale.lines, (l) => sgn(l) * (l.lineDiscountCents + l.cartDiscountCents + linePointsCents(l)));
   const lineTax = sum(sale.lines, (l) => sgn(l) * l.taxCents);
   const taxLines = sum(sale.taxes, (t) => t.taxCents);
 
@@ -120,6 +122,6 @@ export function verifySaleRecord(sale: SaleRecord): string[] {
     if (!sale.tenders.some((t) => t.type === 'cash')) problems.push('change due without a cash tender');
     else if (expected <= 0) problems.push('change due on a refund');
   }
-  problems.push(...verifyGiftCards(sale), ...verifyOrderPayments(sale));
+  problems.push(...verifyGiftCards(sale), ...verifyOrderPayments(sale), ...verifyPointsDiscount(sale));
   return problems;
 }

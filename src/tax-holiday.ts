@@ -119,9 +119,11 @@ export function priceCartWithHolidays<L extends CartLineInput>(
   lineInputs: readonly L[],
   taxRates: readonly TaxRate[],
   cartDiscount: Discount | null | undefined,
-  ctx: { holidays: readonly TaxHoliday[]; storeDay: string; categoryOf: (line: L) => string | null },
+  ctx: { holidays: readonly TaxHoliday[]; storeDay: string; categoryOf: (line: L) => string | null; pointsDiscountCents?: number | null },
 ): HolidayPricedCart {
-  const first = priceCart(lineInputs, taxRates, cartDiscount);
+  // A points discount (M-22) lowers the price like a store discount, so it counts toward the limit.
+  const options = { pointsDiscountCents: ctx.pointsDiscountCents ?? null };
+  const first = priceCart(lineInputs, taxRates, cartDiscount, options);
   const running = taxHolidaysOn(ctx.holidays, ctx.storeDay);
   const holidayByLine = new Map<string, string>();
   if (!running.length || !taxRates.length) return { priced: first, holidayByLine };
@@ -135,5 +137,5 @@ export function priceCartWithHolidays<L extends CartLineInput>(
     return { ...l, untaxedRateIds: h.taxRateIds.length ? h.taxRateIds : allRates };
   });
   if (!holidayByLine.size) return { priced: first, holidayByLine };
-  return { priced: priceCart(inputs, taxRates, cartDiscount), holidayByLine };
+  return { priced: priceCart(inputs, taxRates, cartDiscount, options), holidayByLine };
 }

@@ -257,6 +257,13 @@ export const SaleLineSchema = z.object({
   damaged: z.boolean().optional(),
   /** The sales tax holiday that took this line's tax off (tax-holiday.ts); missing = none. */
   taxHolidayId: id.nullable().optional(),
+  /**
+   * The line's share of the points discount (M-22, contract K1, points-discount.ts): loyalty points
+   * the customer used come off the items before tax, like a discount. net = gross - line discount -
+   * cart discount - this. Missing = 0 (records before M-22, gift cards, deposits). Returned lines
+   * carry the share of the units coming back; those points go back to the customer.
+   */
+  pointsDiscountCents: nonNegCents.optional(),
 });
 export type SaleLine = z.infer<typeof SaleLineSchema>;
 
@@ -345,8 +352,17 @@ export const SaleRecordSchema = z.object({
   couponCodes: z.array(z.string().max(16)).max(5).optional(),
   /** The register day/shift (cash office) this transaction belongs to. */
   shiftId: id.nullable().default(null),
-  /** Loyalty points the customer redeemed on this transaction (value is in discounts/tenders). */
+  /**
+   * Loyalty points the customer redeemed on this transaction: pointsDiscount.points when points were
+   * used as a discount (it must match), or the points of an older record's points tender.
+   */
   pointsRedeemed: z.int().min(0).default(0),
+  /**
+   * Points used as a discount (M-22, contract K1, points-discount.ts): how many points, and the cents
+   * they took off, spread over the sold items' pointsDiscountCents before tax. Missing or null = none.
+   * Records before M-22 (and imported sales) paid with a 'points' tender instead; those stay readable.
+   */
+  pointsDiscount: z.object({ points: z.int().min(1), cents: z.int().min(1).refine(Number.isSafeInteger, 'must be a safe integer') }).nullable().optional(),
   /**
    * Manager approvals the API needs to see on the record itself, e.g. `refund_tender_change`
    * when a refund goes to a different kind of tender than the items were paid with.

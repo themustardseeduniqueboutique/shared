@@ -4,6 +4,7 @@ import type { SaleLine, SaleRecord, SaleTender } from './schemas.js';
 import type { TenderType } from './tender.js';
 import { originalSaleIdOf, returnedLines, soldLines } from './exchange.js';
 import { foldCashRounding } from './cash-rounding.js';
+import { linePointsCents } from './points-discount.js';
 
 /**
  * Returns: what each returned unit refunds (by tax rate), and which payments a refund goes
@@ -138,6 +139,8 @@ export interface UnitsRefund {
   totalCents: Cents;
   lineDiscountCents: Cents;
   cartDiscountCents: Cents;
+  /** The units' share of the line's points discount (M-22): those points go back to the customer. */
+  pointsDiscountCents: Cents;
   /** Tax refunded per rate (every rate that applied to the line, even at 0). */
   taxes: LineTax[];
 }
@@ -159,13 +162,19 @@ export function refundForUnits(line: Line, breakdown: readonly LineTax[], qty: n
   const taxCents = breakdown.length ? sum(taxes, (t) => t.taxCents) : part(line.taxCents);
   const gross = line.unitPriceCents * qty;
   let lineDiscountCents = part(line.lineDiscountCents);
-  let cartDiscountCents = gross - lineDiscountCents - netCents;
+  let pointsDiscountCents = part(linePointsCents(line));
+  let cartDiscountCents = gross - lineDiscountCents - pointsDiscountCents - netCents;
   if (cartDiscountCents < 0) {
-    // Rounding pushed the line discount + net past gross by a cent; the money (net) stays exact.
-    lineDiscountCents = gross - netCents;
-    cartDiscountCents = 0;
+    // Rounding pushed the discounts + net past gross by a cent or two; the money (net) stays exact.
+    // The line discount gives way first, then the points share.
+    // (Net never exceeds the units' gross, so these two always cover it.)
+    const over = -cartDiscountCents;
+    const fromLine = Math.min(over, lineDiscountCents);
+    lineDiscountCents -= fromLine;
+    pointsDiscountCents -= Math.min(over - fromLine, pointsDiscountCents);
+    cartDiscountCents = gross - lineDiscountCents - pointsDiscountCents - netCents;
   }
-  return { netCents, taxCents, totalCents: netCents + taxCents, lineDiscountCents, cartDiscountCents, taxes };
+  return { netCents, taxCents, totalCents: netCents + taxCents, lineDiscountCents, cartDiscountCents, pointsDiscountCents, taxes };
 }
 
 export interface ReturnPick {
@@ -222,6 +231,8 @@ export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPic
       grossCents: ol.unitPriceCents * pick.quantity,
       lineDiscountCents: r.lineDiscountCents,
       cartDiscountCents: r.cartDiscountCents,
+      // Bought with points as a discount (M-22): the units' share comes back as points.
+      ...(r.pointsDiscountCents > 0 ? { pointsDiscountCents: r.pointsDiscountCents } : {}),
       netCents: r.netCents,
       taxCents: r.taxCents,
       totalCents: r.totalCents,
@@ -265,7 +276,7 @@ export function taxLinesFor(lines: readonly SaleLine[], rateInfo: ReadonlyMap<st
 function lineTotals(lines: readonly SaleLine[]) {
   return {
     subtotalCents: sum(lines, (l) => l.grossCents),
-    discountTotalCents: sum(lines, (l) => l.lineDiscountCents + l.cartDiscountCents),
+    discountTotalCents: sum(lines, (l) => l.lineDiscountCents + l.cartDiscountCents + linePointsCents(l)),
     taxTotalCents: sum(lines, (l) => l.taxCents),
     totalCents: sum(lines, (l) => l.totalCents),
   };

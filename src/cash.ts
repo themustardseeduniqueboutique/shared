@@ -404,7 +404,7 @@ export function summarizeShift(input: ShiftSummaryInput): ZReport {
       else sold = true;
       t.itemCount += l.quantity;
       t.subtotalCents += l.grossCents;
-      t.discountCents += l.lineDiscountCents + l.cartDiscountCents;
+      t.discountCents += l.lineDiscountCents + l.cartDiscountCents + (l.pointsDiscountCents ?? 0);
       t.taxCents += l.taxCents;
       t.totalCents += l.totalCents;
     }

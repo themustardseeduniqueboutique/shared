@@ -72,6 +72,11 @@ export interface ReceiptPointsInput {
   originals: ReadonlyMap<string, OriginalPoints | null | undefined>;
   /** This register's returns from the same receipts that the API hasn't booked yet (they sync first). */
   unsentReturns: readonly ReturnSale[];
+  /**
+   * Points a return gives back because the items were bought with a points discount (M-22,
+   * `pointsToGiveBack`), to the customer who used them. Missing = none.
+   */
+  pointsBack?: readonly { customerId: string; points: number }[];
 }
 
 export interface ReceiptPoints {
@@ -79,9 +84,9 @@ export interface ReceiptPoints {
   earned: number;
   /** Taken back for the items returned. */
   takenBack: number;
-  /** Spent paying with points. */
+  /** Spent: used as a points discount, or (older records) paying with points. */
   redeemed: number;
-  /** Given back as points (a refund to points). */
+  /** Given back as points (a refund to points, or the points discount of items returned). */
   refunded: number;
   /** earned - takenBack: what the receipt prints (negative = "Points taken back"). */
   net: number;
@@ -132,6 +137,10 @@ export function receiptPoints(input: ReceiptPointsInput): ReceiptPoints | null {
     if (t.amountCents > 0) redeemed += pts;
     else refunded += pts;
   }
+  // Points used as a discount (M-22) come from the customer on the sale; a return gives back the
+  // points discount of the items coming back, to whoever used them.
+  if (sale.pointsDiscount && sale.pointsDiscount.points > 0) redeemed += sale.pointsDiscount.points;
+  for (const b of input.pointsBack ?? []) if (b.points > 0 && mine.has(b.customerId)) refunded += b.points;
   const net = earned - takenBack;
   return { earned, takenBack, redeemed, refunded, net, balanceChange: net - redeemed + refunded };
 }

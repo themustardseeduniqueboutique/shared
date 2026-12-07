@@ -28,9 +28,12 @@ import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
  *  - Points reversed: returned lines take back the points their original sale earned, in
  *    proportion to the amount returned (`pointsToReverse`); returning everything takes back
  *    exactly what was earned.
- *  - Points redeemed: tender `points` with accountId = customer id and amount = the value in
- *    cents. Points used = `sale.pointsRedeemed` when set, otherwise
- *    `pointsForValue(amount)`. A negative points tender gives points back (refund).
+ *  - Points redeemed (M-22, points-discount.ts): points are a DISCOUNT on the items, taken off
+ *    before tax: `pointsDiscount { points, cents }` on the record (the sale's customer's points),
+ *    each item's share in `pointsDiscountCents`. Returning those items gives their share of the
+ *    points back (`pointsToGiveBack`). Older records paid with tender `points` (accountId =
+ *    customer id, amount = the value in cents; points used = `sale.pointsRedeemed` when set,
+ *    otherwise `pointsForValue(amount)`); a negative points tender gives points back (refund).
  *  - Manual adjustments (manager, reason required) and merges, from the back office.
  */
 

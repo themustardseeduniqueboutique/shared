@@ -104,7 +104,8 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           'Cash: type what the customer gave you in Cash received (blank = the exact amount), then Cash (F2). The change shows on screen.',
           'Card: tap Card (F4) and let the customer follow the card terminal.',
-          'Gift card, store credit or points: tap that button under Cash and Card.',
+          'Gift card or store credit: tap that button under Cash and Card.',
+          'Points: tap Points under Cash and Card and choose how much. They come off the price before tax, so the total drops; Remove takes them off again.',
           'Paying two ways: take the first payment for part of the amount, then the rest the other way.',
         ],
       },
@@ -272,7 +273,16 @@ export const REGISTER_HELP: HelpTopic[] = [
           'If it says Already a customer?, use that record instead of making a second one.',
         ],
       },
-      { id: 'credit', title: 'Pay with points or store credit', steps: ['With the customer on the sale, tap Points or Store credit at payment.', 'The receipt shows the points earned and what is left.'] },
+      {
+        id: 'credit',
+        title: 'Use points or store credit',
+        steps: [
+          'With the customer on the sale, tap Points or Store credit at payment.',
+          'Points take money off the items before tax (a points discount); store credit pays like cash.',
+          'Items bought with points give their points back when they are returned.',
+          'The receipt shows the points used, the points earned and the balance.',
+        ],
+      },
       { id: 'change', title: 'Change or remove the customer', steps: ["Remove (next to the customer's name) takes them off the sale.", 'Details shows their purchases and notes, with Change customer.'] },
     ],
     manager: ['Merging two records of the same person (Merge duplicate…).'],
