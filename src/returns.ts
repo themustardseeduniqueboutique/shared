@@ -432,35 +432,46 @@ export function refundShares(receipts: readonly ReturnedFromReceipt[], noReceipt
     groups.set(key, g);
   };
   for (const r of receipts) {
-    const now = r.returnedNowCents;
-    if (now <= 0) continue;
-    const value = sum(r.funding, (p) => p.amountCents);
-    const before = Math.min(value, Math.max(0, r.returnedBeforeCents));
-    const after = Math.min(value, before + now);
-    // More back than the receipt's items were worth can't be traced to its payments.
-    add(null, r.funding[0]?.saleId ?? null, now - (after - before));
-    if (after === before || value <= 0) continue;
-    const parts = r.funding.map((p) => ({ p, cents: mulDivRound(p.amountCents, after, value) - mulDivRound(p.amountCents, before, value) }));
-    // Each part is rounded on its own, so the parts can miss the total by a cent or two. A missing
-    // cent goes to a points/store credit/gift card part first (value that must not leave as
-    // money); an extra cent comes off cash first, then card. So rounding never pays out more
-    // cash or card than the payments allow (the API checks this).
-    let diff = after - before - sum(parts, (x) => x.cents);
-    const rank = (x: (typeof parts)[number]) => {
-      const t = shareKeyFor(x.p.tender).type;
-      const order: ShareType[] = diff > 0 ? ['points', 'store_credit', 'gift_card', 'cash', 'card'] : ['cash', 'card'];
-      const i = order.indexOf(t);
-      return i < 0 ? order.length : i;
-    };
-    const order = [...parts].sort((a, b) => rank(a) - rank(b) || b.cents - a.cents);
-    for (const x of order) {
-      if (diff === 0) break;
-      const step = diff > 0 ? diff : -Math.min(-diff, x.cents);
-      x.cents += step;
-      diff -= step;
-    }
-    for (const x of parts) add(x.p.tender, x.p.saleId, x.cents);
+    for (const x of refundPartsOf(r)) add(x.part?.tender ?? null, x.part ? x.part.saleId : (r.funding[0]?.saleId ?? null), x.cents);
   }
   add(null, null, noReceiptCents);
   return [...groups.values()];
+}
+
+/**
+ * One receipt's part of `refundShares`, payment by payment: what comes back now from `r` for each
+ * part of its funding (its cumulative share, rounding settled the same way), plus `part: null` for
+ * value that can't be traced to its payments (more back than the receipt's items were worth).
+ * The API uses it to tell the planned points share of a refund from money given back as points.
+ */
+export function refundPartsOf(r: ReturnedFromReceipt): { part: FundingPart | null; cents: Cents }[] {
+  const now = r.returnedNowCents;
+  if (now <= 0) return [];
+  const value = sum(r.funding, (p) => p.amountCents);
+  const before = Math.min(value, Math.max(0, r.returnedBeforeCents));
+  const after = Math.min(value, before + now);
+  // More back than the receipt's items were worth can't be traced to its payments.
+  const out: { part: FundingPart | null; cents: Cents }[] = [{ part: null, cents: now - (after - before) }];
+  if (after === before || value <= 0) return out.filter((x) => x.cents > 0);
+  const parts = r.funding.map((p) => ({ p, cents: mulDivRound(p.amountCents, after, value) - mulDivRound(p.amountCents, before, value) }));
+  // Each part is rounded on its own, so the parts can miss the total by a cent or two. A missing
+  // cent goes to a points/store credit/gift card part first (value that must not leave as
+  // money); an extra cent comes off cash first, then card. So rounding never pays out more
+  // cash or card than the payments allow (the API checks this).
+  let diff = after - before - sum(parts, (x) => x.cents);
+  const rank = (x: (typeof parts)[number]) => {
+    const t = shareKeyFor(x.p.tender).type;
+    const order: ShareType[] = diff > 0 ? ['points', 'store_credit', 'gift_card', 'cash', 'card'] : ['cash', 'card'];
+    const i = order.indexOf(t);
+    return i < 0 ? order.length : i;
+  };
+  const order = [...parts].sort((a, b) => rank(a) - rank(b) || b.cents - a.cents);
+  for (const x of order) {
+    if (diff === 0) break;
+    const step = diff > 0 ? diff : -Math.min(-diff, x.cents);
+    x.cents += step;
+    diff -= step;
+  }
+  for (const x of parts) out.push({ part: x.p, cents: x.cents });
+  return out.filter((x) => x.cents > 0);
 }

@@ -4,7 +4,7 @@ import { SaleRecordSchema, type SaleRecord } from '../src/schemas.js';
 import { verifySaleRecord } from '../src/verify.js';
 import { combineTotals } from '../src/exchange.js';
 import { buildReceipt, receiptToText } from '../src/receipt.js';
-import { fundingOf, lineTaxBreakdown, quoteReturnLines, refundForUnits, refundShares, type FundingPart } from '../src/returns.js';
+import { fundingOf, lineTaxBreakdown, quoteReturnLines, refundForUnits, refundPartsOf, refundShares, type FundingPart, type ReturnedFromReceipt } from '../src/returns.js';
 
 // Two rates on clothing, one of them (a "clothing" rate) not on accessories.
 const STATE: TaxRate = { id: 'state', name: 'State', ratePpm: 45_000, taxClassIds: ['clothing', 'accessory'] };
@@ -247,6 +247,39 @@ describe('where a refund goes', () => {
     ]);
     // Without the original, the carried part can't be traced.
     expect(fundingOf(x, () => null).find((p) => p.tender === null)?.amountCents).toBe(5000);
+  });
+
+  it("refundPartsOf is refundShares one payment at a time: same cents, rounding settled the same way (the API's points-back trace)", () => {
+    const pay = (t: object, saleId = ID(1)) => {
+      const tender = SaleRecordSchema.shape.tenders.element.parse(t);
+      return { saleId, tender, amountCents: tender.amountCents };
+    };
+    // 400 random receipts and trips: grouped by key, the parts are exactly refundShares' shares.
+    let seed = 0x5eed82;
+    const rnd = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return seed % n;
+    };
+    for (let i = 0; i < 400; i++) {
+      const funding: FundingPart[] = [pay(points(1 + rnd(3000), 'c1')), pay(cash(1 + rnd(5000))), pay(card(1 + rnd(5000), 'REF-9')), pay(points(1 + rnd(900), 'c2'), ID(2))];
+      const value = funding.reduce((a, p) => a + p.amountCents, 0);
+      const r: ReturnedFromReceipt = { funding, returnedBeforeCents: rnd(value), returnedNowCents: 1 + rnd(value) };
+      const grouped = new Map<string, number>();
+      for (const x of refundPartsOf(r)) {
+        const key = x.part?.tender?.type === 'points' ? `points:${x.part.tender.accountId}` : (x.part?.tender?.type ?? 'other');
+        const k = key === 'card' ? 'card:REF-9' : key;
+        grouped.set(k, (grouped.get(k) ?? 0) + x.cents);
+      }
+      expect(Object.fromEntries(grouped)).toEqual(Object.fromEntries(refundShares([r]).map((sh) => [sh.key, sh.amountCents])));
+    }
+    // More back than the receipt was worth: the extra is the untraced part.
+    const f: FundingPart[] = [pay(points(500, 'c1')), pay(cash(1500))];
+    expect(refundPartsOf({ funding: f, returnedBeforeCents: 1500, returnedNowCents: 800 }).map((x) => [x.part?.tender?.type ?? null, x.cents])).toEqual([
+      [null, 300],
+      ['points', 125],
+      ['cash', 375],
+    ]);
+    expect(refundPartsOf({ funding: f, returnedBeforeCents: 0, returnedNowCents: 0 })).toEqual([]);
   });
 
   it('no-receipt returns and untraceable value go to the "other" share', () => {
