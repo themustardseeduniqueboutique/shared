@@ -71,6 +71,8 @@ describe('weight display', () => {
     expect(formatWeight(907)).toBe('2 lb');
     expect(formatWeight(452)).toBe('15.9 oz');
     expect(formatWeight(453)).toBe('1 lb'); // 15.98 oz rounds to a pound
+    expect(formatWeight(1)).toBe('under 0.1 oz'); // QC Q80: not "0 oz"
+    expect(formatWeight(2)).toBe('0.1 oz');
   });
 
   it('an input box value reads back to the same grams, for every weight', () => {
@@ -122,6 +124,26 @@ describe('lengths and sizes', () => {
     expect(parseDimensions('10 x 8').ok).toBe(false);
     expect(parseDimensions('10 x 8 x big').ok).toBe(false);
     expect(parseDimensions('10 x 0 x 4').ok).toBe(false);
+  });
+
+  it('reads a unit written once after the last side, with a dot or comma after it (QC Q80)', () => {
+    const cm = { ok: true, value: { lengthMm: 250, widthMm: 200, heightMm: 100 } };
+    expect(parseDimensions('25 x 20 x 10 cm.')).toEqual(cm);
+    expect(parseDimensions('25 x 20 x 10 cm,')).toEqual(cm);
+    expect(parseDimensions('25 x 20 x 10 centimeters.')).toEqual(cm);
+    expect(parseDimensions('10 x 8 x 4 in.')).toEqual({ ok: true, value: { lengthMm: 254, widthMm: 203, heightMm: 102 } });
+    expect(parseDimensions('10" x 8" x 4"')).toEqual({ ok: true, value: { lengthMm: 254, widthMm: 203, heightMm: 102 } });
+    expect(parseDimensions('10 x 8 x 4', 'cm')).toEqual({ ok: true, value: { lengthMm: 100, widthMm: 80, heightMm: 40 } });
+  });
+
+  it('never reads the sides of a size in different units unless each names its own', () => {
+    const mixed = parseDimensions('25 cm x 20 x 10');
+    expect(mixed.ok).toBe(false);
+    expect(!mixed.ok && mixed.message).toBe('Give all three sides in one unit, like 10 x 8 x 4 (inches) or 25 x 20 x 10 cm.');
+    expect(parseDimensions('10 x 8 cm x 4 in').ok).toBe(false);
+    expect(parseDimensions('25cm x 20cm x 4in')).toEqual({ ok: true, value: { lengthMm: 250, widthMm: 200, heightMm: 102 } });
+    expect(parseDimensions('10 in x 8 x 4')).toEqual({ ok: true, value: { lengthMm: 254, widthMm: 203, heightMm: 102 } });
+    expect(parseDimensions('10 x 8 x 4 bananas').ok).toBe(false);
   });
 
   it('shows sizes and reads input boxes back exactly', () => {
