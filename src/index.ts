@@ -43,3 +43,4 @@ export * from './design-tokens.js';
 export * from './display-format.js';
 export * from './design-check.js';
 export * from './website-catalog.js';
+export * from './sale-search.js';

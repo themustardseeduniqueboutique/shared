@@ -150,6 +150,16 @@ export const REGISTER_HELP: HelpTopic[] = [
         ],
       },
       {
+        id: 'find-sale',
+        title: 'Find a sale without the receipt',
+        steps: [
+          'Tap Return items (F3), then Find a sale.',
+          "Type what you know: the card's last 4 digits (and its brand), the customer's name or phone, the dates or the amount. One is enough.",
+          "Tap Search. Sales from every register and from Erply's history show, newest first, with the time, register, customer, cards and items.",
+          'Tap the right sale: it opens like a scanned receipt. Nothing matches? Use No receipt (manager).',
+        ],
+      },
+      {
         id: 'refund',
         title: 'Give the money back',
         steps: [
