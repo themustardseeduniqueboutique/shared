@@ -161,14 +161,88 @@ export const CategorySchema = z.object({
   active: z.boolean(),
   /** Products in this category (any status). */
   productCount: z.int().min(0),
+  /** The category this one sits under; null or absent = a top-level category (Erply's group tree, G-20). */
+  parentId: id.nullable().optional(),
 });
 export type Category = z.infer<typeof CategorySchema>;
 
 export const CategoryInputSchema = z.object({
   name: z.string().trim().min(1).max(100),
   active: z.boolean().default(true),
+  /** null = top level; absent = unchanged (on an edit) or top level (when created). */
+  parentId: id.nullable().optional(),
 });
 export type CategoryInput = z.infer<typeof CategoryInputSchema>;
+
+// ---------- The category tree (G-20) ----------
+
+/** How deep the tree may go (1 = top level). */
+export const CATEGORY_MAX_DEPTH = 6;
+/** Between the names of a category's path: "Clothing › Dresses". */
+export const CATEGORY_PATH_SEPARATOR = ' › ';
+
+/** Where a category sits: its top-level category, the names from the top down to it, and its depth (1 = top level). */
+export interface CategoryPlace {
+  topId: string;
+  names: string[];
+  depth: number;
+}
+
+type TreeNode = { id: string; name: string; parentId?: string | null };
+
+/**
+ * Where each category sits, following parentId up to the top. A parent that isn't in the list, or a
+ * loop (the api refuses one, so it can only come from bad data), ends the walk there.
+ */
+export function categoryPlaces(categories: readonly TreeNode[]): Map<string, CategoryPlace> {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const out = new Map<string, CategoryPlace>();
+  for (const c of categories) {
+    const chain: TreeNode[] = [c];
+    const seen = new Set([c.id]);
+    let cur = c;
+    while (cur.parentId && byId.has(cur.parentId) && !seen.has(cur.parentId)) {
+      cur = byId.get(cur.parentId)!;
+      seen.add(cur.id);
+      chain.push(cur);
+    }
+    chain.reverse();
+    out.set(c.id, { topId: chain[0]!.id, names: chain.map((x) => x.name), depth: chain.length });
+  }
+  return out;
+}
+
+/** The categories under `id` (its children, their children, ...), not `id` itself. */
+export function categoryDescendants(categories: readonly TreeNode[], id: string): Set<string> {
+  const children = new Map<string, string[]>();
+  for (const c of categories) if (c.parentId) children.set(c.parentId, [...(children.get(c.parentId) ?? []), c.id]);
+  const out = new Set<string>();
+  const stack = [...(children.get(id) ?? [])];
+  while (stack.length) {
+    const next = stack.pop()!;
+    if (next === id || out.has(next)) continue;
+    out.add(next);
+    stack.push(...(children.get(next) ?? []));
+  }
+  return out;
+}
+
+/**
+ * Why `id` can't sit under `parentId`, or null when it can: not under itself or one of its own
+ * sub-categories (a loop), and the tree no deeper than CATEGORY_MAX_DEPTH.
+ */
+export function categoryParentProblem(categories: readonly TreeNode[], id: string, parentId: string): string | null {
+  if (parentId === id) return 'A category can’t sit under itself.';
+  const under = categoryDescendants(categories, id);
+  if (under.has(parentId)) return 'A category can’t sit under one of its own sub-categories.';
+  const places = categoryPlaces(categories);
+  const parentDepth = places.get(parentId)?.depth ?? 1;
+  // How many levels this category's own branch takes, counted from it (1 = no sub-categories).
+  const myDepth = places.get(id)?.depth ?? 1;
+  const branch = Math.max(1, ...[...under].map((d) => (places.get(d)?.depth ?? myDepth) - myDepth + 1));
+  if (parentDepth + branch > CATEGORY_MAX_DEPTH) return `Categories go at most ${CATEGORY_MAX_DEPTH} levels deep.`;
+  return null;
+}
 
 /** Brands (labels such as "Ruby Rd."): promotions can target a brand, and reports group by it. */
 export const BrandSchema = z.object({
@@ -511,6 +585,8 @@ export interface InventoryValueReport {
   /** In-stock items with no cost entered (their value at cost counts as 0). */
   itemsMissingCost: number;
   byCategory: { categoryId: string | null; name: string; units: number; costCents: number; retailCents: number }[];
+  /** The same added up under each top-level category (a sub-category counts in the category it sits under; G-20). */
+  byTopCategory?: { categoryId: string | null; name: string; units: number; costCents: number; retailCents: number }[];
 }
 
 export interface DeadStockRow {
@@ -608,6 +684,8 @@ export interface MarginReport {
     estimatedCostLines: number;
   };
   byCategory: MarginRow[];
+  /** The same added up under each top-level category (G-20). */
+  byTopCategory?: MarginRow[];
   byBrand: MarginRow[];
   byVendor: MarginRow[];
   /** The best sellers by net sales (the CSV lists every item). */
