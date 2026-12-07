@@ -247,6 +247,18 @@ describe('the record check (verifySaleRecord)', () => {
     });
     expect(verifySaleRecord(exchange)).toEqual(["a points discount can't be used when money goes back to the customer (points never come back as money)"]);
   });
+
+  it('refuses money paid back on the same transaction (a deposit worth more than the discounted total); cash rounding is not money back', () => {
+    const msg = "a points discount can't be used when money goes back to the customer (points never come back as money)";
+    // Paid $5 more than the total (a deposit worth more than the discounted total) and $5 given back
+    // in cash. (A sale refuses any negative payment anyway; an exchange may have one.)
+    const over = sale(14, [top()], 500, { tenders: (t) => [{ id: 'dep', type: 'card', amountCents: t + 500, providerId: 'p', processorRef: 'x' }, { id: 'cash-back', type: 'cash', amountCents: -500 }] });
+    expect(verifyPointsDiscount(over)).toEqual([msg]);
+    expect(verifySaleRecord(over)).toContain(msg);
+    // Cash rounded up to the nickel: the rounding tender is negative but folds into the cash.
+    const rounded = sale(15, [top()], 500, { tenders: (t) => [{ id: 'cash', type: 'cash', amountCents: t + 3 }, { id: 'round', type: 'cash_rounding', amountCents: -3 }] });
+    expect(verifyPointsDiscount(rounded)).toEqual([]);
+  });
 });
 
 describe('returns give the points share back', () => {

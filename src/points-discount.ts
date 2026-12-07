@@ -2,6 +2,7 @@ import { allocate, mulDivRound, type Cents } from './money.js';
 import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
 import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 import { lineSign, originalSaleIdOf, signedTotalCents, soldLines } from './exchange.js';
+import { foldCashRounding } from './cash-rounding.js';
 import type { SaleLine, SaleRecord } from './schemas.js';
 
 /**
@@ -22,9 +23,10 @@ import type { SaleLine, SaleRecord } from './schemas.js';
  *  - What the record says: `pointsDiscount { points, cents }`, `pointsRedeemed` = the same points,
  *    and each sold line's share in `pointsDiscountCents` (net = gross - line discount - order
  *    discount - points share). discountTotalCents includes the shares. There is no 'points' tender.
- *  - Points never turn into money. The discount can't be used on a transaction that gives money
- *    back (an exchange that refunds), and at the register it can't take the total below what is
- *    already paid, e.g. a layaway's deposit at pickup (`maxPointsDiscountCents`).
+ *  - Points never turn into money. The discount can't be used on a transaction that pays money
+ *    back (no negative payment: an exchange that refunds, or a pickup whose deposit is more than
+ *    the discounted total), and at the register it can't take the total below what is already
+ *    paid, e.g. a layaway's deposit at pickup (`maxPointsDiscountCents`).
  *  - Returns: a returned unit gives back its share of the points to the customer who used them
  *    (`pointsToGiveBack`, cumulative like refundForUnits, so returning everything gives back exactly
  *    the points used). The money refunded is the items' net and tax, which already leave the points
@@ -92,7 +94,8 @@ export function pointsDiscountOf(sale: Pick<SaleRecord, 'pointsDiscount'>): { po
 /**
  * Checks a record's points discount (part of verifySaleRecord): shares only on items, the sold
  * items' shares add up to `pointsDiscount.cents`, the same points in `pointsRedeemed`, a customer
- * to take them from, no points tender as well, and no money going back to the customer.
+ * to take them from, no points tender as well, and no money paid back to the customer (no
+ * negative payment, cash rounding folded into its cash).
  */
 export function verifyPointsDiscount(sale: SaleRecord): string[] {
   const problems: string[] = [];
@@ -112,7 +115,10 @@ export function verifyPointsDiscount(sale: SaleRecord): string[] {
   if (sale.pointsRedeemed !== pd.points) problems.push(`pointsRedeemed (${sale.pointsRedeemed}) != pointsDiscount.points (${pd.points})`);
   if (!sale.customerId) problems.push('a points discount needs the customer whose points were used');
   if (sale.tenders.some((t) => t.type === 'points' && t.amountCents > 0)) problems.push('points were used as a discount and as a payment: use the discount only');
-  if (signedTotalCents(sale) < 0) problems.push("a points discount can't be used when money goes back to the customer (points never come back as money)");
+  // Money back on the same transaction (an exchange that refunds, or a pickup whose deposit is more
+  // than the discounted total) would turn the points into money. Old-style points refunds don't count.
+  const moneyBack = foldCashRounding(sale.tenders).some((t) => t.amountCents < 0 && t.type !== 'points');
+  if (signedTotalCents(sale) < 0 || moneyBack) problems.push("a points discount can't be used when money goes back to the customer (points never come back as money)");
   return problems;
 }
 
