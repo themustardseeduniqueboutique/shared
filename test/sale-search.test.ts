@@ -12,7 +12,7 @@ import {
   saleSearchProblem,
 } from '../src/index.js';
 
-/** X-01: "Find a sale" without the receipt (card last 4 and brand, customer, dates, amount). */
+/** X-01: "Find a sale" without the receipt (card last 4 and brand, customer, dates, amount, part of the number). */
 describe('Find a sale (X-01)', () => {
   it('one key per brand, whatever the terminal, the other machine or Erply called it', () => {
     expect(cardBrandKey('VISA')).toBe('visa');
@@ -48,7 +48,7 @@ describe('Find a sale (X-01)', () => {
   });
 
   it('says in plain words what stops a search', () => {
-    expect(saleSearchProblem({})).toBe("Type at least one: the card's last 4 digits, the customer, a date or the amount.");
+    expect(saleSearchProblem({})).toBe("Type at least one: the card's last 4 digits, the customer, a date, the amount or part of the receipt number.");
     expect(saleSearchProblem({ cardBrand: 'Visa' })).toBe("Type the card's last 4 digits too: the brand only narrows them down.");
     expect(saleSearchProblem({ from: '2026-12-08', to: '2026-12-01' })).toBe('The "From" date is after the "To" date.');
     expect(saleSearchProblem({ last4: '4242' })).toBeNull();
@@ -56,6 +56,7 @@ describe('Find a sale (X-01)', () => {
     expect(saleSearchProblem({ amountCents: 3208 })).toBeNull();
     expect(saleSearchProblem({ from: '2026-12-01' })).toBeNull();
     expect(saleSearchProblem({ to: '2026-12-01' })).toBeNull();
+    expect(saleSearchProblem({ receiptNumber: '0123' })).toBeNull();
   });
 
   it('the request: one detail is enough, the same rules as the register, the newest 25 by default', () => {
@@ -70,6 +71,10 @@ describe('Find a sale (X-01)', () => {
     expect(SaleSearchSchema.safeParse({ amountCents: 0 }).success).toBe(false);
     expect(SaleSearchSchema.safeParse({ amountCents: 12.5 }).success).toBe(false);
     expect(SaleSearchSchema.safeParse({ last4: '4242', limit: 51 }).success).toBe(false);
+    // Part of a receipt number, trimmed as the back office's "Find a receipt" trims it; blank is no detail.
+    expect(SaleSearchSchema.parse({ receiptNumber: ' R1-0001 ' }).receiptNumber).toBe('R1-0001');
+    expect(SaleSearchSchema.safeParse({ receiptNumber: '   ' }).success).toBe(false);
+    expect(SaleSearchSchema.safeParse({ receiptNumber: 'x'.repeat(65) }).success).toBe(false);
   });
 
   it('the answer: each sale with where it came from, its cards and items', () => {
@@ -95,6 +100,7 @@ describe('Find a sale (X-01)', () => {
     expect(task.title).toBe('Find a sale without the receipt');
     expect(task.steps.join(' ')).toContain('Find a sale');
     expect(task.steps.join(' ')).toContain("last 4 digits");
+    expect(task.steps.join(' ')).toContain('part of the receipt number');
     expect(checkHelp(REGISTER_HELP)).toEqual([]);
   });
 });

@@ -3,8 +3,8 @@ import { z } from 'zod';
 /**
  * "Find a sale" (X-01, the owner's pain point #2): at Return items, a register finds a sale
  * without its receipt, on every register (the website's orders included) and in Erply's sales
- * history, by the card's last 4 digits (and its brand), the customer, the dates or the amount.
- * Any one of them is enough; a result opens the normal return screen.
+ * history, by the card's last 4 digits (and its brand), the customer, the dates, the amount or part
+ * of the receipt number. Any one of them is enough; a result opens the normal return screen.
  *
  * Contract between the register and the api: POST /v1/register/sales/search takes a SaleSearch
  * and answers a SaleSearchResult.
@@ -63,19 +63,22 @@ export interface SaleSearchInput {
   from?: string | undefined;
   to?: string | undefined;
   amountCents?: number | undefined;
+  receiptNumber?: string | undefined;
 }
 
 /** What stops a search, in plain words (null: it can run). The register and the api ask the same. */
 export function saleSearchProblem(q: SaleSearchInput): string | null {
   if (q.cardBrand && !q.last4) return "Type the card's last 4 digits too: the brand only narrows them down.";
-  if (!q.last4 && !q.customer && !q.amountCents && !q.from && !q.to) return "Type at least one: the card's last 4 digits, the customer, a date or the amount.";
+  if (!q.last4 && !q.customer && !q.amountCents && !q.from && !q.to && !q.receiptNumber) {
+    return "Type at least one: the card's last 4 digits, the customer, a date, the amount or part of the receipt number.";
+  }
   if (q.from && q.to && q.from > q.to) return 'The "From" date is after the "To" date.';
   return null;
 }
 
 export const SaleSearchSchema = z
   .object({
-    /** The card's last 4 digits (card payments only: a refund to the card doesn't count). */
+    /** The card's last 4 digits: a card payment, or money back to that card on an exchange. */
     last4: z.string().regex(/^\d{4}$/, "the card's last 4 digits: 4 numbers").optional(),
     /** Narrows last4 to that brand (any spelling). */
     cardBrand: z.string().trim().min(1).max(40).optional(),
@@ -86,6 +89,12 @@ export const SaleSearchSchema = z
     to: storeDay.optional(),
     /** The sale's total, or what one of its payments was (a card statement shows the card's part). */
     amountCents: z.int().min(1).max(100_000_000).optional(),
+    /**
+     * Part of a receipt number, as typed (% and _ are plain characters there); a whole sale id
+     * finds that sale. The back office's "Find a receipt" (U-05) reads the text the same way, so
+     * both find the same receipts.
+     */
+    receiptNumber: z.string().trim().min(1).max(64).optional(),
     limit: z.int().min(1).max(50).default(SALE_SEARCH_LIMIT),
   })
   .superRefine((q, ctx) => {
@@ -104,7 +113,7 @@ export const FoundSaleSchema = z.object({
   registerName: z.string().nullable(),
   customerName: z.string().nullable(),
   totalCents: z.int(),
-  /** Its card payments (brand and last 4 when known). */
+  /** Its card payments (brand and last 4 when known); money back to a card on an exchange is negative. */
   cards: z.array(z.object({ cardBrand: z.string().nullable(), last4: z.string().nullable(), amountCents: z.int() })).max(20),
   /** The first items sold on it, and how many units in all. */
   items: z.array(z.string()).max(3),
