@@ -106,7 +106,7 @@ describe('lengths and sizes', () => {
     expect(mm('10 in.')).toBe(254);
     expect(mm('25 cm')).toBe(250);
     expect(mm('254 mm')).toBe(254);
-    expect(parseLength('').ok && parseLength('').value).toBeNull();
+    expect(parseLength('')).toEqual({ ok: true, value: null });
     expect(parseLength('ten').ok).toBe(false);
     expect(parseLength('10 x 8').ok).toBe(false);
     expect(parseLength('500 in').ok).toBe(false);
