@@ -6,6 +6,7 @@ import type { SaleRecord } from './schemas.js';
 import { returnedLines, soldLines } from './exchange.js';
 import { IMAGE_DATA_URL_PATTERN, MAX_IMAGE_DATA_URL_CHARS } from './receipt-image.js';
 import { isVoidRecord } from './voids.js';
+import { linePointsCents } from './points-discount.js';
 import { formatCouponCode, normalizeCouponCode } from './coupons.js';
 
 /**
@@ -224,6 +225,7 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'items.count', description: 'Number of items' },
   { key: 'totals.subtotal', description: 'Subtotal before discounts' },
   { key: 'totals.discounts', description: 'Total discounts' },
+  { key: 'totals.pointsDiscount', description: 'Points discount (loyalty points used)' },
   { key: 'totals.tax', description: 'Total tax' },
   { key: 'totals.total', description: 'Total' },
   { key: 'change', description: 'Cash change given' },
@@ -378,9 +380,14 @@ export function layoutTable(rows: string[][], columns: { width: number; align: A
   return rows.map((r) => columns.map((c, i) => padCell(r[i] ?? '', widths[i]!, c.align)).join(' ').trimEnd());
 }
 
+/** Points discount on the receipt (M-22): on today's items, or on a return the items coming back. */
+function pointsDiscountShown(sale: SaleRecord): number {
+  return (sale.kind === 'exchange' ? soldLines(sale) : sale.lines).reduce((a, l) => a + linePointsCents(l), 0);
+}
+
 /** Discounts on the items sold (what the customer saved today) and on the items returned. */
 function discountSplit(sale: SaleRecord): { sold: number; returned: number } {
-  const d = (ls: SaleRecord['lines']) => ls.reduce((a, l) => a + l.lineDiscountCents + l.cartDiscountCents, 0);
+  const d = (ls: SaleRecord['lines']) => ls.reduce((a, l) => a + l.lineDiscountCents + l.cartDiscountCents + linePointsCents(l), 0);
   return { sold: d(soldLines(sale)), returned: d(returnedLines(sale)) };
 }
 
@@ -404,6 +411,7 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'items.count': String(sale.lines.reduce((a, l) => a + l.quantity, 0)),
     'totals.subtotal': formatUsd(sale.subtotalCents * sign),
     'totals.discounts': formatUsd(sale.kind === 'exchange' ? discountSplit(sale).sold : sale.discountTotalCents),
+    'totals.pointsDiscount': formatUsd(pointsDiscountShown(sale)),
     'totals.tax': formatUsd(sale.taxTotalCents * sign),
     'totals.total': formatUsd(sale.totalCents * sign),
     change: formatUsd(sale.changeDueCents),
@@ -489,7 +497,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
   const values = placeholderValues(sale, store, opts);
   // A gift receipt must not show any price, including through custom text/table placeholders.
   // Nor the sale note: it was written for the buyer (a balance due, a pick-up day), not for the person receiving the gift.
-  if (gift) for (const k of ['totals.subtotal', 'totals.discounts', 'totals.tax', 'totals.total', 'change', 'customer.name', 'customer.points', 'customer.balance', 'customer.credit', 'note']) values[k] = '';
+  if (gift) for (const k of ['totals.subtotal', 'totals.discounts', 'totals.pointsDiscount', 'totals.tax', 'totals.total', 'change', 'customer.name', 'customer.points', 'customer.balance', 'customer.credit', 'note']) values[k] = '';
   const out: ReceiptLine[] = [];
   const text = (t: string, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) => out.push({ kind: 'text', text: t, ...extra });
   if (gift) text('GIFT RECEIPT', { align: 'center', bold: true, size: 'large' });
@@ -564,6 +572,12 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         // Exchanges show the order discount on today's purchases (returned lines are net already).
         const cart = (sale.kind === 'exchange' ? soldLines(sale) : sale.lines).reduce((a, l) => a + l.cartDiscountCents, 0);
         if (block.showOrderDiscount && cart > 0) text(twoCol('Order discount', money(-cart), width));
+        // Always printed: loyalty points used as a discount (M-22), with how many points.
+        const points = pointsDiscountShown(sale);
+        if (points > 0) {
+          const used = sale.kind !== 'return' && sale.pointsDiscount ? ` (${sale.pointsDiscount.points.toLocaleString('en-US')} pts)` : '';
+          text(twoCol(`Points discount${used}`, money(-points), width));
+        }
         if (block.showTaxLines) for (const t of sale.taxes) text(twoCol(`${t.name} ${formatPpm(t.ratePpm)}`, money(t.taxCents), width));
         // Always printed: the certificate is the store's record of why no tax was charged.
         if (sale.taxExemption) text(`Tax exempt: ${taxExemptionLabel(sale.taxExemption)}`);

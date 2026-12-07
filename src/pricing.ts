@@ -7,6 +7,7 @@ import {
   BASIS_POINTS,
   type Cents,
 } from './money.js';
+import { pointsDiscountRoomCents, pointsDiscountShares } from './points-discount.js';
 
 /**
  * Cart pricing. The register runs this offline, and the API runs the same code to
@@ -17,7 +18,9 @@ import {
  *   2. line discount (percent of gross, or a fixed amount capped at gross)
  *   3. cart discount, spread across lines by their post-line-discount amount (lines marked
  *      `excludeFromCartDiscount`, e.g. items on a promotion, take no share of it)
- *   4. tax per rate on the summed taxable base, then spread back onto lines
+ *   4. points discount (loyalty points used, M-22), spread across the items by their amount after
+ *      steps 2-3; never on gift card or deposit lines (points-discount.ts)
+ *   5. tax per rate on the summed taxable base, then spread back onto lines
  *
  * TAX ROUNDING IS UNVERIFIED for Oklahoma. This computes tax once per rate on the
  * summed taxable amount (invoice-level rounding), not per line. Confirm with the
@@ -70,7 +73,9 @@ export interface PricedLine {
   grossCents: Cents;
   lineDiscountCents: Cents;
   cartDiscountCents: Cents;
-  /** gross - line discount - cart discount */
+  /** The line's share of the points discount (0 when no points were used). */
+  pointsDiscountCents: Cents;
+  /** gross - line discount - cart discount - points discount */
   netCents: Cents;
   taxCents: Cents;
   /** net + tax */
@@ -94,7 +99,9 @@ export interface CartTotals {
   subtotalCents: Cents;
   lineDiscountCents: Cents;
   cartDiscountCents: Cents;
-  /** Always printed on the receipt (pain point #1). */
+  /** Loyalty points used as a discount (M-22); 0 when none. */
+  pointsDiscountCents: Cents;
+  /** Always printed on the receipt (pain point #1). Includes the points discount. */
   discountTotalCents: Cents;
   taxTotalCents: Cents;
   totalCents: Cents;
@@ -122,10 +129,20 @@ function discountAmount(base: Cents, d: Discount | null | undefined): Cents {
   return Math.min(d.cents, base);
 }
 
+export interface PriceCartOptions {
+  /**
+   * Loyalty points used as a discount, in cents (M-22, points-discount.ts). Capped at what the items
+   * that take points are worth after their other discounts; the amount applied is in
+   * `totals.pointsDiscountCents`.
+   */
+  pointsDiscountCents?: Cents | null;
+}
+
 export function priceCart(
   lineInputs: readonly CartLineInput[],
   taxRates: readonly TaxRate[],
   cartDiscount?: Discount | null,
+  options: PriceCartOptions = {},
 ): PricedCart {
   const seen = new Set<string>();
   for (const l of lineInputs) {
@@ -138,6 +155,7 @@ export function priceCart(
     if (l.discount) validateDiscount(l.discount, `line ${l.lineId}`);
   }
   if (cartDiscount) validateDiscount(cartDiscount, 'cart discount');
+  if (options.pointsDiscountCents != null) assertNonNegativeCents(options.pointsDiscountCents, 'points discount');
   for (const r of taxRates) {
     if (!Number.isInteger(r.ratePpm) || r.ratePpm < 0 || r.ratePpm > PPM) {
       throw new RangeError(`tax rate ${r.id}: ratePpm must be 0-1000000`);
@@ -151,7 +169,12 @@ export function priceCart(
   const cartBaseSum = cartBase.reduce((a, b) => a + b, 0);
   const cartDiscTotal = discountAmount(cartBaseSum, cartDiscount);
   const cartDisc = allocate(cartDiscTotal, cartBase);
-  const net = afterLine.map((a, i) => a - cartDisc[i]!);
+  const afterCart = afterLine.map((a, i) => a - cartDisc[i]!);
+  const pointsLines = lineInputs.map((l, i) => ({ variantId: l.variantId, netCents: afterCart[i]! }));
+  const pointsDisc = options.pointsDiscountCents
+    ? pointsDiscountShares(Math.min(options.pointsDiscountCents, pointsDiscountRoomCents(pointsLines)), pointsLines)
+    : lineInputs.map(() => 0);
+  const net = afterCart.map((a, i) => a - pointsDisc[i]!);
 
   const lineTax = lineInputs.map(() => 0);
   const breakdown: LineTax[][] = lineInputs.map(() => []);
@@ -186,6 +209,7 @@ export function priceCart(
     grossCents: gross[i]!,
     lineDiscountCents: lineDisc[i]!,
     cartDiscountCents: cartDisc[i]!,
+    pointsDiscountCents: pointsDisc[i]!,
     netCents: net[i]!,
     taxCents: lineTax[i]!,
     totalCents: net[i]! + lineTax[i]!,
@@ -195,8 +219,10 @@ export function priceCart(
   const sum = (f: (l: PricedLine) => number) => lines.reduce((a, l) => a + f(l), 0);
   const lineDiscountCents = sum((l) => l.lineDiscountCents);
   const cartDiscountCents = sum((l) => l.cartDiscountCents);
+  const pointsDiscountCents = sum((l) => l.pointsDiscountCents);
   const taxTotalCents = taxes.reduce((a, t) => a + t.taxCents, 0);
   const subtotalCents = sum((l) => l.grossCents);
+  const discountTotalCents = lineDiscountCents + cartDiscountCents + pointsDiscountCents;
   return {
     lines,
     taxes,
@@ -204,9 +230,10 @@ export function priceCart(
       subtotalCents,
       lineDiscountCents,
       cartDiscountCents,
-      discountTotalCents: lineDiscountCents + cartDiscountCents,
+      pointsDiscountCents,
+      discountTotalCents,
       taxTotalCents,
-      totalCents: subtotalCents - lineDiscountCents - cartDiscountCents + taxTotalCents,
+      totalCents: subtotalCents - discountTotalCents + taxTotalCents,
     },
   };
 }

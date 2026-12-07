@@ -68,6 +68,8 @@ export interface LineAmounts {
   grossCents: number;
   lineDiscountCents: number;
   cartDiscountCents: number;
+  /** Points discount share (M-22); missing = 0. */
+  pointsDiscountCents?: number | undefined;
   netCents: number;
   taxCents: number;
   totalCents: number;
@@ -104,7 +106,7 @@ export function combineTotals(
   const kind = transactionKind(sold.lines.length > 0, returned.lines.length > 0);
   const side = (s: { lines: readonly LineAmounts[] }) => ({
     subtotal: sumOf(s.lines, (l) => l.grossCents),
-    discounts: sumOf(s.lines, (l) => l.lineDiscountCents + l.cartDiscountCents),
+    discounts: sumOf(s.lines, (l) => l.lineDiscountCents + l.cartDiscountCents + (l.pointsDiscountCents ?? 0)),
     tax: sumOf(s.lines, (l) => l.taxCents),
     total: sumOf(s.lines, (l) => l.totalCents),
   });
