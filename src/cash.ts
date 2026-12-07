@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { formatUsd } from './money.js';
-import { TENDER_TYPES, type TenderType } from './tender.js';
+import { CARD_OTHER_LABEL, TENDER_TYPES, type TenderType } from './tender.js';
 import type { SaleRecord } from './schemas.js';
 import { isReturnedLine } from './customers.js';
 import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
@@ -161,6 +161,14 @@ export const ZReportSchema = z.object({
    * to the bank with the deposit and are never part of the cash count. Older reports have none.
    */
   checks: z.array(z.object({ reference: z.string().max(40).nullable(), amountCents: cents, at: isoDate, receiptNumber: z.string().max(40) })).default([]),
+  /**
+   * "Card (other machine)" payments (G-01) in the order taken (refunds negative), so the closer can
+   * match each one to that card machine's batch: the integrated terminal's own sales are checked by
+   * reference, these only by amount, time and the card's last 4. Older reports have none.
+   */
+  otherMachineCards: z
+    .array(z.object({ cardBrand: z.string().max(30).nullable(), last4: z.string().max(4).nullable(), amountCents: cents, at: isoDate, receiptNumber: z.string().max(40) }))
+    .default([]),
   /** Times the drawer was opened without a sale. */
   noSaleCount: z.int().min(0),
   /** Voided sales (SELL-19): the same number as voids.count (kept for older readers). */
@@ -474,6 +482,13 @@ export function summarizeShift(input: ShiftSummaryInput): ZReport {
     checks: input.records
       .flatMap((r) => r.tenders.filter((t) => t.type === 'check' && t.amountCents !== 0).map((t) => ({ reference: t.reference?.trim() || null, amountCents: t.amountCents, at: r.completedAt, receiptNumber: r.receiptNumber })))
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
+    otherMachineCards: input.records
+      .flatMap((r) =>
+        r.tenders
+          .filter((t) => t.type === 'card_other' && t.amountCents !== 0)
+          .map((t) => ({ cardBrand: t.cardBrand?.trim() || null, last4: t.last4 ?? null, amountCents: t.amountCents, at: r.completedAt, receiptNumber: r.receiptNumber })),
+      )
+      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
     noSaleCount: input.events.filter((e) => e.type === 'no_sale').length,
     voidCount: voids.count,
     voids,
@@ -539,7 +554,7 @@ export interface ShiftReportOptions {
   reprint?: boolean;
 }
 
-const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online', check: 'Check', cash_rounding: 'Cash rounding' };
+const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', card_other: CARD_OTHER_LABEL, gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online', check: 'Check', cash_rounding: 'Cash rounding' };
 export const tenderLabel = (type: string) => TENDER_LABELS[type] ?? type.replace(/_/g, ' ');
 
 function cols(left: string, right: string, width: number): string {
@@ -608,6 +623,15 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
     text('CHECKS (not in the cash count)', { bold: true });
     for (const k of r.checks) row(`  ${time(k.at)} ${k.reference ? `#${k.reference}` : '(no number)'}`, formatUsd(k.amountCents));
     row('  Checks total', formatUsd(r.checks.reduce((a, k) => a + k.amountCents, 0)), true);
+  }
+  // G-01: keyed on a card machine the register doesn't talk to; tick each off on that machine's batch.
+  // (A report stored before G-01 and not parsed again has no list.)
+  const otherCards = r.otherMachineCards ?? [];
+  if (otherCards.length) {
+    rule();
+    text('CARD (OTHER MACHINE): match its batch', { bold: true });
+    for (const k of otherCards) row(`  ${time(k.at)} ${k.cardBrand ?? 'Card'}${k.last4 ? ` ****${k.last4}` : ''}`, formatUsd(k.amountCents));
+    row('  Other machine total', formatUsd(otherCards.reduce((a, k) => a + k.amountCents, 0)), true);
   }
   rule();
   text('CASH DRAWER', { bold: true });

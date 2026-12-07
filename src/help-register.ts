@@ -104,6 +104,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           'Cash: type what the customer gave you in Cash received (blank = the exact amount), then Cash (F2). The change shows on screen.',
           'Card: tap Card (F4) and let the customer follow the card terminal.',
+          "Card terminal not working: tap Card (other machine) and a manager says yes. Charge the card on the other card machine (or the terminal on its own); when it's approved there, check the amount, add the card's brand and last 4 digits if you can see them, and tap Charged.",
           'Gift card or store credit: tap that button under Cash and Card.',
           'Points: tap Points under Cash and Card and choose how much. They come off the price before tax, so the total drops; Remove takes them off again.',
           'Paying two ways: take the first payment for part of the amount, then the rest the other way.',
@@ -154,6 +155,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           'With only returns on the sale, the screen shows Refund due.',
           'Tap the refund button shown, for example Refund to the card it was paid with, or Refund cash.',
+          'Paid on the other card machine: tap Refund on the other card machine (a manager says yes), refund it on that machine, then tap Refunded. Or give it back as cash or store credit.',
           'The receipt prints with the reason.',
         ],
       },
@@ -405,6 +407,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'More…, then Close the day, and count all the cash in the drawer (bills and coins).',
           'See what was expected, then type what stays in the drawer for tomorrow: the rest is the bank deposit.',
           'The Z report prints. Put it in the bank bag with the deposit.',
+          'Card (other machine) payments are listed on the Z report: tick each one off on that machine\'s end-of-day batch report.',
         ],
       },
     ],

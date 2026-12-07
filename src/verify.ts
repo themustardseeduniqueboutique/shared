@@ -4,6 +4,7 @@ import { lineSign, signedTotalCents } from './exchange.js';
 import { verifyGiftCards } from './giftcards.js';
 import { verifyOrderPayments } from './orders.js';
 import { linePointsCents, verifyPointsDiscount } from './points-discount.js';
+import { CARD_OTHER_APPROVAL } from './tender.js';
 
 /**
  * Checks that a sale, return or exchange record adds up. The API runs this on every synced
@@ -117,6 +118,13 @@ export function verifySaleRecord(sale: SaleRecord): string[] {
     if (t.originalProcessorRef !== null && (t.type !== 'card' || t.amountCents >= 0)) {
       problems.push(`tender ${t.id}: only card refunds can name an original card payment`);
     }
+    // G-01: keyed on a machine the register doesn't talk to, so there is no terminal reference.
+    if (t.type === 'card_other' && (t.providerId || t.processorRef || t.accountId)) {
+      problems.push(`tender ${t.id}: a card payment on another machine has no terminal reference or account`);
+    }
+  }
+  if (sale.tenders.some((t) => t.type === 'card_other' && t.amountCents !== 0) && !(sale.approvals ?? []).some((a) => a.action === CARD_OTHER_APPROVAL)) {
+    problems.push('a card payment or refund on another card machine needs a manager\'s approval on the record');
   }
   if (sale.changeDueCents > 0) {
     if (!sale.tenders.some((t) => t.type === 'cash')) problems.push('change due without a cash tender');

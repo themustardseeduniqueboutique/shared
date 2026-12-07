@@ -456,12 +456,12 @@ export function refundPartsOf(r: ReturnedFromReceipt): { part: FundingPart | nul
   const parts = r.funding.map((p) => ({ p, cents: mulDivRound(p.amountCents, after, value) - mulDivRound(p.amountCents, before, value) }));
   // Each part is rounded on its own, so the parts can miss the total by a cent or two. A missing
   // cent goes to a points/store credit/gift card part first (value that must not leave as
-  // money); an extra cent comes off cash first, then card. So rounding never pays out more
+  // money); an extra cent comes off cash first, then card (either kind). So rounding never pays out more
   // cash or card than the payments allow (the API checks this).
   let diff = after - before - sum(parts, (x) => x.cents);
   const rank = (x: (typeof parts)[number]) => {
     const t = shareKeyFor(x.p.tender).type;
-    const order: ShareType[] = diff > 0 ? ['points', 'store_credit', 'gift_card', 'cash', 'card'] : ['cash', 'card'];
+    const order: ShareType[] = diff > 0 ? ['points', 'store_credit', 'gift_card', 'cash', 'card', 'card_other'] : ['cash', 'card', 'card_other'];
     const i = order.indexOf(t);
     return i < 0 ? order.length : i;
   };

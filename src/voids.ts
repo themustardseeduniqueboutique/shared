@@ -6,6 +6,7 @@ import { formatUsd } from './money.js';
 import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 import { localDate, STORE_TIME_ZONE } from './promotions.js';
 import type { SaleRecord, SaleTender } from './schemas.js';
+import { CARD_OTHER_LABEL } from './tender.js';
 
 /**
  * Voiding a sale (feature parity SELL-19): a sale made today is cancelled as a whole.
@@ -97,6 +98,8 @@ function keyLabel(key: string, tenders: readonly SaleTender[]): string {
       return 'Cash';
     case 'check':
       return 'Check';
+    case 'card_other':
+      return CARD_OTHER_LABEL;
     case 'cash_rounding':
       return 'Cash rounding';
     default:
