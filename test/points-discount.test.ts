@@ -14,6 +14,7 @@ import {
   maxPointsDiscountCents,
   pointsDiscountRoomCents,
   pointsDiscountShares,
+  pointsSharesOffRule,
   pointsToGiveBack,
   returnedPointsShares,
   takesPointsDiscount,
@@ -482,6 +483,55 @@ describe('returns give the points share back', () => {
       expect([r.cents, r.points], `cart ${cart}`).toEqual([cents, o.pointsDiscount!.points]);
       expect(r.sums, `cart ${cart}`).toEqual(discountsOf(o));
     }
+  });
+});
+
+describe('the split follows the rule (QC Q84)', () => {
+  const tee: Item = { lineId: 'l-top', variantId: 'top', quantity: 1, unitPriceCents: 2000, taxClassId: 'clothing' };
+  const book: Item = { lineId: 'l-book', variantId: 'book', quantity: 1, unitPriceCents: 1000, taxClassId: null };
+
+  it("a register's sale follows it; a record with the discount moved onto the taxed item does not", () => {
+    // A $20 taxed top and a $10 untaxed book with $6 of points: the rule puts $4 on the top.
+    const s = sale(70, [tee, book], 600);
+    expect(s.lines.map((l) => [l.pointsDiscountCents, l.taxCents])).toEqual([
+      [400, 136],
+      [200, 0],
+    ]);
+    expect(pointsSharesOffRule(s)).toEqual([]);
+    // All $6 on the top (QC's case D): $1.19 of tax instead of $1.36. It adds up, so verify passes...
+    const top = s.lines[0]!;
+    const bk = s.lines[1]!;
+    const moved = SaleRecordSchema.parse({
+      ...s,
+      lines: [
+        { ...top, pointsDiscountCents: 600, netCents: 1400, taxCents: 119, totalCents: 1519, taxBreakdown: [{ taxRateId: 'tax', taxCents: 119 }] },
+        { ...bk, pointsDiscountCents: 0, netCents: 1000, totalCents: 1000 },
+      ],
+      taxes: [{ ...s.taxes[0]!, taxableCents: 1400, taxCents: 119 }],
+      taxTotalCents: 119,
+      totalCents: 2519,
+      tenders: [{ id: 'cash', type: 'cash', amountCents: 2519 }],
+    });
+    expect(verifySaleRecord(moved)).toEqual([]);
+    // ...but the split is not the rule's.
+    expect(pointsSharesOffRule(moved)).toEqual([
+      { lineId: 'l-top', sentCents: 600, ruleCents: 400 },
+      { lineId: 'l-book', sentCents: 0, ruleCents: 200 },
+    ]);
+  });
+
+  it('weighs each line after its other discounts, skips gift cards, and ignores returned lines', () => {
+    const gift: Item = { lineId: 'l-gc', variantId: GIFT_CARD_VARIANT_ID, quantity: 1, unitPriceCents: 2500, taxClassId: null, giftCardCode: 'GC-1', excludeFromCartDiscount: true };
+    const s = sale(71, [{ ...tee, discount: { kind: 'percent', basisPoints: 2500 } }, book, gift], 999, { cartDiscount: { kind: 'percent', basisPoints: 1000 } });
+    expect(s.lines.map((l) => l.pointsDiscountCents ?? 0)).toEqual([599, 400, 0]);
+    expect(pointsSharesOffRule(s)).toEqual([]);
+    // No points discount: nothing to check.
+    expect(pointsSharesOffRule(sale(72, [tee, book], 0))).toEqual([]);
+    // An exchange: only the items sold on it are checked (a returned line carries its own share back).
+    const o = sale(73, [tee], 500);
+    const back = returning(74, o, [{ originalLineId: 'l-top', quantity: 1 }]).lines[0]!;
+    const x = { ...s, kind: 'exchange' as const, lines: [...s.lines, back] };
+    expect(pointsSharesOffRule(x)).toEqual([]);
   });
 });
 

@@ -145,6 +145,30 @@ export function verifyPointsDiscount(sale: SaleRecord): string[] {
 }
 
 /**
+ * The sold lines whose points share is not the rule's (QC Q84), with the share the record gives and
+ * the rule's: the discount spread by `pointsDiscountShares` over the sold lines, each weighted by its
+ * amount after its own discount and the order discount (its net plus its share), in the record's
+ * order, as priceCart spreads it. Empty when the record has no points discount or follows the rule.
+ * verifyPointsDiscount checks only the total, so a record could put more of the discount on taxed
+ * items and less tax would be charged; the register spreads it by the rule exactly, the API refuses
+ * another split from a register and flags one from the website that is more than a cent off on a line
+ * (WooCommerce rounds on its own).
+ */
+export function pointsSharesOffRule(sale: Pick<SaleRecord, 'kind' | 'lines' | 'pointsDiscount'>): { lineId: string; sentCents: Cents; ruleCents: Cents }[] {
+  const pd = pointsDiscountOf(sale);
+  if (!pd) return [];
+  const sold = soldLines(sale);
+  let rule: Cents[];
+  try {
+    rule = pointsDiscountShares(pd.cents, sold.map((l) => ({ variantId: l.variantId, giftCardCode: l.giftCardCode, netCents: l.netCents + linePointsCents(l) })));
+  } catch {
+    // More than the items can take: no split can follow the rule (verifyPointsDiscount says why).
+    rule = sold.map(() => 0);
+  }
+  return sold.flatMap((l, i) => (linePointsCents(l) === rule[i] ? [] : [{ lineId: l.lineId, sentCents: linePointsCents(l), ruleCents: rule[i]! }]));
+}
+
+/**
  * The points share each returned line of `sale` gives back (returned line id -> cents), for its lines
  * from `original` (M-22). A line's share is its units' share of the points (refundForUnits,
  * cumulative: `before` = units of each of `original`'s lines returned earlier, every register) times
