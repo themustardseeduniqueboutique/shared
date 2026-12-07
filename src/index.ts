@@ -38,3 +38,4 @@ export * from './voids.js';
 export * from './coupons.js';
 export * from './vendor-returns.js';
 export * from './cash-rounding.js';
+export * from './points-discount.js';
