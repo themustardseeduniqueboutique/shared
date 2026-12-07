@@ -10,6 +10,8 @@ import { z } from 'zod';
 
 export const QUICK_KEY_COLORS = ['pink', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'gray'] as const;
 export type QuickKeyColor = (typeof QUICK_KEY_COLORS)[number];
+/** A new group's colour, and a group's colour when the saved one is unknown. */
+export const DEFAULT_QUICK_KEY_COLOR: QuickKeyColor = 'pink';
 
 /** Tile colours. Tiles use black text: every one of these has at least 7:1 contrast with black (WCAG AAA). */
 export const QUICK_KEY_COLOR_HEX: Record<QuickKeyColor, string> = {
@@ -60,7 +62,7 @@ export type QuickKey = z.infer<typeof QuickKeySchema>;
 export const QuickKeyGroupSchema = z.object({
   id,
   name: z.string().trim().min(1).max(QUICK_KEY_LIMITS.groupName),
-  color: z.enum(QUICK_KEY_COLORS).default('pink'),
+  color: z.enum(QUICK_KEY_COLORS).default(DEFAULT_QUICK_KEY_COLOR),
   keys: z.array(QuickKeySchema).max(QUICK_KEY_LIMITS.keysPerGroup),
 });
 export type QuickKeyGroup = z.infer<typeof QuickKeyGroupSchema>;
@@ -133,7 +135,7 @@ export function readQuickKeyLayout(raw: unknown): { layout: QuickKeyLayout; skip
       keyIds.add(key.data.id);
       variants.add(key.data.variantId);
     }
-    groups.push({ id: head.data.id, name: head.data.name.slice(0, QUICK_KEY_LIMITS.groupName), color: knownColor((g as { color?: unknown }).color) ?? 'pink', keys });
+    groups.push({ id: head.data.id, name: head.data.name.slice(0, QUICK_KEY_LIMITS.groupName), color: knownColor((g as { color?: unknown }).color) ?? DEFAULT_QUICK_KEY_COLOR, keys });
   }
   return { layout: { groups }, skipped };
 }
