@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { priceCart, type CartLineInput, type TaxRate } from '../src/pricing.js';
+import { priceCart, type CartLineInput, type Discount, type TaxRate } from '../src/pricing.js';
 import { SaleRecordSchema, type SaleRecord } from '../src/schemas.js';
 import { verifySaleRecord } from '../src/verify.js';
 import { combineTotals } from '../src/exchange.js';
@@ -33,8 +33,8 @@ const newId = () => `r${++seq}`;
 type Item = CartLineInput & { giftCardCode?: string; orderId?: string };
 
 /** A sale priced with a points discount of `pointsCents`, the way the register records one. */
-function sale(n: number, items: Item[], pointsCents: number, opts: { rates?: TaxRate[]; tenders?: (total: number) => object[]; customerId?: string | null; points?: number } = {}): SaleRecord {
-  const p = priceCart(items, opts.rates ?? [TAX], null, { pointsDiscountCents: pointsCents });
+function sale(n: number, items: Item[], pointsCents: number, opts: { rates?: TaxRate[]; tenders?: (total: number) => object[]; customerId?: string | null; points?: number; cartDiscount?: Discount | null } = {}): SaleRecord {
+  const p = priceCart(items, opts.rates ?? [TAX], opts.cartDiscount ?? null, { pointsDiscountCents: pointsCents });
   const applied = p.totals.pointsDiscountCents;
   const points = opts.points ?? pointsForValue(applied, ON);
   return SaleRecordSchema.parse({
@@ -389,6 +389,99 @@ describe('returns give the points share back', () => {
     const b = returning(39, o, [{ originalLineId: 'l-top', quantity: 2 }], new Map([['l-top', 1]]));
     const both = SaleRecordSchema.parse({ ...a, lines: [...a.lines, ...b.lines], totalCents: a.totalCents + b.totalCents, tenders: [{ id: 'cash-back', type: 'cash', amountCents: -(a.totalCents + b.totalCents) }] });
     expect([...returnedPointsShares(o, new Map(), both).values()]).toEqual([111, 222]);
+  });
+
+  /** Returns every unit of `o`, `trips` units at a time per line (in turn), the way staff might; the points given back and the discounts the trips carried. */
+  function returnInTrips(o: SaleRecord, trips: (lineId: string, left: number) => number, startId: number) {
+    const before = new Map<string, number>();
+    const sums = new Map<string, { line: number; cart: number; points: number }>();
+    let cents = 0;
+    let points = 0;
+    let n = startId;
+    const shares: number[] = [];
+    for (;;) {
+      const picks = soldLinesOf(o)
+        .map((l) => ({ originalLineId: l.lineId, quantity: Math.min(trips(l.lineId, l.quantity - (before.get(l.lineId) ?? 0)), l.quantity - (before.get(l.lineId) ?? 0)) }))
+        .filter((p) => p.quantity > 0);
+      if (!picks.length) break;
+      const r = returning(n++, o, picks, new Map(before));
+      const problems = verifySaleRecord(r);
+      if (problems.length) throw new Error(problems.join('; '));
+      const c = sharesOf(returnedPointsShares(o, before, r));
+      points += pointsToGiveBack(o, cents, c);
+      cents += c;
+      shares.push(c);
+      for (const l of r.lines) {
+        const s = sums.get(l.originalLineId!) ?? { line: 0, cart: 0, points: 0 };
+        s.line += l.lineDiscountCents;
+        s.cart += l.cartDiscountCents;
+        s.points += l.pointsDiscountCents ?? 0;
+        sums.set(l.originalLineId!, s);
+      }
+      for (const p of picks) before.set(p.originalLineId, (before.get(p.originalLineId) ?? 0) + p.quantity);
+    }
+    return { cents, points, shares, sums };
+  }
+  const soldLinesOf = (o: SaleRecord) => o.lines.filter((l) => !l.returned);
+  const discountsOf = (o: SaleRecord) => new Map(soldLinesOf(o).map((l) => [l.lineId, { line: l.lineDiscountCents, cart: l.cartDiscountCents, points: l.pointsDiscountCents ?? 0 }]));
+
+  it('6 tees at $10.00 with 21 points, returned one at a time, give back all 21 points (QC Q81)', () => {
+    const tee: Item = { lineId: 'l-tee', variantId: 'tee', quantity: 6, unitPriceCents: 1000, taxClassId: 'clothing' };
+    const o = sale(40, [tee], 105, { points: 21 });
+    expect(o.lines[0]).toMatchObject({ pointsDiscountCents: 105, netCents: 5895, lineDiscountCents: 0, cartDiscountCents: 0 });
+    const one = returnInTrips(o, () => 1, 41);
+    // Each tee's net is $9.825: trips alternate $9.83 and $9.82, and the points share 17 and 18 cents.
+    expect(one.shares).toEqual([17, 18, 17, 18, 17, 18]);
+    expect([one.cents, one.points]).toEqual([105, 21]);
+    // No order discount turns up on the returned lines (the sale had none), and no line discount.
+    expect(one.sums.get('l-tee')).toEqual({ line: 0, cart: 0, points: 105 });
+    // All at once: the same.
+    const all = returnInTrips(o, (_, left) => left, 50);
+    expect([all.cents, all.points, all.shares]).toEqual([105, 21, [105]]);
+  });
+
+  it('with a line discount and an order discount too, every trip adds up to the sale exactly (QC Q81)', () => {
+    const dress: Item = { lineId: 'l-dress', variantId: 'dress', quantity: 7, unitPriceCents: 1999, taxClassId: 'clothing', discount: { kind: 'percent', basisPoints: 1500 } };
+    const belt: Item = { lineId: 'l-belt', variantId: 'belt', quantity: 3, unitPriceCents: 1250, taxClassId: 'clothing' };
+    const o = sale(60, [dress, belt], 777, { points: 156, cartDiscount: { kind: 'percent', basisPoints: 1000 } });
+    expect(verifySaleRecord(o)).toEqual([]);
+    for (const [size, id] of [[1, 61], [2, 80], [3, 90]] as const) {
+      const r = returnInTrips(o, () => size, id);
+      expect([r.cents, r.points]).toEqual([777, 156]);
+      expect(r.sums).toEqual(discountsOf(o));
+    }
+  });
+
+  it('random carts, every unit back one at a time or in random trips: exactly the points used, never more (QC Q81)', () => {
+    // A fixed seed: the same 400 carts every run.
+    let seed = 0x5eed81;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
+    let id = 1000;
+    for (let cart = 0; cart < 400; cart++) {
+      const items: Item[] = Array.from({ length: int(1, 3) }, (_, i) => ({
+        lineId: `l${i}`,
+        variantId: `v${i}`,
+        quantity: int(1, 9),
+        unitPriceCents: int(1, 9999),
+        taxClassId: rand() < 0.8 ? 'clothing' : null,
+        discount: rand() < 0.4 ? { kind: 'percent', basisPoints: int(1, 5000) } : null,
+      }));
+      const cartDiscount: Discount | null = rand() < 0.4 ? { kind: 'percent', basisPoints: int(1, 3000) } : null;
+      const room = priceCart(items, [TAX], cartDiscount).lines.reduce((a, l) => a + l.netCents, 0);
+      if (room < 1) continue;
+      const cents = int(1, room);
+      const o = sale(id++, items, cents, { cartDiscount, points: pointsForValue(cents, ON) });
+      const trips = rand() < 0.5 ? () => 1 : (_: string, left: number) => int(1, left);
+      const r = returnInTrips(o, trips, (id += 20));
+      expect([r.cents, r.points], `cart ${cart}`).toEqual([cents, o.pointsDiscount!.points]);
+      expect(r.sums, `cart ${cart}`).toEqual(discountsOf(o));
+    }
   });
 });
 
