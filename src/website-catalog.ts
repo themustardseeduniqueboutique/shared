@@ -171,9 +171,17 @@ export interface Dimensions {
 }
 export type DimensionsResult = { ok: true; value: Dimensions | null } | { ok: false; message: string };
 
+/** The unit a side names itself ('' when none), read exactly as parseLength reads it ("cm." is cm). */
+function unitWordOf(side: string): string {
+  const p = pairs(side);
+  return p && p.length === 1 ? p[0]![1] : '';
+}
+
 /**
  * Reads a packed size typed in one box: "10 x 8 x 4" (inches unless said), "10 × 8 × 4 in",
  * "25 x 20 x 10 cm", "10in x 8in x 4in". Length, width, height in that order; all three or none.
+ * A unit written once, after the last side, is for all three; sides never end up in different
+ * units unless each one names its own (QC Q80).
  */
 export function parseDimensions(text: string, defaultUnit: LengthUnit = 'in'): DimensionsResult {
   const t = text.trim();
@@ -181,15 +189,19 @@ export function parseDimensions(text: string, defaultUnit: LengthUnit = 'in'): D
   const bad = { ok: false as const, message: `"${t.slice(0, 40)}" is not a size. Type length × width × height, like 10 x 8 x 4 (inches) or 25 x 20 x 10 cm.` };
   const sides = t.split(/\s*(?:x|×|\*|by)\s*/i).filter((s) => s.length);
   if (sides.length !== 3) return bad;
-  // A unit written only after the last side ("10 x 8 x 4 cm") applies to all three.
-  const last = /([a-z"”']+)\s*$/i.exec(sides[2]!)?.[1]?.toLowerCase();
-  const shared = last && LENGTH_WORDS[last] && !/[a-z"”']/i.test(sides[0]!) && !/[a-z"”']/i.test(sides[1]!) ? LENGTH_WORDS[last] : defaultUnit;
+  const words = sides.map(unitWordOf);
+  const last = words[2]!;
+  const shared = last && LENGTH_WORDS[last] && !words[0] && !words[1] ? LENGTH_WORDS[last] : defaultUnit;
   const out: number[] = [];
   for (const side of sides) {
     const r = parseLength(side, shared);
     if (!r.ok) return { ok: false, message: r.message };
     if (r.value === null) return bad;
     out.push(r.value);
+  }
+  const units = new Set(words.map((w) => (w ? LENGTH_WORDS[w] : shared)));
+  if (units.size > 1 && words.some((w) => !w)) {
+    return { ok: false, message: 'Give all three sides in one unit, like 10 x 8 x 4 (inches) or 25 x 20 x 10 cm.' };
   }
   return { ok: true, value: { lengthMm: out[0]!, widthMm: out[1]!, heightMm: out[2]! } };
 }
@@ -221,10 +233,11 @@ export function dimensionsInputInches(d: { lengthMm?: number | null; widthMm?: n
   return `${lengthInputInches(d.lengthMm)} x ${lengthInputInches(d.widthMm)} x ${lengthInputInches(d.heightMm)}`;
 }
 
-/** A weight to read: "12 oz", "12.5 oz", "1 lb 4 oz", "2 lb"; '' when not entered. */
+/** A weight to read: "12 oz", "12.5 oz", "1 lb 4 oz", "2 lb", "under 0.1 oz"; '' when not entered. */
 export function formatWeight(grams: number | null | undefined): string {
   if (grams === null || grams === undefined) return '';
   const tenths = Math.round((grams / GRAMS_PER_OUNCE) * 10);
+  if (grams > 0 && tenths === 0) return 'under 0.1 oz';
   if (tenths < 160) return `${trim0((tenths / 10).toFixed(1))} oz`;
   const lb = Math.floor(tenths / 160);
   const oz = (tenths - lb * 160) / 10;

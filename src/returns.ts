@@ -147,9 +147,14 @@ export interface UnitsRefund {
 
 /**
  * What returning `qty` units of a sold line refunds, when `prevQty` units already came back.
- * Net, discounts and each rate's tax use cumulative rounding, so every unit back (in any number
- * of trips) refunds exactly what was paid, rate by rate. With one tax rate this is exactly
- * `refundForLine`.
+ * Net and each rate's tax use cumulative rounding, so every unit back (in any number of trips)
+ * refunds exactly what was paid, rate by rate. With one tax rate this is exactly `refundForLine`.
+ *
+ * The discounts on those units (line, order and points share) are running totals too
+ * (`discountsThrough`): each trip carries the discounts of `prevQty + qty` units less those of
+ * `prevQty` units. So returning every unit, in any number of trips, gives back exactly the line's
+ * discounts, the points share included (QC Q81: a cut made per trip used to leave points behind);
+ * no trip's discount is ever negative; and each trip's discounts plus its net are its units' price.
  */
 export function refundForUnits(line: Line, breakdown: readonly LineTax[], qty: number, prevQty = 0): UnitsRefund {
   if (!Number.isInteger(qty) || qty <= 0) throw new RangeError('return quantity must be a positive integer');
@@ -160,21 +165,42 @@ export function refundForUnits(line: Line, breakdown: readonly LineTax[], qty: n
   const netCents = part(line.netCents);
   const taxes = breakdown.map((t) => ({ taxRateId: t.taxRateId, taxCents: part(t.taxCents) }));
   const taxCents = breakdown.length ? sum(taxes, (t) => t.taxCents) : part(line.taxCents);
-  const gross = line.unitPriceCents * qty;
-  let lineDiscountCents = part(line.lineDiscountCents);
-  let pointsDiscountCents = part(linePointsCents(line));
-  let cartDiscountCents = gross - lineDiscountCents - pointsDiscountCents - netCents;
-  if (cartDiscountCents < 0) {
-    // Rounding pushed the discounts + net past gross by a cent or two; the money (net) stays exact.
-    // The line discount gives way first, then the points share.
-    // (Net never exceeds the units' gross, so these two always cover it.)
-    const over = -cartDiscountCents;
-    const fromLine = Math.min(over, lineDiscountCents);
-    lineDiscountCents -= fromLine;
-    pointsDiscountCents -= Math.min(over - fromLine, pointsDiscountCents);
-    cartDiscountCents = gross - lineDiscountCents - pointsDiscountCents - netCents;
-  }
-  return { netCents, taxCents, totalCents: netCents + taxCents, lineDiscountCents, cartDiscountCents, pointsDiscountCents, taxes };
+  const upTo = discountsThrough(line);
+  const a = upTo(after);
+  const b = upTo(prevQty);
+  return {
+    netCents,
+    taxCents,
+    totalCents: netCents + taxCents,
+    lineDiscountCents: a.line - b.line,
+    cartDiscountCents: a.cart - b.cart,
+    pointsDiscountCents: a.points - b.points,
+    taxes,
+  };
+}
+
+/**
+ * A sold line's discounts on its first `k` units, as running totals. `k` units' price less their
+ * net (the same rounding as the net refunded) is what their discounts add up to. That is split in
+ * two, the points share first and the rest in proportion, then the rest between the line discount
+ * and the order discount the same way, each rounded half up. A split in two that way only ever grows
+ * as the amount grows, so every part grows with `k` (a later trip never takes a discount back), and
+ * all `quantity` units land exactly on the line's own discounts.
+ */
+function discountsThrough(line: Line): (k: number) => { line: number; cart: number; points: number } {
+  const q = line.quantity;
+  const all = (k: number) => Math.max(0, line.unitPriceCents * k - mulDivRound(line.netCents, k, q));
+  const total = all(q);
+  const points = Math.min(Math.max(0, linePointsCents(line)), total);
+  const rest = total - points;
+  const lineDiscount = Math.min(Math.max(0, line.lineDiscountCents), rest);
+  return (k) => {
+    const d = all(k);
+    const p = total > 0 ? mulDivRound(points, d, total) : 0;
+    const others = d - p;
+    const l = rest > 0 ? mulDivRound(lineDiscount, others, rest) : 0;
+    return { line: l, cart: others - l, points: p };
+  };
 }
 
 export interface ReturnPick {
