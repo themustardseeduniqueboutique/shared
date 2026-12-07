@@ -24,6 +24,8 @@ Shared TypeScript code for the boutique POS system:
   them as CSS custom properties to `dist/tokens.css`: `import '@boutique/shared/tokens.css'` (the
   register sets `data-app="register"` on `<html>` for its larger sizes). How to use them:
   `docs/agents/design-system.md` in the `pos` repo
+- `design-check.ts`: the design check (U-01) the apps run over their source: hard-coded colours, font
+  sizes and old variable names, counted against a baseline that may only shrink
 - `display-format.ts`: one way to show dates and times ("Dec 7, 2026", "2:05 PM",
   "Dec 7, 2026, 2:05 PM") in the store's time zone; money is `formatUsd` ("$1,234.50")
 
