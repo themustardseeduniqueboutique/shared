@@ -40,3 +40,4 @@ export * from './vendor-returns.js';
 export * from './cash-rounding.js';
 export * from './design-tokens.js';
 export * from './display-format.js';
+export * from './website-catalog.js';

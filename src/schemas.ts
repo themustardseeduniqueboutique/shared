@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ProductWebsiteFieldsSchema } from './website-catalog.js';
 import { ROLES } from './roles.js';
 import { TENDER_TYPES } from './tender.js';
 import { ReceiptTemplateSchema } from './receipt.js';
@@ -105,6 +106,12 @@ export const ProductSchema = z.object({
    * low stock, counts and stock value. Open-price items default to it.
    */
   nonStock: z.boolean().optional(),
+  /**
+   * On the website, shipping weight and packed size (contract K3, website-catalog.ts): onWebsite,
+   * weightGrams (whole grams), lengthMm / widthMm / heightMm (whole millimetres); null = not
+   * entered, missing = an API from before K3.
+   */
+  ...ProductWebsiteFieldsSchema.shape,
 });
 export type Product = z.infer<typeof ProductSchema>;
 

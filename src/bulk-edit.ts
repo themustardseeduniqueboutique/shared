@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DimensionMmSchema, WeightGramsSchema, formatDimensions, formatWeight } from './website-catalog.js';
 
 /**
  * Bulk edit and bulk price changes (feature parity CAT-05): pick items with a filter, change
@@ -38,6 +39,10 @@ export const BulkEditFilterSchema = z.object({
   includeInactive: z.boolean().default(false),
   /** Exactly these items (e.g. picked on the Stock page); the other criteria still apply. */
   variantIds: z.array(id).max(BULK_MAX_ITEMS).optional(),
+  /** On the website (true) or not (false) (K3, website-catalog.ts). */
+  onWebsite: z.boolean().optional(),
+  /** Only products with no shipping weight entered (to fill them in before the website opens, C-17). */
+  missingWeight: z.boolean().optional(),
 });
 export type BulkEditFilter = z.infer<typeof BulkEditFilterSchema>;
 
@@ -68,11 +73,40 @@ export const BulkEditChangeSchema = z
     noDiscounts: z.boolean().optional(),
     /** For sale (true) or taken off sale (false). */
     active: z.boolean().optional(),
+    /** On the website (true) or off it (false) (K3). */
+    onWebsite: z.boolean().optional(),
+    /** Shipping weight of one item, whole grams; null clears it. */
+    weightGrams: WeightGramsSchema.nullable().optional(),
+    /** Packed size, whole millimetres: all three together, or all three null to clear. */
+    lengthMm: DimensionMmSchema.nullable().optional(),
+    widthMm: DimensionMmSchema.nullable().optional(),
+    heightMm: DimensionMmSchema.nullable().optional(),
   })
-  .refine((c) => bulkChangeFields(c).length > 0, 'Choose something to change.');
+  .refine((c) => bulkChangeFields(c).length > 0, 'Choose something to change.')
+  .refine(
+    (c) => {
+      const sides = [c.lengthMm, c.widthMm, c.heightMm];
+      return sides.every((v) => v === undefined) || sides.every((v) => v === null) || sides.every((v) => typeof v === 'number');
+    },
+    { message: 'Give length, width and height together (or clear all three).', path: ['lengthMm'] },
+  );
 export type BulkEditChange = z.infer<typeof BulkEditChangeSchema>;
 
-export const BULK_PRODUCT_FIELDS = ['categoryId', 'brandId', 'vendorId', 'finalSale', 'noPoints', 'nonStock', 'noDiscounts', 'active'] as const;
+export const BULK_PRODUCT_FIELDS = [
+  'categoryId',
+  'brandId',
+  'vendorId',
+  'finalSale',
+  'noPoints',
+  'nonStock',
+  'noDiscounts',
+  'active',
+  'onWebsite',
+  'weightGrams',
+  'lengthMm',
+  'widthMm',
+  'heightMm',
+] as const;
 export type BulkProductField = (typeof BULK_PRODUCT_FIELDS)[number];
 
 /** The fields a change touches ('price' and/or product fields). */
@@ -162,6 +196,11 @@ export type BulkProductValues = Partial<{
   nonStock: boolean;
   noDiscounts: boolean;
   active: boolean;
+  onWebsite: boolean;
+  weightGrams: number | null;
+  lengthMm: number | null;
+  widthMm: number | null;
+  heightMm: number | null;
 }>;
 
 /** One product whose category, brand, vendor or flags would change. */
@@ -234,6 +273,9 @@ export function describeBulkChange(c: BulkEditChange, names: { category?: string
   flag(c.nonStock, "doesn't track stock", 'tracks stock');
   flag(c.noDiscounts, 'no discounts', 'discounts allowed');
   flag(c.active, 'for sale', 'off sale');
+  flag(c.onWebsite, 'on the website', 'off the website');
+  if (c.weightGrams !== undefined) parts.push(c.weightGrams === null ? 'no weight' : `weight ${formatWeight(c.weightGrams)}`);
+  if (c.lengthMm !== undefined) parts.push(c.lengthMm === null ? 'no size' : `size ${formatDimensions(c)}`);
   const text = parts.join(' · ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
