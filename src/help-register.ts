@@ -103,7 +103,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'pay',
         title: 'Take payment',
         steps: [
-          'Cash: type what the customer gave you in Cash received (blank = the exact amount), then Cash (F2). The change shows on screen.',
+          'Cash: type what the customer gave you in the Cash box (blank = the exact amount), then Cash (F2). The change shows on screen.',
           'Card: tap Card (F4) and let the customer follow the card terminal.',
           "Card terminal not working: tap Card (other machine) and a manager says yes. Charge the card on the other card machine (or the terminal on its own); when it's approved there, check the amount, add the card's brand and last 4 digits if you can see them, and tap Charged.",
           'Gift card or store credit: tap that button under Cash and Card.',
