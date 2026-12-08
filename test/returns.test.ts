@@ -4,7 +4,8 @@ import { SaleRecordSchema, type SaleRecord } from '../src/schemas.js';
 import { verifySaleRecord } from '../src/verify.js';
 import { combineTotals } from '../src/exchange.js';
 import { buildReceipt, receiptToText } from '../src/receipt.js';
-import { fundingOf, lineTaxBreakdown, quoteReturnLines, refundForUnits, refundPartsOf, refundShares, type FundingPart, type ReturnedFromReceipt } from '../src/returns.js';
+import { fundingOf, giftCardShareKey, lineTaxBreakdown, quoteReturnLines, refundForUnits, refundPartsOf, refundShares, shareKeyFor, type FundingPart, type ReturnedFromReceipt } from '../src/returns.js';
+import { isMaskedGiftCardCode, maskGiftCardCode } from '../src/giftcards.js';
 
 // Two rates on clothing, one of them (a "clothing" rate) not on accessories.
 const STATE: TaxRate = { id: 'state', name: 'State', ratePpm: 45_000, taxClassIds: ['clothing', 'accessory'] };
@@ -280,6 +281,43 @@ describe('where a refund goes', () => {
       ['cash', 375],
     ]);
     expect(refundPartsOf({ funding: f, returnedBeforeCents: 0, returnedNowCents: 0 })).toEqual([]);
+  });
+
+  it('E-14 S1-24: each gift card payment is its own share, named by its payment, so two cards ending the same way never merge', () => {
+    // What a store register sees on another register's receipt: only each card's last 4.
+    const gc = (amountCents: number, id: string, accountId: string) => ({ id, type: 'gift_card', amountCents, accountId });
+    const s = sale(25, [{ lineId: 'a', variantId: 'dress', quantity: 1, unitPriceCents: 6000, taxClassId: null }], [gc(2500, 'gc-a', '****1234'), gc(3500, 'gc-b', '****1234')]);
+    const shares = refundShares([{ funding: fundingOf(s, () => null), returnedBeforeCents: 0, returnedNowCents: 6000 }]);
+    expect(shares.map((sh) => [sh.key, sh.amountCents, sh.originalTender])).toEqual([
+      [giftCardShareKey(s.id, 'gc-a'), 2500, { saleId: s.id, tenderId: 'gc-a' }],
+      [giftCardShareKey(s.id, 'gc-b'), 3500, { saleId: s.id, tenderId: 'gc-b' }],
+    ]);
+    expect(giftCardShareKey(s.id, 'gc-a')).toBe(`gift_card:${s.id}:gc-a`);
+    // The same card on two receipts in one return: two shares, each naming its own payment.
+    const t = sale(26, [{ lineId: 'a', variantId: 'belt', quantity: 1, unitPriceCents: 1000, taxClassId: null }], [gc(1000, 'gc-a', '****1234')]);
+    const two = refundShares([
+      { funding: fundingOf(s, () => null), returnedBeforeCents: 0, returnedNowCents: 2500 },
+      { funding: fundingOf(t, () => null), returnedBeforeCents: 0, returnedNowCents: 1000 },
+    ]);
+    expect(two.map((sh) => sh.originalTender)).toEqual([
+      { saleId: s.id, tenderId: 'gc-a' },
+      { saleId: s.id, tenderId: 'gc-b' },
+      { saleId: t.id, tenderId: 'gc-a' },
+    ]);
+    // Without a receipt (a payment on its own) it groups by the number, as before; other kinds unchanged.
+    const lone = SaleRecordSchema.shape.tenders.element.parse(gc(100, 'gc-x', 'GC12345678'));
+    expect(shareKeyFor(lone)).toEqual({ key: 'gift_card:GC12345678', type: 'gift_card' });
+    expect(shareKeyFor(SaleRecordSchema.shape.tenders.element.parse(points(100, 'c1')), s.id)).toEqual({ key: 'points:c1', type: 'points' });
+  });
+
+  it('E-14 S1-24: a refund tender can name the payment it goes back to, and a masked number is never a card', () => {
+    const t = SaleRecordSchema.shape.tenders.element.parse({ id: 'r1', type: 'gift_card', amountCents: -2500, accountId: '****1234', originalTender: { saleId: ID(25), tenderId: 'gc-a' } });
+    expect(t.originalTender).toEqual({ saleId: ID(25), tenderId: 'gc-a' });
+    expect(SaleRecordSchema.shape.tenders.element.parse({ id: 'r2', type: 'cash', amountCents: -100 }).originalTender).toBeUndefined();
+    expect(isMaskedGiftCardCode('****1234')).toBe(true);
+    expect(isMaskedGiftCardCode(maskGiftCardCode('GC00001111222233334444'))).toBe(true);
+    expect(isMaskedGiftCardCode('GC00001111222233334444')).toBe(false);
+    expect(isMaskedGiftCardCode('6111-2222-3333-4444')).toBe(false);
   });
 
   it('no-receipt returns and untraceable value go to the "other" share', () => {

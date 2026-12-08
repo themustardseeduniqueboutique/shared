@@ -59,6 +59,14 @@ export function maskGiftCardCode(code: string): string {
   return `****${code.slice(-4)}`;
 }
 
+/**
+ * A number masked by `maskGiftCardCode` (E-14 S1-24: what a store register's receipt lookup shows for
+ * a gift card), not a card. A real card's number never holds a `*`. Never load or create a card from it.
+ */
+export function isMaskedGiftCardCode(raw: string): boolean {
+  return raw.includes('*');
+}
+
 /** Luhn check digit for a string of digits (the same scheme payment card numbers use). */
 export function luhnCheckDigit(digits: string): string {
   let sum = 0;

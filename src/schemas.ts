@@ -306,6 +306,14 @@ export const SaleTenderSchema = z.object({
   balanceAfterCents: z.int().min(0).nullable().optional(),
   /** Checks: the check number (printed on the receipt as "Check #1234"). Optional, like balanceAfterCents. */
   reference: z.string().trim().max(40).nullable().optional(),
+  /**
+   * A refund onto the gift card that paid for the items coming back (E-14 S1-24): the payment it goes
+   * back to, by its receipt's sale id and the payment's id, instead of the card's number. A store
+   * register sees only the last 4 of a gift card on a receipt it looks up (`accountId` then holds
+   * that masked number, for the receipt); the API finds the card on that payment and refuses the
+   * refund if it can't. Optional, like balanceAfterCents.
+   */
+  originalTender: z.object({ saleId: id, tenderId: id }).nullable().optional(),
 });
 export type SaleTender = z.infer<typeof SaleTenderSchema>;
 
