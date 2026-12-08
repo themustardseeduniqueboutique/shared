@@ -6,6 +6,7 @@ import { receiptToText } from '../src/receipt.js';
 import { GIFT_CARD_VARIANT_ID } from '../src/giftcards.js';
 import { ORDER_PAYMENT_VARIANT_ID } from '../src/orders.js';
 import {
+  DAY_CLOSING_FLAG_TEXT,
   DAY_CLOSING_HEADING,
   DAY_SO_FAR_HEADING,
   DenominationCountsSchema,
@@ -180,7 +181,19 @@ describe('summarizeShift', () => {
       expect(text.split('\n')[1]?.trim()).toBe(heading);
       expect(text).not.toMatch(/\b[XZ] REPORT\b/i);
       expect(heading.length).toBeLessThanOrEqual(32);
+      // The count of records is "Receipts" (a sale, return, exchange or void each has one), as in the glossary.
+      expect(text).toMatch(/^Receipts\s+1$/m);
+      expect(text).not.toMatch(/transaction/i);
     }
+  });
+
+  it("words the day closing warnings in the glossary's terms: receipts, the server, drop to safe", () => {
+    for (const [flag, text] of Object.entries(DAY_CLOSING_FLAG_TEXT)) {
+      expect(text, flag).not.toMatch(/transaction|cloud|\bsync|cash in\/out/i);
+      expect(text, flag).not.toMatch(/\bdrop\b(?! to safe)/i);
+    }
+    expect(DAY_CLOSING_FLAG_TEXT.not_synced).toMatch(/receipts haven't reached the server/);
+    expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toContain('drop to safe');
   });
 
   it('accepts Z reports from registers that predate gift card and deposit lines', () => {
