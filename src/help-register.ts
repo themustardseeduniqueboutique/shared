@@ -540,17 +540,18 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'receipt',
         title: 'Receipt header and footer',
         steps: [
-          'Store name, address and footer printed on receipts from this register.',
+          'Store name, address and footer printed on receipts from this register, and the layaway and special order policy printed on order slips.',
           'When an admin fills in Store details in the back office, those name, address and phone are used instead.',
         ],
       },
       {
+        // Named and worded as the screen's part is ("Register"), so the words in Help are the words on screen (U-04).
         id: 'rules',
-        title: 'Store rules',
+        title: 'Register',
         steps: [
-          'Idle lock minutes: how long until the register signs itself out.',
-          'Return window days: older purchases come back only with a manager.',
-          'Open-price manager limit, and the layaway and special order policy printed on order slips.',
+          'Lock the register after this many idle minutes: it signs itself out (0 = never).',
+          'Return window in days: older purchases come back only with a manager. When it is set for the whole store in the back office (Store details), the register shows it and follows it.',
+          'Custom (open-price) items over this many dollars need a manager.',
         ],
       },
     ],
