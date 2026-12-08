@@ -15,7 +15,14 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./tokens.css": "./dist/tokens.css"
+    "./tokens.css": "./dist/tokens.css",
+    "./install-check": {
+      "types": "./dist/install-check.d.ts",
+      "import": "./dist/install-check.js"
+    }
+  },
+  "bin": {
+    "boutique-shared-check": "dist/install-check-cli.js"
   },
   "files": [
     "dist"
@@ -24,7 +31,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/build-tokens-css.mjs",
+    "build": "tsc -p tsconfig.build.json && node scripts/build-tokens-css.mjs && node scripts/write-build-stamp.mjs",
     "prepare": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check:consumers": "node scripts/check-consumers.mjs",

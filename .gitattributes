@@ -1,0 +1,3 @@
+# M-05: GitHub's archive of a commit (what npm installs this package from) writes that commit's id
+# into build-commit.txt; the build copies it into dist/build-stamp.json (scripts/write-build-stamp.mjs).
+build-commit.txt export-subst
