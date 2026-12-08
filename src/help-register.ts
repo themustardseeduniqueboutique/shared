@@ -383,6 +383,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Each sale shows Sent once the back office has it. Waiting sales send by themselves when the internet is back.',
           'Tap Sync now to send them right away.',
           'A refused sale shows in red: tell a manager (they fix it in the back office, Needs attention).',
+          'Once a manager has resolved it there, it shows Resolved by a manager with their note, within a minute. The server never had that sale, so it can\'t be voided here.',
         ],
       },
       { id: 'return', title: 'Take something back from a receipt', steps: ['Go to Sell, tap Return items (F3) and type the receipt number.'] },
