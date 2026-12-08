@@ -135,6 +135,38 @@ describe('gift card lines and tenders in sale records', () => {
     expect(verifySaleRecord(record([line], [{ type: 'gift_card' }]))).toContain('tender t0: gift card tender needs the card code in accountId');
   });
 
+  it("E-14 S1-24: a receipt's last 4 only where the API fills in the card: a refund naming its payment, a card coming back with its receipt", () => {
+    const line = { lineId: 'l1', variantId: 'v1', quantity: 1, unitPriceCents: 1000, taxClassId: null };
+    const masked = maskGiftCardCode(CODE);
+    const refund = (t: Partial<SaleRecord['tenders'][number]>) => {
+      const r = record([line], [{ type: 'gift_card', ...t }]);
+      r.kind = 'return';
+      r.lines[0]!.returned = true;
+      r.lines[0]!.originalLineId = 'orig-line';
+      r.originalSaleId = '7f1d2b1e-6a59-4d55-9a49-6a2a2a1d9b11';
+      r.tenders[0]!.amountCents = -1000;
+      return r;
+    };
+    const named = { saleId: '7f1d2b1e-6a59-4d55-9a49-6a2a2a1d9b11', tenderId: 'gc-1' };
+    expect(verifySaleRecord(refund({ accountId: masked, originalTender: named }))).toEqual([]);
+    expect(verifySaleRecord(refund({ accountId: CODE, originalTender: named }))).toEqual([]);
+    // Naming no payment, or paying with it, needs the whole number.
+    expect(verifySaleRecord(refund({ accountId: masked }))).toContain('tender t0: gift card tender needs the card code in accountId');
+    expect(verifySaleRecord(record([line], [{ type: 'gift_card', accountId: masked, originalTender: named }]))).toContain('tender t0: gift card tender needs the card code in accountId');
+    // Only the masked form itself: anything else with a * is not a card.
+    expect(verifySaleRecord(refund({ accountId: '***1234', originalTender: named }))).toContain('tender t0: gift card tender needs the card code in accountId');
+    expect(verifySaleRecord(refund({ originalTender: named }))).toContain('tender t0: gift card tender needs the card code in accountId');
+
+    // A gift card coming back with its receipt may carry the receipt's last 4; a card sold may not.
+    const back = record([gcLine], [{}], [{ giftCardCode: masked }]);
+    back.kind = 'return';
+    back.tenders[0]!.amountCents = -5000;
+    back.lines[0]!.originalLineId = 'orig-line';
+    back.originalSaleId = '7f1d2b1e-6a59-4d55-9a49-6a2a2a1d9b11';
+    expect(verifySaleRecord(back)).toEqual([]);
+    expect(verifySaleRecord(record([gcLine], [{}], [{ giftCardCode: masked }]))).toContain('line g1: gift card line needs a valid giftCardCode');
+  });
+
   it('prints the gift card tender masked', () => {
     const line = { lineId: 'l1', variantId: 'v1', quantity: 1, unitPriceCents: 1000, taxClassId: null };
     const text = receiptToText(buildReceipt(record([line], [{ type: 'gift_card', accountId: CODE }]), { name: 'S', addressLines: [] }));

@@ -59,6 +59,16 @@ export function maskGiftCardCode(code: string): string {
   return `****${code.slice(-4)}`;
 }
 
+/**
+ * A number masked by `maskGiftCardCode` ("****1234"; E-14 S1-24: what a store register's receipt lookup
+ * shows for a gift card), not a card: a real card's number never holds a `*`. Never load or create a
+ * card from it. A record may carry one only where the API fills in the card from its own books (see
+ * `verifyGiftCards`).
+ */
+export function isMaskedGiftCardCode(raw: string): boolean {
+  return /^\*{4}[A-Z0-9]{4}$/.test(raw);
+}
+
 /** Luhn check digit for a string of digits (the same scheme payment card numbers use). */
 export function luhnCheckDigit(digits: string): string {
   let sum = 0;
@@ -485,6 +495,13 @@ export function isGiftCardLine(line: Pick<SaleLine, 'variantId' | 'giftCardCode'
  * Returning a gift card purchase is allowed only with the receipt (the returned line names the
  * original sale line); the API takes the value back off the card and refuses the return if the
  * card no longer holds it. A card can't pay for, or receive a refund on, its own load.
+ *
+ * E-14 S1-24: a store register sees a gift card on a receipt it looked up by its last 4 only. Two
+ * places may carry that masked number, because the API fills in the card from its own books before it
+ * checks or stores the record (and checks it again then): a refund onto a gift card that names the
+ * payment it goes back to (`originalTender`), and a gift card purchase coming back with its receipt
+ * (the receipt line names the card). A payment, a card sold or loaded, or any other refund needs the
+ * whole number.
  */
 export function verifyGiftCards(sale: Pick<SaleRecord, 'kind' | 'lines' | 'tenders'>): string[] {
   const problems: string[] = [];
@@ -493,7 +510,10 @@ export function verifyGiftCards(sale: Pick<SaleRecord, 'kind' | 'lines' | 'tende
     if (!isGiftCardLine(l)) continue;
     const tag = `line ${l.lineId}`;
     if (l.variantId !== GIFT_CARD_VARIANT_ID) problems.push(`${tag}: gift card line must use variant "${GIFT_CARD_VARIANT_ID}"`);
-    if (!l.giftCardCode || !isValidGiftCardCode(l.giftCardCode)) problems.push(`${tag}: gift card line needs a valid giftCardCode`);
+    const backWithReceipt = lineSign(sale, l) < 0 && l.originalLineId !== null;
+    if (l.giftCardCode && backWithReceipt && isMaskedGiftCardCode(l.giftCardCode)) {
+      // The receipt's last 4: the API fills in the card the receipt line sold.
+    } else if (!l.giftCardCode || !isValidGiftCardCode(l.giftCardCode)) problems.push(`${tag}: gift card line needs a valid giftCardCode`);
     else loaded.add(l.giftCardCode);
     if (l.quantity !== 1) problems.push(`${tag}: gift card line quantity must be 1`);
     if (l.taxCents !== 0 || l.taxClassId !== null) problems.push(`${tag}: gift cards are not taxable`);
@@ -503,6 +523,7 @@ export function verifyGiftCards(sale: Pick<SaleRecord, 'kind' | 'lines' | 'tende
   }
   for (const t of sale.tenders) {
     if (t.type !== 'gift_card') continue;
+    if (t.accountId && t.amountCents < 0 && t.originalTender && isMaskedGiftCardCode(t.accountId)) continue; // the API fills in the card on that payment
     if (!t.accountId || !isValidGiftCardCode(t.accountId)) problems.push(`tender ${t.id}: gift card tender needs the card code in accountId`);
     else if (loaded.has(t.accountId)) problems.push(`tender ${t.id}: a gift card can't pay for (or be refunded on) its own load`);
   }

@@ -385,10 +385,17 @@ export interface RefundShare {
   /** Receipts this part came from. */
   saleIds: string[];
   amountCents: Cents;
+  /** A gift card payment's share: that payment, for the refund to name (`SaleTender.originalTender`, E-14 S1-24). */
+  originalTender?: { saleId: string; tenderId: string };
 }
 
-/** Where a payment's refund goes, as a grouping key. */
-export function shareKeyFor(t: SaleTender | null): { key: string; type: ShareType } {
+/**
+ * Where a payment's refund goes, as a grouping key. A gift card payment on a known receipt (`saleId`)
+ * is its own share, keyed by that payment (`gift_card:<saleId>:<payment id>`), not by the number: a
+ * store register sees only a card's last 4 on another register's receipt (E-14 S1-24), and two cards
+ * ending the same way must not merge. A refund onto it names that payment (`originalTender`).
+ */
+export function shareKeyFor(t: SaleTender | null, saleId?: string | null): { key: string; type: ShareType } {
   if (!t) return { key: 'other', type: 'other' };
   switch (t.type) {
     case 'card':
@@ -396,14 +403,20 @@ export function shareKeyFor(t: SaleTender | null): { key: string; type: ShareTyp
     case 'cash':
     case 'cash_rounding': // normally folded into its cash tender first (foldCashRounding)
       return { key: 'cash', type: 'cash' };
+    case 'gift_card':
+      return { key: saleId ? giftCardShareKey(saleId, t.id) : `gift_card:${t.accountId ?? ''}`, type: 'gift_card' };
     case 'points':
     case 'store_credit':
-    case 'gift_card':
       return { key: `${t.type}:${t.accountId ?? ''}`, type: t.type };
     default:
       // Paid online or with a layaway deposit: not refundable to that payment at a register.
       return { key: t.type, type: t.type };
   }
+}
+
+/** The share key of a gift card payment (`shareKeyFor`), and of a refund that names it (`originalTender`). */
+export function giftCardShareKey(saleId: string, tenderId: string): string {
+  return `gift_card:${saleId}:${tenderId}`;
 }
 
 export interface ReturnedFromReceipt {
@@ -425,8 +438,8 @@ export function refundShares(receipts: readonly ReturnedFromReceipt[], noReceipt
   const groups = new Map<string, RefundShare>();
   const add = (t: SaleTender | null, saleId: string | null, cents: number) => {
     if (cents <= 0) return;
-    const { key, type } = shareKeyFor(t);
-    const g = groups.get(key) ?? { key, type, tender: t, saleIds: [], amountCents: 0 };
+    const { key, type } = shareKeyFor(t, t ? saleId : null);
+    const g = groups.get(key) ?? { key, type, tender: t, saleIds: [], amountCents: 0, ...(type === 'gift_card' && t && saleId ? { originalTender: { saleId, tenderId: t.id } } : {}) };
     g.amountCents += cents;
     if (saleId && !g.saleIds.includes(saleId)) g.saleIds.push(saleId);
     groups.set(key, g);
