@@ -99,8 +99,15 @@ export function generateGiftCardCode(): string {
   return body + luhnCheckDigit(body);
 }
 
-export const GIFT_CARD_STATUSES = ['active', 'disabled'] as const;
+/**
+ * active = can pay and take value · disabled = turned off by a manager (lost, stolen, replaced) ·
+ * pending = a digital card the website issued for an order that isn't in the books yet (S1-02): it
+ * holds nothing and can't pay or take value until that order arrives, then it is active.
+ */
+export const GIFT_CARD_STATUSES = ['active', 'disabled', 'pending'] as const;
 export type GiftCardStatus = (typeof GIFT_CARD_STATUSES)[number];
+/** What a manager can set a card to (a card waits for its web order only when the website issues it). */
+export const GIFT_CARD_SETTABLE_STATUSES = ['active', 'disabled'] as const;
 
 /** plastic = a card in the customer's hand (sold at a register); digital = sold on the website and emailed. */
 export const GIFT_CARD_KINDS = ['plastic', 'digital'] as const;
@@ -214,7 +221,7 @@ export const GiftCardAdjustSchema = z.object({
 export type GiftCardAdjust = z.infer<typeof GiftCardAdjustSchema>;
 
 export const GiftCardUpdateSchema = z.object({
-  status: z.enum(GIFT_CARD_STATUSES).optional(),
+  status: z.enum(GIFT_CARD_SETTABLE_STATUSES).optional(),
   expiresAt: isoDate.nullable().optional(),
   customerId: id.nullable().optional(),
   /** Required when disabling or re-enabling a card. */
@@ -320,10 +327,16 @@ export const WebGiftCardIssueResponseSchema = z.object({
   /** The whole code, for the website to email. The same code comes back on a retry for this sale and line. */
   code: z.string(),
   last4: z.string(),
+  /** What the card holds once its order is in the books (the amount issued). */
   balanceCents: nonNegCents,
   kind: z.enum(GIFT_CARD_KINDS),
   /** false when this sale line had already been issued (a retry). */
   created: z.boolean(),
+  /**
+   * S1-02: true until the order is in the books. The card can't pay yet; it becomes active when the
+   * pushed order's gift card line names it for this amount, so email the number after the push.
+   */
+  waitingForOrder: z.boolean().default(false),
 });
 
 /**
@@ -343,9 +356,14 @@ export type WebGiftCardRedeem = z.infer<typeof WebGiftCardRedeemSchema>;
 export const WebGiftCardReleaseSchema = z.object({ saleId: z.uuid(), code: z.string().min(1).max(80) });
 export type WebGiftCardRelease = z.infer<typeof WebGiftCardReleaseSchema>;
 
-/** A web order refunded onto the card it was paid with (saleId = the refund's return record). */
+/**
+ * A web order refunded onto the card it was paid with (saleId = the refund's return record). S1-02:
+ * `originalSaleId` is the order's sale (as on the return record): it must be in the books, and the
+ * card gets back at most what it paid on that order, less what was refunded to it before.
+ */
 export const WebGiftCardRefundSchema = z.object({
   saleId: z.uuid(),
+  originalSaleId: z.uuid(),
   code: z.string().min(1).max(80),
   amountCents: cents.refine((v) => v > 0 && v <= GIFT_CARD_MAX_LOAD_CENTS * 5, 'must be more than $0'),
 });
@@ -390,6 +408,8 @@ export const WebSavedGiftCardSchema = z.object({
   saved: z.boolean(),
   /** A transfer to someone else is waiting for them to accept. */
   transferPending: z.boolean(),
+  /** S1-02: issued for a web order that isn't in the books yet: it can't be used yet (show "Not ready yet", not a balance). */
+  waitingForOrder: z.boolean().default(false),
 });
 export const WebSavedGiftCardsResponseSchema = z.object({ cards: z.array(WebSavedGiftCardSchema) });
 

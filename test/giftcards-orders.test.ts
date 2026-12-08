@@ -4,7 +4,13 @@ import { SaleRecordSchema, type SaleRecord } from '../src/schemas.js';
 import { verifySaleRecord } from '../src/verify.js';
 import { buildReceipt, receiptToText } from '../src/receipt.js';
 import {
+  GIFT_CARD_STATUSES,
   GIFT_CARD_VARIANT_ID,
+  GiftCardLookupResponseSchema,
+  GiftCardUpdateSchema,
+  WebGiftCardIssueResponseSchema,
+  WebGiftCardRefundSchema,
+  WebSavedGiftCardSchema,
   giftCardOnlineUse,
   generateGiftCardCode,
   isLuhnValid,
@@ -211,5 +217,34 @@ describe('gift cards online: who may use a card (owner rule, as the website plug
     expect(giftCardOnlineUse(card('c1', null, 'me'), 'me')).toEqual({ ok: true });
     expect(giftCardOnlineUse(card(null, null, null), 'me')).toEqual({ ok: true }); // staff-issued
     expect(giftCardOnlineUse(card('c1', null, null), 'me')).toMatchObject({ ok: false, message: 'That gift card is not associated with your account.' });
+  });
+});
+
+describe('S1-02: cards the website issues wait for their order; refunds name the order', () => {
+  const order = '0b8f3c2e-5d1a-4c7e-9f2b-3a4d5e6f7a8b';
+  const refund = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+
+  it('a card can be pending, and only the API makes it so: a manager sets active or disabled', () => {
+    expect(GIFT_CARD_STATUSES).toContain('pending');
+    expect(GiftCardUpdateSchema.safeParse({ status: 'pending', reason: 'x' }).success).toBe(false);
+    expect(GiftCardUpdateSchema.parse({ status: 'active', reason: 'Order checked' }).status).toBe('active');
+    const lookup = { code: '6006491234567890128', found: true, balanceCents: 0, status: 'pending', expiresAt: null, redeemable: false, loadable: false, message: 'Not ready yet' };
+    expect(GiftCardLookupResponseSchema.parse(lookup).status).toBe('pending');
+  });
+
+  it('a refund onto a card names the order it paid for', () => {
+    const body = { saleId: refund, code: '6006491234567890128', amountCents: 1000 };
+    expect(WebGiftCardRefundSchema.safeParse(body).success).toBe(false);
+    expect(WebGiftCardRefundSchema.safeParse({ ...body, originalSaleId: 'not-an-id' }).success).toBe(false);
+    expect(WebGiftCardRefundSchema.parse({ ...body, originalSaleId: order }).originalSaleId).toBe(order);
+  });
+
+  it('issued and saved cards say whether they wait for their order (older answers read as not waiting)', () => {
+    const issued = { code: '6006491234567890128', last4: '0128', balanceCents: 5000, kind: 'digital', created: true };
+    expect(WebGiftCardIssueResponseSchema.parse(issued).waitingForOrder).toBe(false);
+    expect(WebGiftCardIssueResponseSchema.parse({ ...issued, waitingForOrder: true }).waitingForOrder).toBe(true);
+    const saved = { code: '6006491234567890128', last4: '0128', balanceCents: 0, kind: 'digital', status: 'pending', expiresAt: null, saved: false, transferPending: false };
+    expect(WebSavedGiftCardSchema.parse(saved).waitingForOrder).toBe(false);
+    expect(WebSavedGiftCardSchema.parse({ ...saved, waitingForOrder: true }).waitingForOrder).toBe(true);
   });
 });
