@@ -208,8 +208,8 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Sell or reload a card',
         steps: [
           'Tap More…, then Gift card (F10), then Sell or reload.',
-          'Scan the card (or type its number) and type the amount.',
-          'The card goes on the sale: take payment as usual.',
+          'Scan the card (or type its number), then tap an amount or type one.',
+          'Tap Add … to the sale: the card goes on the sale. Take payment as usual.',
           'A gift card slip with the balance prints with the receipt.',
         ],
       },
@@ -239,7 +239,8 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           "Ring up the items and add the customer: a layaway needs their customer record (if they aren't found, tap New customer).",
           'Tap More…, then Layaway / Orders, then Put this sale on layaway.',
-          'Type the deposit and tap Take deposit (or No deposit now), then take the payment.',
+          'Check the Pay by date (a note is optional) and tap Create layaway.',
+          'Tap or type the deposit and tap Take deposit (or No deposit now), then take the payment.',
           'The order slip prints with what is still owed.',
           "Layaways and special orders need the internet (Erply's offline mode can't do them either): with no internet, write it down and enter it when the internet is back.",
         ],
@@ -250,7 +251,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           'More…, then Layaway / Orders, then New special order.',
           'Describe each item (brand, style, size, color) and its price.',
-          'Take the deposit.',
+          'Tap Create special order, then take the deposit.',
         ],
       },
       {
@@ -277,7 +278,7 @@ export const REGISTER_HELP: HelpTopic[] = [
     title: 'Customers on a sale',
     purpose: 'Add the customer to a sale so they earn points, can use store credit, and their purchases are kept together.',
     tasks: [
-      { id: 'attach', title: 'Add a customer to the sale', steps: ['Tap + Customer (F6).', 'Search by name, phone or email, then tap Use for this sale.'] },
+      { id: 'attach', title: 'Add a customer to the sale', steps: ['Tap + Customer (F6).', 'Search by name, phone or email, and tap the customer: they go on the sale and their details open.', 'Tap Done. The sale shows their name, points and store credit.'] },
       {
         id: 'new',
         title: 'Add a new customer',
@@ -298,7 +299,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'The receipt shows the points used, the points earned and the balance.',
         ],
       },
-      { id: 'change', title: 'Change or remove the customer', steps: ["Remove (next to the customer's name) takes them off the sale.", 'Details shows their purchases and notes, with Change customer.'] },
+      { id: 'change', title: 'Change or remove the customer', steps: ["Remove (under the customer's name) takes them off the sale.", 'Details shows their purchases and notes, with Change customer.'] },
     ],
     manager: ['Merging two records of the same person (Merge duplicate…).'],
     related: ['sell'],
