@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LABEL_ITEMS_MAX } from './inventory.js';
 import { DimensionMmSchema, WeightGramsSchema, formatDimensions, formatWeight } from './website-catalog.js';
 
 /**
@@ -120,6 +121,11 @@ export const BulkEditChangeSchema = z
     lengthMm: DimensionMmSchema.nullable().optional(),
     widthMm: DimensionMmSchema.nullable().optional(),
     heightMm: DimensionMmSchema.nullable().optional(),
+    /**
+     * Tax class (X-49 step 2). Set only, never cleared: a product with no tax class sells untaxed, so
+     * a bulk edit that cleared it would stop charging sales tax on every item it matched.
+     */
+    taxClassId: id.optional(),
   })
   .refine((c) => bulkChangeFields(c).length > 0, 'Choose something to change.')
   .refine(
@@ -148,9 +154,24 @@ export const BULK_PRODUCT_FIELDS = [
 ] as const;
 export type BulkProductField = (typeof BULK_PRODUCT_FIELDS)[number];
 
+/**
+ * Product fields a change can set that are listed apart from BULK_PRODUCT_FIELDS (X-49 step 2: the
+ * tax class). Adding one there would widen BulkProductField, which the api maps exhaustively (a
+ * Record of columns), and stop api main building on its next pin move; listed here, a consumer that
+ * doesn't know the field yet still builds. bulkChangeFields names them with the others.
+ */
+export const BULK_EXTRA_PRODUCT_FIELDS = ['taxClassId'] as const;
+export type BulkExtraProductField = (typeof BULK_EXTRA_PRODUCT_FIELDS)[number];
+
 /** The fields a change touches ('price' and/or product fields). */
-export function bulkChangeFields(c: { price?: unknown } & Partial<Record<BulkProductField, unknown>>): ('price' | BulkProductField)[] {
-  return [...(c.price !== undefined ? (['price'] as const) : []), ...BULK_PRODUCT_FIELDS.filter((f) => c[f] !== undefined)];
+export function bulkChangeFields(
+  c: { price?: unknown } & Partial<Record<BulkProductField | BulkExtraProductField, unknown>>,
+): ('price' | BulkProductField | BulkExtraProductField)[] {
+  return [
+    ...(c.price !== undefined ? (['price'] as const) : []),
+    ...BULK_PRODUCT_FIELDS.filter((f) => c[f] !== undefined),
+    ...BULK_EXTRA_PRODUCT_FIELDS.filter((f) => c[f] !== undefined),
+  ];
 }
 
 export const BulkEditRequestSchema = z.object({
@@ -162,6 +183,30 @@ export type BulkEditRequest = z.infer<typeof BulkEditRequestSchema>;
 /** Apply = the preview request plus the preview's token (refused if what would change has changed since). */
 export const BulkEditApplySchema = BulkEditRequestSchema.extend({ token: z.string().min(8).max(128) });
 export type BulkEditApply = z.infer<typeof BulkEditApplySchema>;
+
+/** Most items whose ids a match lists (`items: true`): as many as one print of labels holds. */
+export const BULK_MATCH_ITEMS_MAX = LABEL_ITEMS_MAX;
+
+/** POST /bulk-edits/match: what a filter selects; `items: true` also lists the items (X-49: labels for the products a list matches). */
+export const BulkMatchRequestSchema = z.object({
+  filter: BulkEditFilterSchema,
+  items: z.boolean().optional(),
+});
+export type BulkMatchRequest = z.infer<typeof BulkMatchRequestSchema>;
+
+/** The answer to POST /bulk-edits/match. */
+export interface BulkMatchSummary {
+  matchedItems: number;
+  matchedProducts: number;
+  /** The first 50 items. */
+  sample: { variantId: string; name: string; sku: string; priceCents: number; onHand: number }[];
+  /**
+   * Asked for with `items: true`: every matched item with its stock (0 when it doesn't track stock),
+   * or null when more than BULK_MATCH_ITEMS_MAX match. Left out when not asked for (and by APIs
+   * older than X-49 step 2).
+   */
+  items?: { variantId: string; onHand: number }[] | null;
+}
 
 /**
  * Rounds a price: 'end99' to the nearest price ending in .99, 'whole' to the nearest dollar.
@@ -242,12 +287,15 @@ export type BulkProductValues = Partial<{
   heightMm: number | null;
 }>;
 
-/** One product whose category, brand, vendor or flags would change. */
+/** A product's values in a preview row: BulkProductValues and the extra fields (the tax class, X-49). */
+export type BulkProductRowValues = BulkProductValues & Partial<{ taxClassId: string | null }>;
+
+/** One product whose category, brand, vendor, tax class or flags would change. */
 export interface BulkProductRow {
   productId: string;
   name: string;
-  before: BulkProductValues;
-  after: BulkProductValues;
+  before: BulkProductRowValues;
+  after: BulkProductRowValues;
 }
 
 export interface BulkEditPreview {
@@ -291,7 +339,7 @@ export interface BulkEditBatch {
 }
 
 /** "−25 %, ending .99 · category Clearance · final sale" from a change. */
-export function describeBulkChange(c: BulkEditChange, names: { category?: string | null; brand?: string | null; vendor?: string | null } = {}): string {
+export function describeBulkChange(c: BulkEditChange, names: { category?: string | null; brand?: string | null; vendor?: string | null; taxClass?: string | null } = {}): string {
   const parts: string[] = [];
   const usd = (n: number) => `${n < 0 ? '−' : ''}$${(Math.abs(n) / 100).toFixed(2)}`;
   if (c.price) {
@@ -306,6 +354,7 @@ export function describeBulkChange(c: BulkEditChange, names: { category?: string
   ref(c.categoryId, 'category', names.category);
   ref(c.brandId, 'brand', names.brand);
   ref(c.vendorId, 'vendor', names.vendor);
+  ref(c.taxClassId, 'tax class', names.taxClass);
   const flag = (v: boolean | undefined, on: string, off: string) => v !== undefined && parts.push(v ? on : off);
   flag(c.finalSale, 'final sale', 'not final sale');
   flag(c.noPoints, 'no points', 'earns points');

@@ -778,8 +778,11 @@ export function addMarginMeasures(a: MarginMeasures, b: Omit<MarginMeasures, 'gr
 
 // ---------- Labels ----------
 
+/** Most items one label request (one print) holds, and most labels of one item. */
+export const LABEL_ITEMS_MAX = 1000;
+
 export const LabelRequestSchema = z.object({
-  items: z.array(z.object({ variantId: id, quantity: z.int().min(1).max(1000) })).min(1).max(1000),
+  items: z.array(z.object({ variantId: id, quantity: z.int().min(1).max(LABEL_ITEMS_MAX) })).min(1).max(LABEL_ITEMS_MAX),
 });
 export type LabelRequest = z.infer<typeof LabelRequestSchema>;
 

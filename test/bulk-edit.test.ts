@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { BulkEditChangeSchema, BulkEditFilterSchema, bulkChangeFields, bulkNewPrice,
+import { BULK_MATCH_ITEMS_MAX, BulkEditChangeSchema, BulkEditFilterSchema, BulkMatchRequestSchema, bulkChangeFields, bulkNewPrice,
   bulkPriceOutcome, describeBulkChange, roundPrice } from '../src/bulk-edit.js';
+import { LABEL_ITEMS_MAX, LabelRequestSchema } from '../src/inventory.js';
 
 describe('rounding', () => {
   it('ends in .99: the nearest one, halves go down, never below $0.99', () => {
@@ -76,5 +77,29 @@ describe('request schemas', () => {
     expect(describeBulkChange(BulkEditChangeSchema.parse({ price: { mode: 'amount', cents: 500 }, brandId: null }))).toBe('Price +$5.00 · no brand');
     expect(describeBulkChange(BulkEditChangeSchema.parse({ price: { mode: 'set', cents: 1999 }, rounding: 'whole', active: false }))).toBe('Price $19.99 · off sale');
     expect(describeBulkChange(BulkEditChangeSchema.parse({ noDiscounts: true }))).toBe('No discounts');
+    expect(describeBulkChange(BulkEditChangeSchema.parse({ taxClassId: 't1', vendorId: 'v1' }), { taxClass: 'Clothing', vendor: 'Sunny' })).toBe('Vendor Sunny · tax class Clothing');
+  });
+
+  it('the tax class (X-49 step 2): set on its own or with the rest, never cleared (no tax class sells untaxed)', () => {
+    const c = BulkEditChangeSchema.parse({ taxClassId: 't1' });
+    expect(c).toEqual({ taxClassId: 't1', rounding: 'none' });
+    expect(bulkChangeFields(c)).toEqual(['taxClassId']);
+    expect(bulkChangeFields(BulkEditChangeSchema.parse({ price: { mode: 'set', cents: 500 }, taxClassId: 't1', finalSale: true }))).toEqual(['price', 'finalSale', 'taxClassId']);
+    expect(BulkEditChangeSchema.safeParse({ taxClassId: null }).success).toBe(false);
+    expect(BulkEditChangeSchema.safeParse({ taxClassId: '' }).success).toBe(false);
+  });
+});
+
+describe('a match that lists its items (X-49 step 2: labels for what a list matches)', () => {
+  it('asks for the items only when told to, and lists at most what one print of labels holds', () => {
+    expect(BulkMatchRequestSchema.parse({ filter: {} })).toEqual({ filter: BulkEditFilterSchema.parse({}) });
+    expect(BulkMatchRequestSchema.parse({ filter: { q: 'dress' }, items: true }).items).toBe(true);
+    expect(BulkMatchRequestSchema.safeParse({ filter: {}, items: 'yes' }).success).toBe(false);
+    expect(BULK_MATCH_ITEMS_MAX).toBe(LABEL_ITEMS_MAX);
+    expect(LABEL_ITEMS_MAX).toBe(1000); // one print, as before the limit had a name
+    const one = { variantId: 'v1', quantity: 1 };
+    expect(LabelRequestSchema.safeParse({ items: Array.from({ length: LABEL_ITEMS_MAX }, () => one) }).success).toBe(true);
+    expect(LabelRequestSchema.safeParse({ items: Array.from({ length: LABEL_ITEMS_MAX + 1 }, () => one) }).success).toBe(false);
+    expect(LabelRequestSchema.safeParse({ items: [{ variantId: 'v1', quantity: LABEL_ITEMS_MAX + 1 }] }).success).toBe(false);
   });
 });
