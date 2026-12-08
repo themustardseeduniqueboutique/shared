@@ -109,7 +109,7 @@ const tagsInput = z
     return tags.filter((t) => (seen.has(t.toLowerCase()) ? false : (seen.add(t.toLowerCase()), true)));
   });
 
-/** What staff type when creating or editing a customer. Update replaces all of these fields. */
+/** What staff type when creating or editing a customer. Update replaces all of these fields (`marketingTexts` only when it is sent). */
 export const CustomerInputSchema = z.object({
   firstName: z.string().trim().min(1, 'First name is required').max(CUSTOMER_LIMITS.name),
   lastName: z.string().trim().max(CUSTOMER_LIMITS.name).default(''),
@@ -117,7 +117,17 @@ export const CustomerInputSchema = z.object({
   phone: phoneInput,
   notes: z.string().max(CUSTOMER_LIMITS.notes).nullish().transform((v) => blankToNull(v)),
   tags: tagsInput,
+  /**
+   * Offers by email (the store's news). Customers brought over from Erply start signed up (D65,
+   * M-23); every marketing email carries an unsubscribe link (the email tool adds it).
+   */
   marketingOptIn: z.boolean().default(false),
+  /**
+   * Offers by text: only with the customer's written consent (D65), recorded with its date. Left
+   * out, it stays as it is (an older register, the website and the import don't send it); a new
+   * customer without it gets no texts.
+   */
+  marketingTexts: z.boolean().optional(),
 });
 /** What callers send (optional fields may be left out). */
 export type CustomerInput = z.input<typeof CustomerInputSchema>;
@@ -132,7 +142,12 @@ export const CustomerSchema = z.object({
   phone: z.string().max(CUSTOMER_LIMITS.phone).nullable(),
   notes: z.string().max(CUSTOMER_LIMITS.notes).nullable(),
   tags: z.array(z.string().max(CUSTOMER_LIMITS.tag)),
+  /** Offers by email (CustomerInputSchema). */
   marketingOptIn: z.boolean(),
+  /** Offers by text, with the customer's written consent. Optional so older readers keep working; missing = no. */
+  marketingTexts: z.boolean().optional(),
+  /** When the customer agreed to texts; null when they haven't. */
+  marketingTextsAt: isoDate.nullable().optional(),
   /** Usually >= 0; can dip below zero when a return takes back points already spent. */
   pointsBalance: z.int(),
   /** Usually >= 0 (spending is checked online first). */

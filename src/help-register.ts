@@ -96,6 +96,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'One item: tap Discount on its line. Pick why first if you like (Damaged, Price match, Staff, Loyalty, or Other and type it): it shows in the Discounts report.',
           'Wrong price on the tag: tap Price on the line, type the new price and the reason.',
           'A manager approves discounts and price changes with their PIN.',
+          "A discount you give doesn't add to a promotion on the same item: the item gets whichever saves the customer more.",
         ],
       },
       {
@@ -128,7 +129,7 @@ export const REGISTER_HELP: HelpTopic[] = [
     ],
     where: [
       'Shortcut keys are on the buttons: F1 help, F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold, F10 gift card. Quick keys has no key: tap it.',
-      'More… has everything else: held sales, notes, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, the X report and closing the day.',
+      'More… has everything else: held sales, notes, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, Day so far and closing the day.',
       'The top bar says Synced when every sale has been sent. Selling works without internet: sales send by themselves when it is back. Tap Offline in the top bar to see what still works and what needs the server.',
     ],
     manager: ['Discounts and price changes.', 'Opening the drawer without a sale.', 'Custom items over the store limit.', 'Tax-exempt sales on an expired certificate.'],
@@ -236,10 +237,11 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'layaway',
         title: 'Start a layaway',
         steps: [
-          'Ring up the items and add the customer.',
+          "Ring up the items and add the customer: a layaway needs their customer record (if they aren't found, tap New customer).",
           'Tap More…, then Layaway / Orders, then Put this sale on layaway.',
           'Type the deposit and tap Take deposit (or No deposit now), then take the payment.',
           'The order slip prints with what is still owed.',
+          "Layaways and special orders need the internet (Erply's offline mode can't do them either): with no internet, write it down and enter it when the internet is back.",
         ],
       },
       {
@@ -281,7 +283,8 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Add a new customer',
         steps: [
           'In the customer search, tap New customer.',
-          'Type the name and a phone or email. Tick the box if they agree to offers.',
+          'Type the name and a phone or email.',
+          "Offers by email: tick if they want the store's news by email. Offers by text: tick only if they agreed in writing.",
           'If it says Already a customer?, use that record instead of making a second one.',
         ],
       },
@@ -393,7 +396,7 @@ export const REGISTER_HELP: HelpTopic[] = [
   {
     id: 'day',
     title: 'Day (cash office)',
-    purpose: 'Open the day with the cash in the drawer, record cash put in or taken out, and close the day with a count and a Z report.',
+    purpose: 'Open the day with the cash in the drawer, record cash put in or taken out, and close the day with a count (the day closing).',
     tasks: [
       {
         id: 'open',
@@ -409,7 +412,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Tap Save and open the drawer. A slip prints: keep the receipt for anything paid out.',
         ],
       },
-      { id: 'x-report', title: 'Check the day so far (manager)', steps: ['More…, then X report.', 'It shows the sales and the expected cash so far. The day stays open.'] },
+      { id: 'x-report', title: 'Check the day so far (manager)', steps: ['More…, then Day so far.', 'It shows the sales and the expected cash so far. The day stays open.'] },
       {
         id: 'close',
         title: 'Close the day (manager)',
@@ -417,12 +420,12 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Finish or hold any sale still open.',
           'More…, then Close the day, and count all the cash in the drawer (bills and coins).',
           'See what was expected, then type what stays in the drawer for tomorrow: the rest is the bank deposit.',
-          'The Z report prints. Put it in the bank bag with the deposit.',
-          'Card (other machine) payments are listed on the Z report: tick each one off on that machine\'s end-of-day batch report.',
+          'The day closing prints (Erply calls it the X-report). Put it in the bank bag with the deposit.',
+          'Card (other machine) payments are listed on the day closing: tick each one off on that machine\'s end-of-day batch report.',
         ],
       },
     ],
-    manager: ['Cash in / out, the X report and closing the day.'],
+    manager: ['Cash in / out, Day so far and closing the day.'],
     related: ['sell'],
   },
   {

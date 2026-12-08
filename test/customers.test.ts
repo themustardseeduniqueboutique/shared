@@ -47,6 +47,13 @@ describe('customer input', () => {
     });
   });
 
+  it('offers by text are only changed when sent (an older register leaves them as they are)', () => {
+    expect(CustomerInputSchema.parse({ firstName: 'A' }).marketingTexts).toBeUndefined();
+    expect(CustomerInputSchema.parse({ firstName: 'A', marketingTexts: true })).toMatchObject({ marketingOptIn: false, marketingTexts: true });
+    expect(CustomerInputSchema.parse({ firstName: 'A', marketingOptIn: true, marketingTexts: false })).toMatchObject({ marketingOptIn: true, marketingTexts: false });
+    expect(CustomerInputSchema.safeParse({ firstName: 'A', marketingTexts: 'yes' }).success).toBe(false);
+  });
+
   it('rejects a missing first name, bad email and bad phone', () => {
     expect(CustomerInputSchema.safeParse({ firstName: ' ' }).success).toBe(false);
     expect(CustomerInputSchema.safeParse({ firstName: 'A', email: 'not-an-email' }).success).toBe(false);

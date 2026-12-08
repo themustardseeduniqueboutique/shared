@@ -47,6 +47,15 @@ export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 export const ORDER_TYPE_LABELS: Record<OrderType, string> = { layaway: 'Layaway', special_order: 'Special order' };
 
+/**
+ * A layaway needs the customer's record, not just a name (D61, Erply's way: "You cannot create a
+ * layaway payment for a default POS customer"); the register's New customer makes one. A special
+ * order can still be for a name and phone alone.
+ */
+export function orderNeedsCustomerRecord(type: OrderType): boolean {
+  return type === 'layaway';
+}
+
 /** Words staff see for a status, by order type. */
 export function orderStatusLabel(type: OrderType, status: OrderStatus): string {
   if (status === 'open') return type === 'layaway' ? 'Open' : 'Ordered';

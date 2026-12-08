@@ -14,7 +14,7 @@ import {
   maskGiftCardCode,
   normalizeGiftCardCode,
 } from '../src/giftcards.js';
-import { ORDER_ITEM_VARIANT_ID, ORDER_PAYMENT_VARIANT_ID, availableDeposit, isOverdue, orderBalance, orderStatusLabel, suggestedDeposit } from '../src/orders.js';
+import { ORDER_ITEM_VARIANT_ID, ORDER_PAYMENT_VARIANT_ID, availableDeposit, isOverdue, orderBalance, orderNeedsCustomerRecord, orderStatusLabel, suggestedDeposit } from '../src/orders.js';
 
 const CODE = '6006491234567890128';
 
@@ -139,6 +139,11 @@ describe('gift card lines and tenders in sale records', () => {
 
 describe('orders (layaway / special orders)', () => {
   const dep = { lineId: 'd1', variantId: ORDER_PAYMENT_VARIANT_ID, quantity: 1, unitPriceCents: 2000, taxClassId: null };
+
+  it('a layaway needs the customer record; a special order can be for a name alone (D61, M-23)', () => {
+    expect(orderNeedsCustomerRecord('layaway')).toBe(true);
+    expect(orderNeedsCustomerRecord('special_order')).toBe(false);
+  });
 
   it('a special-order item outside the catalog needs its order', () => {
     const item = { lineId: 'i1', variantId: ORDER_ITEM_VARIANT_ID, quantity: 1, unitPriceCents: 3000, taxClassId: null };

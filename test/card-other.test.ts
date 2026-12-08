@@ -197,7 +197,7 @@ describe('Card (other machine) tender (G-01)', () => {
     const steps = (topic: string, task: string) => REGISTER_HELP.find((t) => t.id === topic)!.tasks.find((t) => t.id === task)!.steps.join(' ');
     expect(steps('sell', 'pay')).toMatch(/Card terminal not working: tap Card \(other machine\) and a manager says yes\. Charge the card on the other card machine/);
     expect(steps('returns', 'refund')).toMatch(/tap Refund on the other card machine \(a manager says yes\), refund it on that machine, then tap Refunded/);
-    expect(steps('day', 'close')).toMatch(/Card \(other machine\) payments are listed on the Z report/);
+    expect(steps('day', 'close')).toMatch(/Card \(other machine\) payments are listed on the day closing/);
   });
 
   it('a void sends an other-machine payment back on that machine, in full, and says so when it does not', () => {
