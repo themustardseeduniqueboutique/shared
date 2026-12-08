@@ -148,6 +148,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Scan the receipt barcode or type its number (or pick it from Recent receipts on this register). Old receipts from Erply are found the same way.',
           'Tap + next to each item coming back and choose why it is coming back.',
           'Tap Add to sale.',
+          "The points the items earned come off the customer's points, on old Erply receipts too; the receipt shows them as Points taken back.",
         ],
       },
       {
