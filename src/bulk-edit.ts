@@ -21,9 +21,28 @@ export const BULK_MAX_ITEMS = 20_000;
 export const BULK_STOCK_FILTERS = ['any', 'in_stock', 'out', 'negative', 'low'] as const;
 export type BulkStockFilter = (typeof BULK_STOCK_FILTERS)[number];
 
+/**
+ * Items by whether they are for sale (X-49, the Products page's Status): `active` = the product and
+ * the item are for sale; `archived` = not for sale (the product, or that one item, was taken off
+ * sale); `all` = both.
+ */
+export const PRODUCT_STATUSES = ['active', 'archived', 'all'] as const;
+export type ProductStatus = (typeof PRODUCT_STATUSES)[number];
+
+/**
+ * The Products page's "Needs attention" checks (X-49). An item has a problem when it has no barcode
+ * (and tracks stock: a service or fee needs none), costs $0.00 (and isn't a price-at-sale item),
+ * is on the website with no shipping weight, or has the name an import gives a product that had
+ * none ("(no name) <code>"). A filter naming several matches items with ANY of them.
+ */
+export const PRODUCT_PROBLEMS = ['no_barcode', 'zero_price', 'no_weight', 'no_name'] as const;
+export type ProductProblem = (typeof PRODUCT_PROBLEMS)[number];
+/** How an imported product with no name is named (api src/cli/erply-map.ts: "(no name) <code>"). */
+export const NO_NAME_PREFIX = '(no name)';
+
 /** Which items: every criterion given must hold (AND). A null id means "none set". */
 export const BulkEditFilterSchema = z.object({
-  /** Name or SKU contains, or barcode equals. */
+  /** Search: every word (up to 8) is in the product's name, or the item's SKU or barcode (X-49; was: name or SKU contains, or barcode equals). */
   q: z.string().trim().max(100).optional(),
   categoryId: id.nullable().optional(),
   brandId: id.nullable().optional(),
@@ -43,6 +62,26 @@ export const BulkEditFilterSchema = z.object({
   onWebsite: z.boolean().optional(),
   /** Only products with no shipping weight entered (to fill them in before the website opens, C-17). */
   missingWeight: z.boolean().optional(),
+  // X-49 (the Products page's filters). All optional: a filter without them means what it meant before.
+  /** With `categoryId`: the categories under it too (G-21). */
+  includeSubcategories: z.boolean().optional(),
+  /** For sale, archived, or both. When given it wins over `includeInactive`. */
+  status: z.enum(PRODUCT_STATUSES).optional(),
+  /** Cost of one item from / to (items with no cost entered match neither). */
+  costMinCents: cents.optional(),
+  costMaxCents: cents.optional(),
+  /** Earns no loyalty points (true) or earns them (false). */
+  noPoints: z.boolean().optional(),
+  /** No discounts (true) or discounts allowed (false). */
+  noDiscounts: z.boolean().optional(),
+  /** Doesn't track stock (true: services, fees) or tracks it (false). */
+  nonStock: z.boolean().optional(),
+  /** Tax class; null = none. */
+  taxClassId: id.nullable().optional(),
+  /** Items with any of these problems (PRODUCT_PROBLEMS); empty = no check. */
+  problems: z.array(z.enum(PRODUCT_PROBLEMS)).max(PRODUCT_PROBLEMS.length).optional(),
+  /** Exactly these products' items (rows picked on the Products page); the other criteria still apply. */
+  productIds: z.array(id).max(BULK_MAX_ITEMS).optional(),
 });
 export type BulkEditFilter = z.infer<typeof BulkEditFilterSchema>;
 
