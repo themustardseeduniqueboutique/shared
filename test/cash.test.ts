@@ -6,6 +6,8 @@ import { receiptToText } from '../src/receipt.js';
 import { GIFT_CARD_VARIANT_ID } from '../src/giftcards.js';
 import { ORDER_PAYMENT_VARIANT_ID } from '../src/orders.js';
 import {
+  DAY_CLOSING_HEADING,
+  DAY_SO_FAR_HEADING,
   DenominationCountsSchema,
   ZReportSchema,
   shiftLineCategory,
@@ -167,6 +169,18 @@ describe('summarizeShift', () => {
     expect(text).toMatch(/Gift cards sold \(1\)\s+\$25\.00/);
     expect(text).toMatch(/Deposits taken \(1\)\s+\$10\.00/);
     expect(text).toContain('(gift cards and deposits are not sales)');
+    expect(text).toContain('DAY SO FAR - THE DAY STAYS OPEN');
+  });
+
+  it("heads the day slips with the glossary's words, never X or Z report", () => {
+    const x = summarizeShift({ type: 'x', shift, records: [s1], events });
+    const z = summarizeShift({ type: 'z', shift, records: [s1], events, count: { closedAt: '2026-11-30T23:00:00.000Z', closedBy: 'm1', countedCents: 15300, leftInDrawerCents: 10000 } });
+    for (const [r, heading] of [[x, DAY_SO_FAR_HEADING], [z, DAY_CLOSING_HEADING]] as const) {
+      const text = receiptToText(shiftReportLines(r, { width: 32, storeName: 'The Mustard Seed' }), 32);
+      expect(text.split('\n')[1]?.trim()).toBe(heading);
+      expect(text).not.toMatch(/\b[XZ] REPORT\b/i);
+      expect(heading.length).toBeLessThanOrEqual(32);
+    }
   });
 
   it('accepts Z reports from registers that predate gift card and deposit lines', () => {
@@ -181,7 +195,7 @@ describe('summarizeShift', () => {
   it('prints a readable Z report', () => {
     const z = summarizeShift({ type: 'z', shift, records: [s1, s2, s3, r1], events, count: { closedAt: '2026-11-30T23:00:00.000Z', closedBy: 'm1', countedCents: 15300, leftInDrawerCents: 10000 } });
     const text = receiptToText(shiftReportLines(z, { width: 42, storeName: 'The Mustard Seed', registerName: 'Front', names: { u1: 'Casey', m1: 'Morgan' } }), 42);
-    expect(text).toContain('Z REPORT - DAY CLOSE');
+    expect(text).toContain('DAY CLOSING - FINAL TOTALS');
     expect(text).toMatch(/= Expected in drawer\s+\$155\.00/);
     expect(text).toMatch(/SHORT\s+-\$2\.00/);
     expect(text).toMatch(/Deposit\s+\$53\.00/);

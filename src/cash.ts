@@ -557,13 +557,21 @@ export interface ShiftReportOptions {
 const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', card_other: CARD_OTHER_LABEL, gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online', check: 'Check', cash_rounding: 'Cash rounding' };
 export const tenderLabel = (type: string) => TENDER_LABELS[type] ?? type.replace(/_/g, ' ');
 
+/** The day slip's headings (the register's screens: "Day so far (the day stays open)", "Day closed: the final totals"). Each fits a 32-character receipt. */
+export const DAY_SO_FAR_HEADING = 'DAY SO FAR - THE DAY STAYS OPEN';
+export const DAY_CLOSING_HEADING = 'DAY CLOSING - FINAL TOTALS';
+
 function cols(left: string, right: string, width: number): string {
   const room = width - right.length - 1;
   const l = left.length > room ? left.slice(0, Math.max(0, room)) : left;
   return l + ' '.repeat(Math.max(1, width - l.length - right.length)) + right;
 }
 
-/** The X/Z report as receipt lines, for the receipt printer and on-screen/HTML previews. */
+/**
+ * The printed day slip as receipt lines, for the receipt printer and on-screen/HTML previews: "Day so
+ * far" while the day is open (type 'x', the old X report) and the "day closing" once it is closed
+ * (type 'z', the old Z report). The headings use the glossary's words (pos docs/glossary.md).
+ */
 export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): ReceiptLine[] {
   const w = opts.width ?? 42;
   const tz = opts.timeZone ?? 'America/Chicago';
@@ -580,7 +588,7 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
   const c = r.cash;
 
   if (opts.storeName) text(opts.storeName, { align: 'center', bold: true });
-  text(r.type === 'z' ? 'Z REPORT - DAY CLOSE' : 'X REPORT - DAY STILL OPEN', { align: 'center', bold: true });
+  text(r.type === 'z' ? DAY_CLOSING_HEADING : DAY_SO_FAR_HEADING, { align: 'center', bold: true });
   if (opts.reprint) text('*** REPRINT ***', { align: 'center' });
   if (opts.registerName) row('Register', opts.registerName);
   row('Opened', `${when(r.openedAt)} ${name(r.openedBy)}`.trim());
