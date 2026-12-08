@@ -40,11 +40,11 @@ describe('what can be sold, and the words for it', () => {
     expect(availableUnits(1, { layaways: 1, specialOrders: 1 })).toBe(-1);
   });
 
-  it('"3 on hand, 1 on layaway", and nothing when none are set aside', () => {
-    expect(setAsideWords(3, { layaways: 1, specialOrders: 0 })).toBe('3 on hand, 1 on layaway');
-    expect(setAsideWords(5, { layaways: 2, specialOrders: 1 })).toBe('5 on hand, 2 on layaway, 1 held for a special order');
-    expect(setAsideWords(2, { layaways: 0, specialOrders: 2 })).toBe('2 on hand, 2 held for special orders');
-    expect(setAsideWords(0, { layaways: 1, specialOrders: 0 })).toBe('0 on hand, 1 on layaway');
+  it('"3 in stock, 1 on layaway" (the glossary\'s words), and nothing when none are set aside', () => {
+    expect(setAsideWords(3, { layaways: 1, specialOrders: 0 })).toBe('3 in stock, 1 on layaway');
+    expect(setAsideWords(5, { layaways: 2, specialOrders: 1 })).toBe('5 in stock, 2 on layaway, 1 held for a special order');
+    expect(setAsideWords(2, { layaways: 0, specialOrders: 2 })).toBe('2 in stock, 2 held for special orders');
+    expect(setAsideWords(0, { layaways: 1, specialOrders: 0 })).toBe('0 in stock, 1 on layaway');
     expect(setAsideWords(3, { layaways: 0, specialOrders: 0 })).toBeNull();
     expect(setAsideWords(3, undefined)).toBeNull();
     // The back office shows the parts under its own On hand column.

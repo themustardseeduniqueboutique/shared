@@ -319,7 +319,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'An expired certificate needs a manager.',
         ],
       },
-      { id: 'price-check', title: 'Price check and stock (F7)', steps: ['Scan or type the item: you see the price, how many you can sell (Available) and how many are on order.', 'Items on a layaway, or held for a special order that has arrived, are in the store but not for sale. The lookup says so under the number, for example 3 on hand, 1 on layaway.', 'Add to sale puts it on the current sale.'] },
+      { id: 'price-check', title: 'Price check and stock (F7)', steps: ['Scan or type the item: you see its price, how many you can sell now (Can sell) and how many are on order.', 'Items on a layaway, or held for a special order that has arrived, are in the store but not for sale. The lookup says so under the number, for example 3 in stock, 1 on layaway.', 'Add to sale puts it on the current sale.'] },
       {
         id: 'note-drawer',
         title: 'Notes, the drawer and reprints',

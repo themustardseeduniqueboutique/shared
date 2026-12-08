@@ -102,12 +102,13 @@ export function setAsideParts(s: SetAside | null | undefined): string[] {
 }
 
 /**
- * The item lookup's words when units are set aside: "3 on hand, 1 on layaway", "3 on hand,
- * 2 on layaway, 1 held for a special order". Null when nothing is set aside.
+ * The item lookup's words when units are set aside: "3 in stock, 1 on layaway", "3 in stock,
+ * 2 on layaway, 1 held for a special order" (the glossary's "in stock", U-03). Null when nothing
+ * is set aside.
  */
 export function setAsideWords(onHand: number, s: SetAside | null | undefined): string | null {
   const parts = setAsideParts(s);
-  return parts.length ? [`${onHand} on hand`, ...parts].join(', ') : null;
+  return parts.length ? [`${onHand} in stock`, ...parts].join(', ') : null;
 }
 
 // ---------- Stock levels ----------
