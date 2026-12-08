@@ -30,6 +30,11 @@ describe('design tokens: colours (U-01)', () => {
     expect(COLOR_TOKENS['on-accent']).toBe('#000000');
   });
 
+  it('prints pure black on white: slips, guides and evidence print in the ink colour', () => {
+    expect(COLOR_TOKENS.paper).toBe('#ffffff');
+    expect(COLOR_TOKENS.ink).toBe('#000000');
+  });
+
   it('checks every text colour on every surface (a new surface or text colour must be listed)', () => {
     const surfaces = ['bg', 'surface', 'surface-raised', 'surface-strong'] as const;
     for (const fg of ['text', 'text-muted', 'accent', 'success', 'danger', 'warning'] as const)

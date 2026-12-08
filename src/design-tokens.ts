@@ -59,9 +59,12 @@ export const COLOR_TOKENS = {
   warning: '#ffd166',
   'on-warning': '#000000',
   'warning-soft': '#2b2410',
-  /** Paper on screen (receipts, labels, slips) and the ink printed on it. */
+  /**
+   * Paper on screen (receipts, labels, slips) and the ink printed on it. The ink is pure black: a
+   * printer prints any grey as a pattern of dots, which blurs small text.
+   */
   paper: '#ffffff',
-  ink: '#111111',
+  ink: '#000000',
   /** The counter a receipt preview lies on. */
   'paper-backdrop': '#e9e6e1',
 } as const;
