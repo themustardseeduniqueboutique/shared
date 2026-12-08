@@ -31,4 +31,7 @@ back office (`backoffice`). The full project plan lives in the `pos` repo at `do
 - `npm run typecheck && npm test` must pass. Add tests for any math change.
 - `npm run check:consumers` must pass (exit 0) when the api, pos and backoffice checkouts sit next to
   this one: it builds this repo and typechecks each of them against it, then restores their install.
+- There is no CI (GitHub Actions is off, owner 2026-11-30; the workflow file was removed, M-21): these
+  checks are the gate. Run `npm audit --audit-level=high` by hand before the consumers' pins move to a
+  new commit (the old workflow ran it on every push).
 - Verify vendor/API behavior against real docs; if unverified, say so in a comment.
