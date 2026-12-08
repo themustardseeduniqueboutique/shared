@@ -28,7 +28,11 @@ export type ProductSort = z.infer<typeof ProductSortSchema>;
 export const DEFAULT_PRODUCT_SORT: ProductSort = { by: 'name', dir: 'asc' };
 
 /** One item in a list row: the item, with how many are in stock (null: the product doesn't track stock). */
-export type ProductListVariant = Variant & { onHand: number | null };
+export type ProductListVariant = Variant & {
+  onHand: number | null;
+  /** The filter matches this item (a change made from the list changes only the items it matches). */
+  matched: boolean;
+};
 
 /** One row of the list: a product with all its items. */
 export type ProductListItem = Product & {
