@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SaleRecord } from './schemas.js';
 import { lineSign } from './exchange.js';
+import type { SetAside } from './inventory.js';
 
 /**
  * Layaway and special orders (Erply wiki 1710 layaway prepayment, 1815 cancellation fee;
@@ -52,6 +53,34 @@ export function orderStatusLabel(type: OrderType, status: OrderStatus): string {
   if (status === 'ready') return type === 'layaway' ? 'Paid in full' : 'Arrived';
   if (status === 'picked_up') return 'Picked up';
   return 'Cancelled';
+}
+
+/**
+ * Committed stock (X-02 / G-02, K2): which orders set their catalog items aside, and as what. An
+ * open layaway (still being paid, or paid in full) holds its items for the customer; a special
+ * order holds them once it has arrived (before that they aren't in the store). A picked-up order
+ * took its items out of stock with the pickup sale; a cancelled one frees them.
+ */
+export function setAsideKind(type: OrderType, status: OrderStatus): keyof SetAside | null {
+  if (status !== 'open' && status !== 'ready') return null;
+  if (type === 'layaway') return 'layaways';
+  return status === 'ready' ? 'specialOrders' : null;
+}
+
+/** The units each catalog item has set aside on these orders (`setAsideKind`); items not in the catalog (ORDER_ITEM_VARIANT_ID) are never stock. */
+export function setAsideByVariant(orders: Iterable<{ type: OrderType; status: OrderStatus; items: readonly { variantId: string; quantity: number }[] }>): Map<string, SetAside> {
+  const out = new Map<string, SetAside>();
+  for (const o of orders) {
+    const kind = setAsideKind(o.type, o.status);
+    if (!kind) continue;
+    for (const it of o.items) {
+      if (it.variantId === ORDER_ITEM_VARIANT_ID) continue;
+      const s = out.get(it.variantId) ?? { layaways: 0, specialOrders: 0 };
+      s[kind] += it.quantity;
+      out.set(it.variantId, s);
+    }
+  }
+  return out;
 }
 
 export const DiscountSchema = z.discriminatedUnion('kind', [

@@ -67,6 +67,49 @@ export const StockMovementSchema = z.object({
 });
 export type StockMovement = z.infer<typeof StockMovementSchema>;
 
+// ---------- Committed stock (X-02 / G-02, K2) ----------
+
+/**
+ * Units of an item set aside for customers: in the store and counted in on hand, but not for
+ * sale. Nothing moves in stock (counts and reports stay as they are); what can be sold is
+ * `availableUnits`, which the website's stock feed sends as `available`. Which orders set units
+ * aside: `setAsideKind` (orders.ts).
+ */
+export const SetAsideSchema = z.object({
+  /** On open layaways (still being paid, or paid in full and not picked up). */
+  layaways: z.int().min(0),
+  /** On special orders that have arrived and wait for the customer. */
+  specialOrders: z.int().min(0),
+});
+export type SetAside = z.infer<typeof SetAsideSchema>;
+
+export function setAsideTotal(s: SetAside | null | undefined): number {
+  return s ? s.layaways + s.specialOrders : 0;
+}
+
+/** What can be sold: on hand less what is set aside. Below 0 when more is set aside than the count says is there. */
+export function availableUnits(onHand: number, s: SetAside | null | undefined): number {
+  return onHand - setAsideTotal(s);
+}
+
+/** What is set aside, in words: ["1 on layaway", "2 held for special orders"]; empty when nothing is. */
+export function setAsideParts(s: SetAside | null | undefined): string[] {
+  if (!s) return [];
+  const parts: string[] = [];
+  if (s.layaways) parts.push(`${s.layaways} on layaway`);
+  if (s.specialOrders) parts.push(`${s.specialOrders} held for ${s.specialOrders === 1 ? 'a special order' : 'special orders'}`);
+  return parts;
+}
+
+/**
+ * The item lookup's words when units are set aside: "3 on hand, 1 on layaway", "3 on hand,
+ * 2 on layaway, 1 held for a special order". Null when nothing is set aside.
+ */
+export function setAsideWords(onHand: number, s: SetAside | null | undefined): string | null {
+  const parts = setAsideParts(s);
+  return parts.length ? [`${onHand} on hand`, ...parts].join(', ') : null;
+}
+
 // ---------- Stock levels ----------
 
 export const StockLevelSchema = z.object({
@@ -101,6 +144,8 @@ export const StockLevelSchema = z.object({
   daysLeft: z.int().min(0).nullable().optional(),
   /** Doesn't track stock (a service or fee): only in lists that ask for such items (`includeUntracked`, e.g. label search); onHand means nothing then. */
   nonStock: z.boolean().optional(),
+  /** Units set aside for customers (X-02): on open layaways and arrived special orders. Sent only when there are some (older APIs never send it). */
+  setAside: SetAsideSchema.optional(),
 });
 export type StockLevel = z.infer<typeof StockLevelSchema>;
 
@@ -528,6 +573,8 @@ export const StockLookupItemSchema = z.object({
   finalSale: z.boolean().optional(),
   /** Doesn't track stock (a service or fee): show "not tracked" instead of on hand. */
   nonStock: z.boolean().optional(),
+  /** Units set aside for customers (X-02): show `setAsideWords`, and `availableUnits` as what can be sold. Sent only when there are some (older APIs never send it). */
+  setAside: SetAsideSchema.optional(),
 });
 export type StockLookupItem = z.infer<typeof StockLookupItemSchema>;
 
