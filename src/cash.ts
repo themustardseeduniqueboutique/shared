@@ -306,7 +306,7 @@ export const DayClosingSchema = z.object({
   noSaleCount: z.int().min(0),
   /** Voids (SELL-19) in the cloud's report for this day: how many and what they refunded. */
   voids: z.object({ count: z.int().min(0), totalCents: nonNegCents }).default({ count: 0, totalCents: 0 }),
-  /** Transactions the cloud has for this day, and how many the register counted at closing. */
+  /** Receipts (sales, returns, exchanges, voids) the server has for this day, and how many the register counted at closing. */
   transactions: z.object({ received: z.int().min(0), atRegister: z.int().min(0).nullable() }),
   netSalesCents: cents,
   closeNote: z.string().nullable(),
@@ -342,10 +342,10 @@ export const DayClosingDetailSchema = DayClosingSchema.extend({
 export type DayClosingDetail = z.infer<typeof DayClosingDetailSchema>;
 
 export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
-  not_synced: 'Some transactions from this day have not reached the cloud yet. The numbers update when the register syncs.',
-  numbers_differ: "The register's expected cash differs from the cloud's for the same transactions. Check the register.",
+  not_synced: "Some of this day's receipts haven't reached the server yet. Check the register is on and connected: the numbers update once it sends them.",
+  numbers_differ: "The register's expected cash differs from the server's for the same receipts. Compare the day closing the register printed with the one on Day closings.",
   opening_differs: 'The opening count was different from what the last close left in the drawer.',
-  unapproved_movement: 'A cash in/out or drop by a cashier has no approval from a manager.',
+  unapproved_movement: 'A cash in, cash out or drop to safe by a cashier has no approval from a manager. Ask the cashier what it was for.',
   unapproved_close: "A cashier closed this day without a manager's approval.",
   open_overnight: 'This day is still open from an earlier date. Close it at the register.',
   never_closed: 'A newer day was opened on this register without closing this one.',
@@ -614,7 +614,7 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
   if (r.giftCards.count || r.giftCards.refundedCents || r.deposits.count || r.deposits.refundedCents) text('  (gift cards and deposits are not sales)');
   row('  Net discounts', formatUsd(r.net.discountCents));
   row('  Net tax', formatUsd(r.net.taxCents));
-  row('Transactions', String(r.transactionCount));
+  row('Receipts', String(r.transactionCount));
   row('Items sold / returned', `${r.sales.itemCount} / ${r.returns.itemCount}`);
   rule();
   text('PAYMENTS', { bold: true });
