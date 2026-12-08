@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { priceCart, type CartLineInput, type Discount, type PricedCart, type TaxRate } from './pricing.js';
+import { categoryAncestors, categoryCovers, type CategoryParentOf } from './category-scope.js';
 
 /**
  * Sales tax holidays (feature parity TAX-06): days when some items carry no sales tax. Oklahoma
@@ -36,6 +37,11 @@ export const TaxHolidaySchema = z
     maxUnitPriceCents: z.int().min(1).max(100_000_000),
     /** Product categories that count (e.g. clothing, shoes). */
     categoryIds: z.array(ID).min(1).max(500),
+    /**
+     * G-21 (category-scope.ts): the categories under the listed ones count too, at any depth.
+     * Absent or false: only items filed directly in a listed category (holidays from before G-21).
+     */
+    includeSubcategories: z.boolean().optional(),
     /** Tax rates it takes off; empty = every rate (state and local). */
     taxRateIds: z.array(ID).max(50).default([]),
     /** The store's accountant confirmed these rules for this holiday. */
@@ -54,6 +60,8 @@ export const TaxHolidayInputSchema = z
     endDate: day,
     maxUnitPriceCents: z.int().min(1, 'Enter the price limit per item.').max(100_000_000),
     categoryIds: z.array(ID).min(1, 'Pick at least one category.').max(500),
+    /** Absent = false (as before G-21); the back office sends it, ticked for a new holiday. */
+    includeSubcategories: z.boolean().default(false),
     taxRateIds: z.array(ID).max(50).default([]),
     confirmed: z.boolean().default(false),
     note: z
@@ -80,13 +88,22 @@ export function taxHolidaysOn(holidays: readonly TaxHoliday[], storeDay: string)
   return holidays.filter((h) => taxHolidayRunsOn(h, storeDay));
 }
 
+/** A line as a holiday sees it: its category (and, for holidays that include the categories under theirs, the ones above it). */
+export interface HolidayLine {
+  categoryId: string | null;
+  /** The categories above the line's category (categoryAncestors); absent = unknown, only its own counts. */
+  categoryAncestorIds?: readonly string[] | null;
+  netCents: number;
+  quantity: number;
+}
+
 /**
- * Does a line qualify on its own terms: a listed category and a price per unit after discounts
- * under the limit? (`netCents` is the line's net for `quantity` units; compared as
- * net < limit x quantity, so no rounding of the unit price.)
+ * Does a line qualify on its own terms: a listed category (or, with includeSubcategories, a category
+ * under one) and a price per unit after discounts under the limit? (`netCents` is the line's net for
+ * `quantity` units; compared as net < limit x quantity, so no rounding of the unit price.)
  */
-export function lineQualifiesForHoliday(h: Pick<TaxHoliday, 'categoryIds' | 'maxUnitPriceCents'>, line: { categoryId: string | null; netCents: number; quantity: number }): boolean {
-  if (!line.categoryId || !h.categoryIds.includes(line.categoryId)) return false;
+export function lineQualifiesForHoliday(h: Pick<TaxHoliday, 'categoryIds' | 'includeSubcategories' | 'maxUnitPriceCents'>, line: HolidayLine): boolean {
+  if (!categoryCovers(h.categoryIds, h.includeSubcategories, line)) return false;
   if (!(line.quantity > 0)) return false;
   return line.netCents < h.maxUnitPriceCents * line.quantity;
 }
@@ -94,12 +111,12 @@ export function lineQualifiesForHoliday(h: Pick<TaxHoliday, 'categoryIds' | 'max
 /** Why a line that claims a holiday doesn't qualify (the API's check at sync), or null when it does. */
 export function holidayLineProblem(
   h: TaxHoliday | null | undefined,
-  line: { categoryId: string | null; netCents: number; quantity: number; taxCents: number },
+  line: HolidayLine & { taxCents: number },
   storeDay: string,
 ): string | null {
   if (!h) return 'the tax holiday it names does not exist';
   if (!taxHolidayRunsOn(h, storeDay)) return `"${h.name}" runs ${h.startDate} to ${h.endDate}, not on ${storeDay}`;
-  if (!line.categoryId || !h.categoryIds.includes(line.categoryId)) return `its category is not one of "${h.name}"'s`;
+  if (!categoryCovers(h.categoryIds, h.includeSubcategories, line)) return h.includeSubcategories ? `its category is not one of "${h.name}"'s or under one` : `its category is not one of "${h.name}"'s`;
   if (!(line.netCents < h.maxUnitPriceCents * line.quantity)) return `it costs ${line.quantity > 1 ? 'per item ' : ''}at least the limit of "${h.name}"`;
   return null;
 }
@@ -112,14 +129,16 @@ export interface HolidayPricedCart {
 
 /**
  * priceCart with the day's tax holidays: lines that qualify carry none of the holiday's rates.
- * `categoryOf` gives a line's product category (null for gift cards, deposits, unknown items).
- * Discounts don't depend on tax, so the nets of the first pricing decide which lines qualify.
+ * `categoryOf` gives a line's product category (null for gift cards, deposits, unknown items), and
+ * `parentOf` each category's parent (the register's copy of the tree; without it, a holiday that
+ * includes the categories under its own only reaches items filed directly in them). Discounts don't
+ * depend on tax, so the nets of the first pricing decide which lines qualify.
  */
 export function priceCartWithHolidays<L extends CartLineInput>(
   lineInputs: readonly L[],
   taxRates: readonly TaxRate[],
   cartDiscount: Discount | null | undefined,
-  ctx: { holidays: readonly TaxHoliday[]; storeDay: string; categoryOf: (line: L) => string | null; pointsDiscountCents?: number | null },
+  ctx: { holidays: readonly TaxHoliday[]; storeDay: string; categoryOf: (line: L) => string | null; parentOf?: CategoryParentOf | null; pointsDiscountCents?: number | null },
 ): HolidayPricedCart {
   // A points discount (M-22) lowers the price like a store discount, so it counts toward the limit.
   const options = { pointsDiscountCents: ctx.pointsDiscountCents ?? null };
@@ -131,7 +150,8 @@ export function priceCartWithHolidays<L extends CartLineInput>(
   const inputs = lineInputs.map((l, i) => {
     const net = first.lines[i]!;
     const categoryId = ctx.categoryOf(l);
-    const h = running.find((x) => lineQualifiesForHoliday(x, { categoryId, netCents: net.netCents, quantity: l.quantity }));
+    const categoryAncestorIds = ctx.parentOf ? categoryAncestors(categoryId, ctx.parentOf) : null;
+    const h = running.find((x) => lineQualifiesForHoliday(x, { categoryId, categoryAncestorIds, netCents: net.netCents, quantity: l.quantity }));
     if (!h) return l;
     holidayByLine.set(l.lineId, h.id);
     return { ...l, untaxedRateIds: h.taxRateIds.length ? h.taxRateIds : allRates };

@@ -467,6 +467,12 @@ export const StockCountInputSchema = z.object({
   /** Limit the count to one category (null = whole store). */
   categoryId: id.nullable().default(null),
   /**
+   * G-21 (category-scope.ts): with a category, the categories under it count too, at any depth.
+   * Absent = false: only items filed directly in it (as counts made before G-21). The back office
+   * ticks it for a new count.
+   */
+  includeSubcategories: z.boolean().default(false),
+  /**
    * Full count: items in scope that were never scanned are set to 0 when the count is
    * finalized. Leave off for a partial count (only scanned items change).
    */
@@ -508,6 +514,8 @@ export const StockCountSummarySchema = z.object({
   status: StockCountStatusSchema,
   categoryId: z.string().nullable(),
   categoryName: z.string().nullable(),
+  /** The count covers the categories under its category too (G-21); absent = no. */
+  includeSubcategories: z.boolean().optional(),
   zeroUncounted: z.boolean(),
   note: z.string().nullable(),
   createdAt: isoDate,

@@ -18,6 +18,7 @@ export * from './registers.js';
 export * from './returns.js';
 export * from './catalog-import.js';
 export * from './promotions.js';
+export * from './category-scope.js';
 export * from './receipt-documents.js';
 export * from './code128-auto.js';
 export * from './qr-svg.js';

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { allocate, percentOf } from './money.js';
+import { categoryCovers } from './category-scope.js';
 
 /**
  * Promotions: automatic discounts the store sets up once in the back office, which every
@@ -115,6 +116,13 @@ const PromotionFields = z.object({
   productIds: ids(),
   variantIds: ids(),
   categoryIds: ids(1000),
+  /**
+   * G-21 (category-scope.ts): the categories it names also cover the categories under them, at any
+   * depth ("Clothing" covers Dresses filed under it). Absent or false: only items filed directly in a
+   * named category, as promotions made before G-21 and Erply's imported rules work. The back office
+   * ticks it for new promotions.
+   */
+  includeSubcategories: z.boolean().optional(),
   brandIds: ids(1000),
   excludeProductIds: ids(),
   excludeVariantIds: ids(),
@@ -233,6 +241,12 @@ export interface PromotionLine {
   unitPriceCents: number;
   productId?: string | null;
   categoryId?: string | null;
+  /**
+   * The categories above the item's category (categoryAncestors, from the register's copy of the
+   * tree), for promotions that include the categories under the ones they name. Absent = unknown:
+   * only the item's own category counts.
+   */
+  categoryAncestorIds?: readonly string[] | null;
   brandId?: string | null;
   /**
    * False for lines that can't take a promotion: a price change on the line, returned items, gift
@@ -329,14 +343,14 @@ export function promotionDiscountFor(p: Promotion, line: Omit<PromotionLine, 'el
 }
 
 /** Whether a line is one of the items `p` lists (or everything), and not excluded. Ignores sale prices. */
-export function promotionMatches(p: Promotion, line: Pick<PromotionLine, 'variantId' | 'productId' | 'categoryId' | 'brandId'>): boolean {
+export function promotionMatches(p: Promotion, line: Pick<PromotionLine, 'variantId' | 'productId' | 'categoryId' | 'categoryAncestorIds' | 'brandId'>): boolean {
   const ix = indexOf(p);
   if (ix.excludeVariants.has(line.variantId) || (line.productId && ix.excludeProducts.has(line.productId))) return false;
   return (
     p.appliesTo === 'everything' ||
     ix.variants.has(line.variantId) ||
     (!!line.productId && ix.products.has(line.productId)) ||
-    (!!line.categoryId && ix.categories.has(line.categoryId)) ||
+    categoryCovers(ix.categories, p.includeSubcategories, line) ||
     (!!line.brandId && ix.brands.has(line.brandId))
   );
 }

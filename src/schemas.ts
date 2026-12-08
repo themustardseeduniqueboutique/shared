@@ -163,6 +163,13 @@ export const CatalogChangesSchema = z.object({
    * setting can never stop the catalog. A register keeps its own value as the fallback.
    */
   settings: z.record(z.string(), z.unknown()).optional(),
+  /**
+   * The category tree (G-21, category-scope.ts), to a client that asks for CATEGORY_TREE_FEATURE,
+   * when it changed since the tree the client said it has (`categoryTreeTag`) or on a first pull;
+   * absent = unchanged. Loose here on purpose: read it with `catalogCategoryTree`, so a bad tree can
+   * never stop the catalog.
+   */
+  categoryTree: z.unknown().optional(),
 });
 export type CatalogChanges = z.infer<typeof CatalogChangesSchema>;
 
