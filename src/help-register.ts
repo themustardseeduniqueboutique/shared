@@ -33,7 +33,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'move',
         title: 'Move a register to a new computer',
         steps: [
-          'On the old computer, check the top bar says Synced (every sale sent).',
+          'On the old computer, check the top bar says All sent (every sale sent).',
           'Set up the new computer as that same register.',
           'Stop using the old computer for selling.',
         ],
@@ -63,7 +63,7 @@ export const REGISTER_HELP: HelpTopic[] = [
       {
         id: 'missing',
         title: 'Your name is not on the list',
-        steps: ['An admin adds you in the back office (Staff) with a register PIN.', 'Then tap Sync now here to fetch the new list.'],
+        steps: ['An admin adds you in the back office (Staff) with a register PIN.', 'Then wait a minute: the list on this screen updates by itself.'],
       },
     ],
     where: [
@@ -130,7 +130,7 @@ export const REGISTER_HELP: HelpTopic[] = [
     where: [
       'Shortcut keys are on the buttons: F1 help, F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold, F10 gift card. Quick keys has no key: tap it.',
       'More… has everything else: held sales, notes, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, Day so far and closing the day.',
-      'The top bar says Synced when every sale has been sent. Selling works without internet: sales send by themselves when it is back. Tap Offline in the top bar to see what still works and what needs the server.',
+      'The top bar says All sent when every sale has been sent, or "N refused: tell a manager" in red while the server has refused a sale. Selling works without internet: sales send by themselves when it is back. Tap Offline in the top bar to see what still works and what needs the server.',
     ],
     manager: ['Discounts and price changes.', 'Opening the drawer without a sale.', 'Custom items over the store limit.', 'Tax-exempt sales on an expired certificate.'],
     related: ['returns', 'customers', 'gift-cards', 'layaways', 'more', 'training'],
@@ -384,7 +384,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Check that sales were sent',
         steps: [
           'Each sale shows Sent once the back office has it. Waiting sales send by themselves when the internet is back.',
-          'Tap Sync now to send them right away.',
+          'Tap Send now to send them right away.',
           'A refused sale shows in red: tell a manager (they fix it in the back office, Needs attention).',
           'Once a manager has resolved it there, it shows Resolved by a manager with their note, within a minute. The server never had that sale, so it can\'t be voided here.',
         ],
