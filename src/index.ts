@@ -34,6 +34,7 @@ export * from './store-details.js';
 export * from './quick-keys.js';
 export * from './bulk-edit.js';
 export * from './product-list.js';
+export * from './bulk-grid.js';
 export * from './help.js';
 export * from './help-register.js';
 export * from './voids.js';
