@@ -276,7 +276,8 @@ const staffRef = z.object({ id, name: z.string() });
  *  - not_synced: the register counted more transactions for the day than the cloud has received;
  *  - numbers_differ: everything arrived, yet the register's expected cash differs from the cloud's;
  *  - opening_differs: the opening count differs from what the last close left in the drawer;
- *  - unapproved_movement: a cashier's cash in/out/drop has no manager's approval the server checked
+ *  - unapproved_movement: a cashier's cash in/out/drop (or, E-23 with S1-39's carry-over, a manager's own
+ *    cash out or drop) has no manager's approval the server checked
  *    (S1-35: a PIN checked at the register only counts as none);
  *  - unapproved_close: a cashier closed the day without a manager's approval the server checked;
  *  - open_overnight: the day is still open from an earlier date;
@@ -406,7 +407,7 @@ export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
   numbers_differ: "The register's expected cash differs from the server's for the same receipts. Compare the day closing the register printed with the one on Day closings.",
   opening_differs: 'The opening count was different from what the last close left in the drawer.',
   unapproved_movement:
-    "A cash in, cash out or drop to safe by a cashier, or by someone switched off, has no manager's approval checked by the server (a PIN checked at the register only, or none). Ask the staff member and the manager named what it was for, and check its slip against the receipt or the safe.",
+    "A cash in, cash out or drop to safe by a cashier, or by someone switched off, or a manager's own cash out or drop to safe, has no manager's approval checked by the server (a PIN checked at the register only, or none). Ask the staff member and the manager named what it was for, and check its slip against the receipt or the safe.",
   unapproved_close: "A cashier, or someone switched off, closed this day without a manager's approval checked by the server (a PIN checked at the register only, or none).",
   open_overnight: 'This day is still open from an earlier date. Close it at the register.',
   never_closed: 'A newer day was opened on this register without closing this one.',

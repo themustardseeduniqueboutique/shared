@@ -106,6 +106,8 @@ describe('server-checked approvals (S1-03)', () => {
     expect(CASH_APPROVAL_CHECK_TEXT.till).toBe('PIN checked at the register only');
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toMatch(/no manager's approval checked by the server \(a PIN checked at the register only, or none\)/);
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_close).toMatch(/approval checked by the server/);
+    // S1-39's carry-over: a manager's own cash out or drop needs the approval too, so the warning says so.
+    expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toMatch(/, or a manager's own cash out or drop to safe, has no manager's approval checked by the server/);
   });
 
   describe('E-23 (D96): a manager approves on their phone', () => {
