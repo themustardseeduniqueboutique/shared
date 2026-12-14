@@ -244,7 +244,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Start a layaway',
         steps: [
           "Ring up the items and add the customer: a layaway needs their customer record (if they aren't found, tap New customer).",
-          'Tap More…, then Layaway / Orders, then Put this sale on layaway.',
+          'Tap Layaway, under Cash and Card (or More…, then Layaway / Orders, then Put this sale on layaway).',
           'Check the Pay by date (a note is optional) and tap Create layaway.',
           'Tap or type the deposit and tap Take deposit (or No deposit now), then take the payment.',
           'The order slip prints with what is still owed.',
