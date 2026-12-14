@@ -4,21 +4,23 @@ import { DEFAULT_PRODUCT_SORT, ProductSortSchema } from './product-list.js';
 import { WeightGramsSchema } from './website-catalog.js';
 
 /**
- * Edit in a grid (X-49 step 3, owner D73): the ticked products' items as a spreadsheet, one row per
- * item, saved as one bulk edit batch (preview first; Activity; undo for 30 days). A product's
- * columns (name, weight, category, vendor, brand, tax class, website, final sale, points) are the
- * same on every row of that product; an item's columns (SKU, barcode, price, cost) are its own.
+ * Edit in a grid (X-49 step 3, owner D73): the products a filter or a selection gives, as a
+ * spreadsheet with one row per item, saved as ONE bulk edit batch however many rows changed
+ * (preview first; Activity; undo for 30 days, as any bulk edit). A product's columns (name, weight,
+ * category, vendor, brand, tax class, website, final sale, points) are the same on every row of that
+ * product; an item's columns (SKU, barcode, price, cost) are its own.
  *
- * The grid sends only the cells that changed, each with the value it showed when it loaded, so the
+ * The grid loads its rows a block at a time as they come into view, keeps every change until it is
+ * saved, and sends only the cells that changed, each with the value it showed when it loaded, so the
  * API can refuse a cell somebody else changed since (never overwriting their change).
  */
 
 const id = z.string().min(1).max(64);
 const cents = z.int().min(0).max(100_000_000);
 
-/** Rows on one page of the grid. A product's items are never split between two pages. */
-export const GRID_PAGE_ITEMS = 500;
-/** Most items one grid opens (as many as one bulk edit changes). */
+/** Rows the grid loads in one request. A product's items are never split between two loads. */
+export const GRID_BLOCK_ROWS = 500;
+/** Most items one grid opens, and so one save changes (as many as one bulk edit changes). */
 export const GRID_MAX_ITEMS = BULK_MAX_ITEMS;
 
 /** The grid's columns, in the order they are shown. */
@@ -144,8 +146,8 @@ export const GridItemEditSchema = z.object({ variantId: id, shown: GridItemShown
 export type GridItemEdit = z.infer<typeof GridItemEditSchema>;
 
 const GridSaveFields = {
-  products: z.array(GridProductEditSchema).max(GRID_PAGE_ITEMS).default([]),
-  items: z.array(GridItemEditSchema).max(GRID_PAGE_ITEMS).default([]),
+  products: z.array(GridProductEditSchema).max(GRID_MAX_ITEMS).default([]),
+  items: z.array(GridItemEditSchema).max(GRID_MAX_ITEMS).default([]),
 };
 
 /** Every edit changes something, says what it showed for each changed cell, and names its product or item once. */
@@ -172,7 +174,7 @@ function checkGridSave(save: { products: GridProductEdit[]; items: GridItemEdit[
   check(save.items, 'items');
 }
 
-/** POST /bulk-edits/grid/preview: the changed cells of one page. */
+/** POST /bulk-edits/grid/preview: the grid's changed cells (all of them: one save is one batch). */
 export const GridSaveSchema = z.object(GridSaveFields).superRefine(checkGridSave);
 export type GridSave = z.infer<typeof GridSaveSchema>;
 
@@ -190,7 +192,7 @@ export type GridProductsRequest = z.infer<typeof GridProductsRequestSchema>;
 /**
  * The answer: the products in order with how many of their items the filter matches (the grid's
  * rows), kept by the grid while it is open, so a save that moves a product in the list's order (or
- * out of the filter) never makes the next page skip or repeat one.
+ * out of the filter) never makes the next block skip or repeat one.
  */
 export interface GridProducts {
   products: { id: string; items: number }[];
@@ -198,10 +200,10 @@ export interface GridProducts {
   items: number;
 }
 
-/** POST /bulk-edits/grid/rows: one page's products (the ids in order, from GridProducts). */
+/** POST /bulk-edits/grid/rows: one block's products (the ids in order, from GridProducts). */
 export const GridRowsRequestSchema = z.object({
   filter: BulkEditFilterSchema,
-  productIds: z.array(id).min(1).max(GRID_PAGE_ITEMS),
+  productIds: z.array(id).min(1).max(GRID_BLOCK_ROWS),
 });
 export type GridRowsRequest = z.infer<typeof GridRowsRequestSchema>;
 

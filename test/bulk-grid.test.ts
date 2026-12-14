@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   GRID_COLUMNS,
   GRID_COLUMN_LABELS,
+  GRID_BLOCK_ROWS,
   GRID_ITEM_COLUMNS,
-  GRID_PAGE_ITEMS,
+  GRID_MAX_ITEMS,
   GRID_PRODUCT_COLUMNS,
   GridApplySchema,
   GridProductsRequestSchema,
@@ -74,10 +75,13 @@ describe('GridSaveSchema', () => {
     expect(GridSaveSchema.safeParse({ items: [item({ change: { options: {} }, shown: { options: {} } })] }).success).toBe(false);
   });
 
-  it(`takes up to ${GRID_PAGE_ITEMS} products and items (one page)`, () => {
-    const many = (n: number) => Array.from({ length: n }, (_, i) => item({ variantId: `v${i}` }));
-    expect(GridSaveSchema.safeParse({ items: many(GRID_PAGE_ITEMS) }).success).toBe(true);
-    expect(GridSaveSchema.safeParse({ items: many(GRID_PAGE_ITEMS + 1) }).success).toBe(false);
+  it(`saves the whole grid at once: up to ${GRID_MAX_ITEMS} products and ${GRID_MAX_ITEMS} items`, () => {
+    const items = (n: number) => Array.from({ length: n }, (_, i) => item({ variantId: `v${i}` }));
+    const products = (n: number) => Array.from({ length: n }, (_, i) => product({ productId: `p${i}` }));
+    expect(GRID_MAX_ITEMS).toBeGreaterThan(GRID_BLOCK_ROWS);
+    expect(GridSaveSchema.safeParse({ items: items(GRID_MAX_ITEMS), products: products(GRID_MAX_ITEMS) }).success).toBe(true);
+    expect(GridSaveSchema.safeParse({ items: items(GRID_MAX_ITEMS + 1) }).success).toBe(false);
+    expect(GridSaveSchema.safeParse({ products: products(GRID_MAX_ITEMS + 1) }).success).toBe(false);
   });
 
   it('applies with the preview\'s token, and the same checks', () => {
@@ -93,10 +97,10 @@ describe('what a grid opens', () => {
     expect(GridProductsRequestSchema.parse({ filter: {}, sort: { by: 'price', dir: 'desc' } }).sort).toEqual({ by: 'price', dir: 'desc' });
   });
 
-  it(`loads one page of up to ${GRID_PAGE_ITEMS} products at a time`, () => {
+  it(`loads a block of up to ${GRID_BLOCK_ROWS} products at a time`, () => {
     const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i}`);
-    expect(GridRowsRequestSchema.safeParse({ filter: {}, productIds: ids(GRID_PAGE_ITEMS) }).success).toBe(true);
-    expect(GridRowsRequestSchema.safeParse({ filter: {}, productIds: ids(GRID_PAGE_ITEMS + 1) }).success).toBe(false);
+    expect(GridRowsRequestSchema.safeParse({ filter: {}, productIds: ids(GRID_BLOCK_ROWS) }).success).toBe(true);
+    expect(GridRowsRequestSchema.safeParse({ filter: {}, productIds: ids(GRID_BLOCK_ROWS + 1) }).success).toBe(false);
     expect(GridRowsRequestSchema.safeParse({ filter: {}, productIds: [] }).success).toBe(false);
   });
 });
