@@ -7,6 +7,7 @@ import { GIFT_CARD_VARIANT_ID } from '../src/giftcards.js';
 import { ORDER_PAYMENT_VARIANT_ID } from '../src/orders.js';
 import {
   DAY_CLOSING_FLAG_TEXT,
+  DAY_CLOSING_FLAGS,
   DAY_CLOSING_HEADING,
   DAY_SO_FAR_HEADING,
   DenominationCountsSchema,
@@ -194,6 +195,12 @@ describe('summarizeShift', () => {
     }
     expect(DAY_CLOSING_FLAG_TEXT.not_synced).toMatch(/receipts haven't reached the server/);
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toContain('drop to safe');
+  });
+
+  it('has words for every flag, an overlapping or late day included (S1-36)', () => {
+    expect(Object.keys(DAY_CLOSING_FLAG_TEXT).sort()).toEqual([...DAY_CLOSING_FLAGS].sort());
+    expect(DAY_CLOSING_FLAG_TEXT.overlaps_another_day).toMatch(/another day open at the same time/);
+    expect(DAY_CLOSING_FLAG_TEXT.overlaps_another_day).toMatch(/gift card sold for cash/);
   });
 
   it('accepts Z reports from registers that predate gift card and deposit lines', () => {

@@ -269,9 +269,21 @@ const staffRef = z.object({ id, name: z.string() });
  *  - unapproved_movement: a cashier's cash in/out/drop has no approval from a manager;
  *  - unapproved_close: a cashier closed the day without a manager's approval;
  *  - open_overnight: the day is still open from an earlier date;
- *  - never_closed: a newer day was opened on the same register without closing this one.
+ *  - never_closed: a newer day was opened on the same register without closing this one;
+ *  - overlaps_another_day (E-14 S1-36): another day of the same register overlaps this one in time (both
+ *    are flagged), or this day reached the server after a later day of its register. A register has one
+ *    day at a time, so one of them may be made up (a copy of the register's key can open days).
  */
-export const DAY_CLOSING_FLAGS = ['not_synced', 'numbers_differ', 'opening_differs', 'unapproved_movement', 'unapproved_close', 'open_overnight', 'never_closed'] as const;
+export const DAY_CLOSING_FLAGS = [
+  'not_synced',
+  'numbers_differ',
+  'opening_differs',
+  'unapproved_movement',
+  'unapproved_close',
+  'open_overnight',
+  'never_closed',
+  'overlaps_another_day',
+] as const;
 export type DayClosingFlag = (typeof DAY_CLOSING_FLAGS)[number];
 
 export const DayClosingSchema = z.object({
@@ -349,6 +361,8 @@ export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
   unapproved_close: "A cashier closed this day without a manager's approval.",
   open_overnight: 'This day is still open from an earlier date. Close it at the register.',
   never_closed: 'A newer day was opened on this register without closing this one.',
+  overlaps_another_day:
+    'This register had another day open at the same time, or this day reached the server after a later one. A register has one day at a time, so one of them may not be real: compare the two days, and check every gift card sold for cash in them (To review names them).',
 };
 
 // ---------------------------------------------------------------- math
