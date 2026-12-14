@@ -98,3 +98,132 @@ export const ApprovalCheckResponseSchema = z.object({
   expiresAt: z.string().optional(),
 });
 export type ApprovalCheckResponse = z.infer<typeof ApprovalCheckResponseSchema>;
+
+// --- E-23: a manager approves on their phone (owner D96, audit S1-31) -------------------------------
+
+/**
+ * E-23 (owner D96, 2026-12-14; audit S1-31): a PIN typed at a register stops making the server's
+ * proof, because a register keeps the managers' PIN hashes so staff can sign in offline, and a PIN
+ * worked out from a copy of them would approve anything. Instead an online register asks
+ * (POST /register/approval-requests, ApprovalRequestCreate), a manager signed in to the back office
+ * taps Approve or Decline on their phone (Approvals), and the register picks up the answer
+ * (POST /register/approval-requests/answer): approved, with the same proof POST /register/approvals
+ * gave (ApprovalCheckResponse), for that register, sale (movement, day), action, manager and amount.
+ * The register's own offline approvals (D79) stay on the sign-in PIN.
+ */
+/** A request ends unanswered after this many minutes; the register can ask again. */
+export const APPROVAL_REQUEST_WAIT_MINUTES = 5;
+/** The longest the server holds a register's call for the answer (it answers as soon as a manager taps). */
+export const APPROVAL_ANSWER_WAIT_SECONDS = 20;
+/** Requests one register may have waiting at once (a new one for the same sale and action replaces the one waiting). */
+export const APPROVAL_REQUESTS_WAITING_LIMIT = 3;
+/** Requests one register may make in an hour. */
+export const APPROVAL_REQUESTS_HOUR_LIMIT = 30;
+
+/** `waiting`, then once and for good one of the others (`expired`: nobody answered in time). */
+export const APPROVAL_REQUEST_STATUSES = ['waiting', 'approved', 'declined', 'cancelled', 'expired'] as const;
+export type ApprovalRequestStatus = (typeof APPROVAL_REQUEST_STATUSES)[number];
+
+/** What is being approved, in plain words, as the manager's phone and the register show it. */
+export const APPROVAL_ACTION_TEXT: Record<ServerCheckedAction, string> = {
+  return_without_receipt: 'Return without a receipt',
+  refund_tender_change: 'Refund into store credit, a gift card or points',
+  cash_movement: 'Cash in or out of the drawer',
+  close_day: 'Close the day',
+  card_other_machine: 'Card on the other card machine',
+  gift_card_unchecked_payment: 'Gift cards paid by card or check',
+};
+
+/** One line of the sale, so the manager knows which sale it is. */
+export const ApprovalRequestLineSchema = z.object({
+  description: z.string().max(120),
+  quantity: z.number().int().min(-1_000_000).max(1_000_000),
+  /** With tax. */
+  totalCents: z.number().int().min(-100_000_000).max(100_000_000),
+  /** An item coming back. */
+  returned: z.boolean().optional(),
+});
+export type ApprovalRequestLine = z.infer<typeof ApprovalRequestLineSchema>;
+
+/** POST /register/approval-requests (store registers only): ask a manager to approve one action on one sale, cash movement or day. */
+export const ApprovalRequestCreateSchema = z.object({
+  /** Made by the register, so a request sent twice is the same request (anything else in it must be the same). */
+  id: z.uuid(),
+  /** What it is for, as ApprovalCheckRequest's `saleId`: the sale, or the cash movement or the day being closed. */
+  saleId: z.uuid(),
+  action: z.enum(SERVER_CHECKED_ACTIONS),
+  /** The most the manager approves, as ApprovalCheckRequest's `amountCents` says for each action. */
+  amountCents: z.number().int().min(0).max(100_000_000),
+  /** Who is signed in at the register (their staff id). */
+  staffId: z.string().min(1).max(64),
+  /** The register's sentence for what is asked, for example "$25.00 from items returned without a receipt goes into store credit." */
+  why: z.string().max(400).optional(),
+  /** The sale's lines (a sale's approvals), at most 30; `moreLines` says how many more there are. */
+  lines: z.array(ApprovalRequestLineSchema).max(30).optional(),
+  moreLines: z.number().int().min(0).max(100_000).optional(),
+  /** The sale's total with tax (negative when money goes back). */
+  saleTotalCents: z.number().int().min(-100_000_000).max(100_000_000).optional(),
+});
+export type ApprovalRequestCreate = z.infer<typeof ApprovalRequestCreateSchema>;
+
+/** POST /register/approval-requests/answer: the request's state, waiting up to `waitSeconds` while nobody has answered. */
+export const ApprovalAnswerRequestSchema = z.object({
+  id: z.uuid(),
+  waitSeconds: z.number().int().min(0).max(APPROVAL_ANSWER_WAIT_SECONDS).optional(),
+});
+export type ApprovalAnswerRequest = z.infer<typeof ApprovalAnswerRequestSchema>;
+
+/** POST /register/approval-requests/cancel. */
+export const ApprovalCancelRequestSchema = z.object({ id: z.uuid() });
+export type ApprovalCancelRequest = z.infer<typeof ApprovalCancelRequestSchema>;
+
+const person = z.object({ id: z.string(), name: z.string() });
+
+/** What the register gets back about its request. */
+export const ApprovalRequestStateSchema = z.object({
+  id: z.string(),
+  /** 4 characters, shown on the register and on the manager's phone. */
+  code: z.string(),
+  status: z.enum(APPROVAL_REQUEST_STATUSES),
+  /** When it ends unanswered (ISO time). */
+  expiresAt: z.string(),
+  /** The manager who approved or declined it. */
+  answeredBy: person.nullable().optional(),
+  answeredAt: z.string().nullable().optional(),
+  /** Approved: the proof for the sale (`approvals[].proof`) or the day event (`approvalProof`). */
+  approval: ApprovalCheckResponseSchema.optional(),
+});
+export type ApprovalRequestState = z.infer<typeof ApprovalRequestStateSchema>;
+
+/** A request as the back office's Approvals page shows it (GET /approvals). */
+export const ApprovalRequestViewSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  status: z.enum(APPROVAL_REQUEST_STATUSES),
+  action: z.enum(SERVER_CHECKED_ACTIONS),
+  amountCents: z.number().int(),
+  registerId: z.string(),
+  registerName: z.string(),
+  /** Who was signed in at the register, as the register said; null when they are no longer on the staff list. */
+  staff: person.nullable(),
+  why: z.string().nullable(),
+  lines: z.array(ApprovalRequestLineSchema),
+  moreLines: z.number().int(),
+  saleTotalCents: z.number().int().nullable(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  answeredBy: person.nullable(),
+  answeredAt: z.string().nullable(),
+  /** When a sale or day record carrying the proof was booked with it. */
+  usedAt: z.string().nullable(),
+});
+export type ApprovalRequestView = z.infer<typeof ApprovalRequestViewSchema>;
+
+/** GET /approvals: the requests waiting (oldest first) and those answered in the last 12 hours (newest first). */
+export const ApprovalListSchema = z.object({
+  waiting: z.array(ApprovalRequestViewSchema),
+  recent: z.array(ApprovalRequestViewSchema),
+  /** The server's clock, so the page counts how long each has waited without trusting the phone's. */
+  serverTime: z.string(),
+});
+export type ApprovalList = z.infer<typeof ApprovalListSchema>;

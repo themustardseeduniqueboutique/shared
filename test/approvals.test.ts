@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { APPROVAL_PROOF_MAX_AGE_MINUTES, ApprovalCheckRequestSchema, ApprovalCheckResponseSchema, SERVER_CHECKED_ACTIONS, SERVER_CHECKED_APPROVALS, SERVER_CHECKED_CASH_APPROVALS } from '../src/approvals.js';
+import {
+  APPROVAL_ACTION_TEXT,
+  APPROVAL_ANSWER_WAIT_SECONDS,
+  APPROVAL_PROOF_MAX_AGE_MINUTES,
+  APPROVAL_REQUEST_STATUSES,
+  APPROVAL_REQUEST_WAIT_MINUTES,
+  APPROVAL_REQUESTS_HOUR_LIMIT,
+  APPROVAL_REQUESTS_WAITING_LIMIT,
+  ApprovalAnswerRequestSchema,
+  ApprovalCancelRequestSchema,
+  ApprovalCheckRequestSchema,
+  ApprovalCheckResponseSchema,
+  ApprovalListSchema,
+  ApprovalRequestCreateSchema,
+  ApprovalRequestStateSchema,
+  SERVER_CHECKED_ACTIONS,
+  SERVER_CHECKED_APPROVALS,
+  SERVER_CHECKED_CASH_APPROVALS,
+} from '../src/approvals.js';
 import { CASH_APPROVAL_CHECKS, CASH_APPROVAL_CHECK_TEXT, DAY_CLOSING_FLAG_TEXT, ShiftEventSchema } from '../src/cash.js';
 import { priceCart } from '../src/pricing.js';
 import { SaleRecordSchema } from '../src/schemas.js';
@@ -85,5 +103,60 @@ describe('server-checked approvals (S1-03)', () => {
     expect(CASH_APPROVAL_CHECK_TEXT.till).toBe('PIN checked at the till only');
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toMatch(/no manager's approval checked by the server \(a PIN checked at the till only, or none\)/);
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_close).toMatch(/approval checked by the server/);
+  });
+
+  describe('E-23 (D96): a manager approves on their phone', () => {
+    const REQ = '00000000-0000-4000-8000-0000000000aa';
+    const ask = { id: REQ, saleId: SALE, action: 'return_without_receipt', amountCents: 2500, staffId: 'cashier-1' };
+
+    it('the register asks with its own id, the sale, the action, the amount and who is signed in; the rest is optional', () => {
+      expect(ApprovalRequestCreateSchema.parse(ask)).toEqual(ask);
+      const full = {
+        ...ask,
+        why: '$25.00 from items returned without a receipt goes into store credit.',
+        lines: [{ description: 'Dress M', quantity: 1, totalCents: -2500, returned: true }],
+        moreLines: 0,
+        saleTotalCents: -2500,
+      };
+      expect(ApprovalRequestCreateSchema.parse(full)).toEqual(full);
+      for (const action of SERVER_CHECKED_ACTIONS) expect(ApprovalRequestCreateSchema.safeParse({ ...ask, action }).success).toBe(true);
+      for (const bad of [
+        { ...ask, id: 'not-a-uuid' },
+        { ...ask, saleId: 'not-a-uuid' },
+        { ...ask, action: 'discount' },
+        { ...ask, amountCents: -1 },
+        { ...ask, amountCents: 1.5 },
+        { ...ask, amountCents: 100_000_001 },
+        { ...ask, staffId: '' },
+        { ...ask, why: 'x'.repeat(401) },
+        { ...ask, lines: Array.from({ length: 31 }, () => ({ description: 'Dress M', quantity: 1, totalCents: 100 })) },
+        { ...ask, lines: [{ description: 'x'.repeat(121), quantity: 1, totalCents: 100 }] },
+        { ...ask, pin: undefined, amountCents: undefined },
+      ]) {
+        expect(ApprovalRequestCreateSchema.safeParse(bad).success).toBe(false);
+      }
+      // No PIN goes with it: an extra field is dropped, never kept.
+      expect('pin' in ApprovalRequestCreateSchema.parse({ ...ask, pin: '48213' })).toBe(false);
+    });
+
+    it('the answer: the state, and when approved the same proof POST /register/approvals gave', () => {
+      expect(APPROVAL_REQUEST_STATUSES).toEqual(['waiting', 'approved', 'declined', 'cancelled', 'expired']);
+      const waiting = { id: REQ, code: 'KX7Q', status: 'waiting', expiresAt: '2026-12-08T15:05:00.000Z' };
+      expect(ApprovalRequestStateSchema.parse(waiting)).toEqual(waiting);
+      const approval = { action: 'return_without_receipt', approvedBy: 'manager-1', proof: 'v2.1765206000.2500.x', checkedAt: '2026-12-08T15:01:00.000Z', amountCents: 2500, expiresAt: '2026-12-08T16:01:00.000Z' };
+      const approved = { ...waiting, status: 'approved', answeredBy: { id: 'manager-1', name: 'Morgan' }, answeredAt: '2026-12-08T15:01:00.000Z', approval };
+      expect(ApprovalRequestStateSchema.parse(approved)).toEqual(approved);
+      expect(ApprovalRequestStateSchema.safeParse({ ...waiting, status: 'maybe' }).success).toBe(false);
+      expect(ApprovalAnswerRequestSchema.parse({ id: REQ, waitSeconds: APPROVAL_ANSWER_WAIT_SECONDS })).toEqual({ id: REQ, waitSeconds: 20 });
+      expect(ApprovalAnswerRequestSchema.safeParse({ id: REQ, waitSeconds: 21 }).success).toBe(false);
+      expect(ApprovalCancelRequestSchema.safeParse({ id: 'x' }).success).toBe(false);
+      expect(ApprovalListSchema.parse({ waiting: [], recent: [], serverTime: '2026-12-08T15:00:00.000Z' }).waiting).toEqual([]);
+    });
+
+    it('every action the server checks has plain words, and the timings are as documented', () => {
+      expect(Object.keys(APPROVAL_ACTION_TEXT).sort()).toEqual([...SERVER_CHECKED_ACTIONS].sort());
+      for (const words of Object.values(APPROVAL_ACTION_TEXT)) expect(words).toMatch(/^[A-Z][a-z ,]+$/);
+      expect([APPROVAL_REQUEST_WAIT_MINUTES, APPROVAL_ANSWER_WAIT_SECONDS, APPROVAL_REQUESTS_WAITING_LIMIT, APPROVAL_REQUESTS_HOUR_LIMIT]).toEqual([5, 20, 3, 30]);
+    });
   });
 });
