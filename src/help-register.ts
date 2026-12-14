@@ -307,7 +307,11 @@ export const REGISTER_HELP: HelpTopic[] = [
       {
         id: 'cancel',
         title: 'Cancel an order (manager)',
-        steps: ['Open the order and tap Cancel order (manager).', 'Enter any cancellation fee. The rest of the deposit goes back as cash, a gift card or store credit.'],
+        steps: [
+          'Open the order and tap Cancel order (manager).',
+          'Enter any cancellation fee. The rest of the deposit goes back as cash, a gift card or store credit.',
+          'When deposit money goes back, a manager approves it on their phone, so the internet must be on. One approval covers the cancel and giving the money back.',
+        ],
       },
     ],
     manager: ['Cancelling an order and giving back the deposit.'],

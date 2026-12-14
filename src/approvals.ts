@@ -56,8 +56,25 @@ export type ServerCheckedCashApproval = (typeof SERVER_CHECKED_CASH_APPROVALS)[n
  */
 export const SERVER_CHECKED_PAYMENT_APPROVALS = ['card_other_machine', 'gift_card_unchecked_payment'] as const;
 export type ServerCheckedPaymentApproval = (typeof SERVER_CHECKED_PAYMENT_APPROVALS)[number];
+/**
+ * Security fix S1-43: a layaway's or special order's deposit given back at a store register. A deposit
+ * can be paid with a payment the server can't check (a card reference, a check: S1-34), and a register
+ * gave it back by naming a manager, so a copy of a register's key could turn a made-up deposit into
+ * cash, store credit or a gift card. Giving a deposit back now needs a manager's approval on their
+ * phone (E-23), the register's PIN approval `order_cancel` made server-checked: `saleId` is the ORDER's
+ * id and `amountCents` the deposit money going back (what is left after any fee). One approval covers
+ * the order's cancel and giving its deposit back, as the PIN did:
+ *  - a register's cancel that leaves deposit money to give back carries the proof (POST
+ *    /register/orders/cancel, `approvalProof`), or the server refuses the cancel;
+ *  - the sale that gives the money back carries it on its `order_cancel` approval (`approvals[].proof`),
+ *    whichever way it goes back (cash, store credit, a gift card, points), or the server refuses the sale
+ *    and keeps it on Needs attention, where a manager re-processing it approves it.
+ * Both need the server (the register reads the order from it), so there is no offline way (D79).
+ */
+export const SERVER_CHECKED_ORDER_APPROVALS = ['order_cancel'] as const;
+export type ServerCheckedOrderApproval = (typeof SERVER_CHECKED_ORDER_APPROVALS)[number];
 /** Every approval the server checks (E-23: a manager approves it on their phone). */
-export const SERVER_CHECKED_ACTIONS = [...SERVER_CHECKED_APPROVALS, ...SERVER_CHECKED_CASH_APPROVALS, ...SERVER_CHECKED_PAYMENT_APPROVALS] as const;
+export const SERVER_CHECKED_ACTIONS = [...SERVER_CHECKED_APPROVALS, ...SERVER_CHECKED_CASH_APPROVALS, ...SERVER_CHECKED_PAYMENT_APPROVALS, ...SERVER_CHECKED_ORDER_APPROVALS] as const;
 export type ServerCheckedAction = (typeof SERVER_CHECKED_ACTIONS)[number];
 
 /** How long a proof counts for: the sale it is on must reach the server within this many minutes of the manager's approval (S1-33). */
@@ -69,7 +86,7 @@ export const APPROVAL_PROOF_MAX_AGE_MINUTES = 60;
  * kept so a register from before E-23 type-checks against this package.
  */
 export const ApprovalCheckRequestSchema = z.object({
-  /** What the approval is for, as the register made its id: the sale, or (S1-35) the cash movement or the day being closed. */
+  /** What the approval is for, as the register made its id: the sale, or (S1-35) the cash movement or the day being closed, or (S1-43) the order whose deposit goes back. */
   saleId: z.uuid(),
   action: z.enum(SERVER_CHECKED_ACTIONS),
   /** The manager approving (their staff id). */
@@ -85,7 +102,8 @@ export const ApprovalCheckRequestSchema = z.object({
    *  - `close_day` (S1-35): $0.00 (the manager approves before the count);
    *  - `card_other_machine` (S1-34): the most the payment (or refund) on the other card machine can be;
    *  - `gift_card_unchecked_payment` (S1-34): the gift card value that a card, the other card machine
-   *    or a check pays for on the sale (uncheckedGiftCardCents).
+   *    or a check pays for on the sale (uncheckedGiftCardCents);
+   *  - `order_cancel` (S1-43): the order's deposit money going back (after any fee the store keeps).
    * It goes into the proof, and a sale (or movement) needing more isn't covered by it. Left out: $0.00.
    */
   amountCents: z.number().int().min(0).max(100_000_000).optional(),
@@ -139,6 +157,7 @@ export const APPROVAL_ACTION_TEXT: Record<ServerCheckedAction, string> = {
   close_day: 'Close the day',
   card_other_machine: 'Card on the other card machine',
   gift_card_unchecked_payment: 'Gift cards paid by card or check',
+  order_cancel: 'Give back a layaway or special order deposit',
 };
 
 /** One line of the sale, so the manager knows which sale it is. */
@@ -156,7 +175,7 @@ export type ApprovalRequestLine = z.infer<typeof ApprovalRequestLineSchema>;
 export const ApprovalRequestCreateSchema = z.object({
   /** Made by the register, so a request sent twice is the same request (anything else in it must be the same). */
   id: z.uuid(),
-  /** What it is for, as ApprovalCheckRequest's `saleId`: the sale, or the cash movement or the day being closed. */
+  /** What it is for, as ApprovalCheckRequest's `saleId`: the sale, or the cash movement or the day being closed, or (S1-43) the order. */
   saleId: z.uuid(),
   action: z.enum(SERVER_CHECKED_ACTIONS),
   /** The most the manager approves, as ApprovalCheckRequest's `amountCents` says for each action. */

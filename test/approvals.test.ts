@@ -17,6 +17,7 @@ import {
   SERVER_CHECKED_ACTIONS,
   SERVER_CHECKED_APPROVALS,
   SERVER_CHECKED_CASH_APPROVALS,
+  SERVER_CHECKED_ORDER_APPROVALS,
 } from '../src/approvals.js';
 import { CASH_APPROVAL_CHECKS, CASH_APPROVAL_CHECK_TEXT, DAY_CLOSING_FLAG_TEXT, ShiftEventSchema } from '../src/cash.js';
 import { priceCart } from '../src/pricing.js';
@@ -59,7 +60,11 @@ describe('server-checked approvals (S1-03)', () => {
 
   it('the check request takes only the approvals the server checks, a sale id and a 4 to 8 digit PIN', () => {
     expect(SERVER_CHECKED_APPROVALS).toEqual(['return_without_receipt', 'refund_tender_change']);
-    expect(SERVER_CHECKED_ACTIONS).toEqual(['return_without_receipt', 'refund_tender_change', 'cash_movement', 'close_day', 'card_other_machine', 'gift_card_unchecked_payment']);
+    expect(SERVER_CHECKED_ACTIONS).toEqual(['return_without_receipt', 'refund_tender_change', 'cash_movement', 'close_day', 'card_other_machine', 'gift_card_unchecked_payment', 'order_cancel']);
+    // S1-43: giving back a layaway's or special order's deposit (its subject is the order).
+    expect(SERVER_CHECKED_ORDER_APPROVALS).toEqual(['order_cancel']);
+    expect(APPROVAL_ACTION_TEXT.order_cancel).toBe('Give back a layaway or special order deposit');
+    expect(ApprovalCheckRequestSchema.safeParse({ ...{ saleId: SALE, approverId: 'manager-1', pin: '48213' }, action: 'order_cancel', amountCents: 100_000 }).success).toBe(true);
     const ok = { saleId: SALE, action: 'refund_tender_change', approverId: 'manager-1', pin: '48213' };
     expect(ApprovalCheckRequestSchema.parse(ok)).toEqual(ok);
     for (const bad of [

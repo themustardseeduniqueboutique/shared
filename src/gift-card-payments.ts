@@ -1,4 +1,6 @@
+import { lineSign } from './exchange.js';
 import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
+import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 import type { SaleRecord } from './schemas.js';
 import type { TenderType } from './tender.js';
 
@@ -20,6 +22,10 @@ import type { TenderType } from './tender.js';
  *    refuses it onto Needs attention, where a manager re-processing it approves it. A payment on the
  *    other machine whose own approval (`card_other_machine`) the server checked counts as approved.
  * The register works out the same before it saves the sale, and asks a manager then.
+ *
+ * S1-43: a layaway's or special order's deposit (a `deposit` payment at the pickup) may have been paid
+ * by card or check too, and a sale can use it for more than its order's own items. What it pays beyond
+ * them (depositBeyondOrderCents) counts toward the gift cards like those payments.
  */
 
 /** The approval (and the review item) for gift card value paid with payments the server can't check. */
@@ -35,6 +41,26 @@ export const UNCHECKED_PAYMENT_TYPES = ['card', 'card_other', 'check'] as const 
 export const GIFT_CARD_UNCHECKED_DAY_CAP_CENTS = 20_000;
 
 type GiftCardSale = Pick<SaleRecord, 'kind' | 'lines' | 'tenders'>;
+
+/**
+ * S1-43: deposit money used on the sale (`deposit` payments, each naming its order) beyond that order's
+ * own items being picked up on it (with tax): what the deposits pay for besides those items, such as a
+ * gift card. 0 when each deposit stays within its order's items. A deposit naming no order counts in
+ * full (verifySaleRecord refuses one anyway).
+ */
+export function depositBeyondOrderCents(sale: GiftCardSale): number {
+  const used = new Map<string, number>();
+  for (const t of sale.tenders) if (t.type === 'deposit' && t.amountCents > 0) used.set(t.accountId ?? '', (used.get(t.accountId ?? '') ?? 0) + t.amountCents);
+  let beyond = 0;
+  for (const [orderId, cents] of used) {
+    let items = 0;
+    for (const l of sale.lines) {
+      if (l.orderId === orderId && l.variantId !== ORDER_PAYMENT_VARIANT_ID && lineSign(sale, l) > 0) items += l.totalCents;
+    }
+    beyond += Math.max(0, cents - items);
+  }
+  return beyond;
+}
 
 /** Gift card value the sale puts on cards, sold or topped up: each gift card line's net (what goes on the card). */
 export function giftCardsLoadedCents(sale: GiftCardSale): number {
@@ -56,12 +82,13 @@ export function otherMachineCents(sale: Pick<SaleRecord, 'tenders'>): number {
  * The gift card value on `sale` that payments the server can't check pay for. Those payments count
  * toward its gift cards first, as far as they go, so cash or other items on the same sale can't hide
  * a card's value. `otherMachineChecked`: the other machine's approval was checked by the server, so
- * what it took counts as approved and is left out.
+ * what it took counts as approved and is left out. S1-43: so does deposit money beyond its order's
+ * items (depositBeyondOrderCents).
  */
 export function uncheckedGiftCardCents(sale: GiftCardSale, opts: { otherMachineChecked?: boolean } = {}): number {
   const loaded = giftCardsLoadedCents(sale);
   if (loaded <= 0) return 0;
-  let paid = 0;
+  let paid = depositBeyondOrderCents(sale);
   for (const t of sale.tenders) {
     if (t.amountCents <= 0 || !(UNCHECKED_PAYMENT_TYPES as readonly string[]).includes(t.type)) continue;
     if (t.type === 'card_other' && opts.otherMachineChecked) continue;

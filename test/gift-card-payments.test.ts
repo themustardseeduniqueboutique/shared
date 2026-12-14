@@ -7,7 +7,10 @@ import {
   GIFT_CARD_VARIANT_ID,
   SERVER_CHECKED_ACTIONS,
   SERVER_CHECKED_PAYMENT_APPROVALS,
+  ORDER_PAYMENT_VARIANT_ID,
+  REGISTER_HELP as HELP,
   UNCHECKED_PAYMENT_TYPES,
+  depositBeyondOrderCents,
   giftCardsLoadedCents,
   otherMachineCents,
   uncheckedGiftCardCents,
@@ -30,7 +33,7 @@ describe('S1-34: gift card value paid with payments the server cannot check', ()
   it('counts a card, the other card machine and a check, never cash, gift cards, store credit or points', () => {
     expect([...UNCHECKED_PAYMENT_TYPES]).toEqual(['card', 'card_other', 'check']);
     for (const type of ['card', 'card_other', 'check'] as const) expect(uncheckedGiftCardCents(sale([card(5000)], [pay(type, 5000)]))).toBe(5000);
-    for (const type of ['cash', 'gift_card', 'store_credit', 'points', 'deposit'] as const) expect(uncheckedGiftCardCents(sale([card(5000)], [pay(type, 5000)]))).toBe(0);
+    for (const type of ['cash', 'gift_card', 'store_credit', 'points'] as const) expect(uncheckedGiftCardCents(sale([card(5000)], [pay(type, 5000)]))).toBe(0);
   });
 
   it('counts those payments toward the gift cards first, as far as they go', () => {
@@ -67,6 +70,41 @@ describe('S1-34: gift card value paid with payments the server cannot check', ()
       expect(ApprovalCheckRequestSchema.safeParse({ saleId: '00000000-0000-4000-8000-000000000001', action, approverId: 'm1', pin: '482613', amountCents: 5000 }).success).toBe(true);
     }
     expect(GIFT_CARD_UNCHECKED_DAY_CAP_CENTS).toBe(20_000);
+  });
+
+  describe("S1-43: a layaway's or special order's deposit used beyond its own items", () => {
+    const pickup = (cents: number, orderId: string, extra: Partial<Line> = {}): Line => ({ variantId: 'v1', giftCardCode: null, netCents: cents, totalCents: cents, returned: false, orderId, ...extra }) as Line;
+    const deposit = (amountCents: number, accountId: string | null): Tender => ({ type: 'deposit', amountCents, accountId }) as Tender;
+
+    it("counts deposit money beyond the order's own items toward the gift cards, like a card or check", () => {
+      // A $10 layaway picked up with $1,000 of deposit, the other $990 put on a gift card: all $990.
+      const s = sale([pickup(1000, 'o1'), card(99000)], [deposit(100000, 'o1')]);
+      expect(depositBeyondOrderCents(s)).toBe(99000);
+      expect(uncheckedGiftCardCents(s)).toBe(99000);
+      // Within the order's items: nothing, and a card paying the gift card still counts.
+      expect(depositBeyondOrderCents(sale([pickup(5000, 'o1'), card(2000)], [deposit(5000, 'o1'), pay('card', 2000)]))).toBe(0);
+      expect(uncheckedGiftCardCents(sale([pickup(5000, 'o1'), card(2000)], [deposit(5000, 'o1'), pay('card', 2000)]))).toBe(2000);
+      // Paid in cash on top of a deposit within its items: nothing.
+      expect(uncheckedGiftCardCents(sale([pickup(5000, 'o1'), card(2000)], [deposit(5000, 'o1'), pay('cash', 2000)]))).toBe(0);
+    });
+
+    it("counts only that order's own items picked up, not another order's, a deposit line or items coming back", () => {
+      // Order o2's items don't cover o1's deposit.
+      expect(depositBeyondOrderCents(sale([pickup(3000, 'o2'), card(3000)], [deposit(3000, 'o1')]))).toBe(3000);
+      // Two deposits from the same order add up against its items.
+      expect(depositBeyondOrderCents(sale([pickup(4000, 'o1'), card(2000)], [deposit(3000, 'o1'), deposit(3000, 'o1')]))).toBe(2000);
+      // A deposit line (paying more onto the order) and a returned item are not the order's items picked up.
+      expect(depositBeyondOrderCents(sale([pickup(2000, 'o1', { variantId: ORDER_PAYMENT_VARIANT_ID }), pickup(1000, 'o1', { returned: true }), card(3000)], [deposit(3000, 'o1')]))).toBe(3000);
+      // A deposit naming no order counts in full.
+      expect(depositBeyondOrderCents(sale([pickup(3000, 'o1'), card(3000)], [deposit(3000, null)]))).toBe(3000);
+      // No deposit, or a gift card's own lines: nothing.
+      expect(depositBeyondOrderCents(sale([card(3000)], [pay('card', 3000)]))).toBe(0);
+    });
+
+    it("the register's help says giving a deposit back needs a manager's approval on their phone", () => {
+      const steps = HELP.find((t) => t.id === 'layaways')!.tasks.find((t) => t.id === 'cancel')!.steps.join(' ');
+      expect(steps).toContain('When deposit money goes back, a manager approves it on their phone, so the internet must be on.');
+    });
   });
 
   it("the register's help says when selling a gift card needs a manager's approval on their phone (E-23)", () => {
