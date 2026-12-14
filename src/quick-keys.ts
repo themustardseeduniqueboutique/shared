@@ -10,8 +10,13 @@ import { z } from 'zod';
 
 export const QUICK_KEY_COLORS = ['pink', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'gray'] as const;
 export type QuickKeyColor = (typeof QUICK_KEY_COLORS)[number];
-/** A new group's colour, and a group's colour when the saved one is unknown. */
+/** A group's colour when the saved one is missing or unknown (a newer back office's colour). */
 export const DEFAULT_QUICK_KEY_COLOR: QuickKeyColor = 'pink';
+/**
+ * A new group's colour: not the store's pink, which marks the one next step (Cash and Card), so new
+ * tiles don't look like the pay buttons (the pink budget, owner D76). The manager can pick any colour.
+ */
+export const NEW_QUICK_KEY_GROUP_COLOR: QuickKeyColor = 'blue';
 
 /** Tile colours. Tiles use black text: every one of these has at least 7:1 contrast with black (WCAG AAA). */
 export const QUICK_KEY_COLOR_HEX: Record<QuickKeyColor, string> = {
