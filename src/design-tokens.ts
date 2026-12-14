@@ -18,6 +18,12 @@
  * - no text size below the app's minimum (U-02: 16 px back office, 18 px register), and the sale
  *   total / amount to pay is at least 32 px.
  *
+ * U-11 (owner D97, 2026-12-14): direction A, "Calm and clear" (pos docs/design/u11-plan.md). Soft
+ * dark-grey cards lit from the top, rounder corners, page titles heavier, the amount due bigger, an
+ * outline icon beside every label. Colours and corners changed in place; the bigger sizes came in under
+ * new names (`--font-size-page`, `--font-size-due`) that each screen takes when it is redone, so an app
+ * that moves its shared pin first doesn't shift.
+ *
  * This file is public (shared is a public repo): no store data, nothing secret.
  */
 
@@ -25,20 +31,22 @@
 export const COLOR_TOKENS = {
   /** The page behind everything. */
   bg: '#000000',
-  /** Cards, the top bar, the sidebar, dialogs. */
-  surface: '#121212',
+  /** Cards, the top bar, the sidebar, dialogs. A soft dark grey (U-11 direction A). */
+  surface: '#131316',
+  /** The top of a card, where its fill starts (`--surface-card` fades from it to `surface`). */
+  'surface-lift': '#18181c',
   /** Something on a card: text boxes, inner panels, a row being pointed at. */
-  'surface-raised': '#1c1c1c',
+  'surface-raised': '#1c1c20',
   /** Ordinary (not main) buttons, pressed and hovered things. */
-  'surface-strong': '#262626',
+  'surface-strong': '#27272c',
   /** Lines that only separate (table rows, card edges). Decoration: never the only edge of a control. */
-  border: '#2e2e2e',
+  border: '#2c2c31',
   /** The edge of a control (text box, button, checkbox): at least 3:1 on every surface. */
-  'border-strong': '#6e6e6e',
+  'border-strong': '#75757d',
   /** All ordinary text. */
   text: '#ffffff',
   /** Secondary text: hints, labels, "when". Still AA on every surface. */
-  'text-muted': '#a3a3a3',
+  'text-muted': '#a8a8b0',
   /**
    * The store's pink, the pink budget (owner D76): the one next step (one filled pink button per
    * screen area; Cash and Card are the one pair), what is selected, links in text, the focus ring.
@@ -79,6 +87,17 @@ export const OVERLAY_TOKENS = {
   scrim: 'rgba(0, 0, 0, 0.7)',
   'shadow-raised': '0 2px 8px rgba(0, 0, 0, 0.5)',
   'shadow-overlay': '0 12px 40px rgba(0, 0, 0, 0.7)',
+  /** A card lifted off the page: a faint light top edge and a soft shadow (U-11 direction A). */
+  'shadow-card': '0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 12px 32px rgba(0, 0, 0, 0.5)',
+} as const;
+
+/**
+ * Fills that are more than one colour, as CSS (`--surface-card`): a card's fill, lit from the top,
+ * fading from `surface-lift` to `surface` over its first 140 px (U-11 direction A). Text on it is
+ * checked against both ends (`surface-lift` and `surface` are in CONTRAST_PAIRS).
+ */
+export const SURFACE_FILLS = {
+  card: 'linear-gradient(180deg, var(--color-surface-lift), var(--color-surface) 140px)',
 } as const;
 
 /** Which app a size is for: the register is read from arm's length on a touch screen. */
@@ -86,11 +105,13 @@ export type DesignApp = 'backoffice' | 'register';
 
 /**
  * Type sizes in px, by role. `small` is the floor: nothing on a screen is smaller (U-02). Hints and
- * table headings differ from body text by colour and weight, not by being tiny.
+ * table headings differ from body text by colour and weight, not by being tiny. U-11 direction A:
+ * `page` is a page's title (30 px in the back office, set extra bold), `due` the amount to pay and the
+ * change to give (40 px on the register).
  */
 export const FONT_SIZES = {
-  backoffice: { small: 16, body: 16, lead: 18, title: 20, heading: 24, amount: 32, display: 40 },
-  register: { small: 18, body: 18, lead: 20, title: 22, heading: 26, amount: 36, display: 48 },
+  backoffice: { small: 16, body: 16, lead: 18, title: 20, heading: 24, page: 30, amount: 32, due: 32, display: 40 },
+  register: { small: 18, body: 18, lead: 20, title: 22, heading: 26, page: 26, amount: 36, due: 40, display: 48 },
 } as const satisfies Record<DesignApp, Record<string, number>>;
 export type FontSizeToken = keyof (typeof FONT_SIZES)['backoffice'];
 
@@ -99,8 +120,11 @@ export const MIN_TEXT_PX: Record<DesignApp, number> = { backoffice: 16, register
 /** U-02: the sale total and the amount to pay are at least this big (px). */
 export const MIN_AMOUNT_PX = 32;
 
-export const FONT_WEIGHTS = { regular: 400, medium: 500, semibold: 600, bold: 700 } as const;
+/** `extrabold`: page titles (U-11 direction A). */
+export const FONT_WEIGHTS = { regular: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800 } as const;
 export const LINE_HEIGHTS = { tight: 1.2, body: 1.5 } as const;
+/** Page titles sit a little tighter (U-11 direction A). */
+export const LETTER_SPACING = { title: '-0.02em' } as const;
 /** System fonts: free, already on every register and phone, nothing to download (modern on Windows 11, macOS, Android). */
 export const FONT_FAMILIES = {
   sans: "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
@@ -111,7 +135,17 @@ export const FONT_FAMILIES = {
 export const SPACE = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 20, 6: 24, 8: 32, 10: 40, 12: 48, 16: 64 } as const;
 export type SpaceToken = keyof typeof SPACE;
 
-export const RADII = { small: 6, medium: 10, large: 14, full: 999 } as const;
+/** Corners (px). U-11 direction A: controls 12, cards and dialogs 18 (`--radius-control`, `--radius-card`). */
+export const RADII = { small: 6, medium: 12, large: 18, full: 999 } as const;
+/** What each corner is for, as CSS names that point at RADII. */
+export const RADIUS_ROLES = { control: 'medium', card: 'large' } as const satisfies Record<string, keyof typeof RADII>;
+
+/**
+ * Icons (shared `icons.ts`): outline drawings on a 24-unit grid, drawn this size with this stroke, in the
+ * colour of the text beside them (U-11 direction A: an icon beside every label, never instead of it).
+ */
+export const ICON_SIZES = { size: 20, 'size-small': 16 } as const;
+export const ICON_STROKE = 1.75;
 
 /**
  * Control sizes (px). `control-height` is a button's or a text box's height; `control-height-large`
@@ -172,7 +206,7 @@ export function contrastRatio(a: string, b: string): number {
  * listed here means adding the pair (and the test checks it).
  */
 export const CONTRAST_PAIRS: { fg: ColorToken; bg: ColorToken; min: 4.5 | 3; use: string }[] = [
-  ...(['bg', 'surface', 'surface-raised', 'surface-strong'] as const).flatMap((bg) => [
+  ...(['bg', 'surface', 'surface-lift', 'surface-raised', 'surface-strong'] as const).flatMap((bg) => [
     { fg: 'text' as const, bg, min: 4.5 as const, use: 'text' },
     { fg: 'text-muted' as const, bg, min: 4.5 as const, use: 'secondary text' },
     { fg: 'accent' as const, bg, min: 4.5 as const, use: 'links, pink text' },
@@ -180,7 +214,7 @@ export const CONTRAST_PAIRS: { fg: ColorToken; bg: ColorToken; min: 4.5 | 3; use
     { fg: 'danger' as const, bg, min: 4.5 as const, use: 'error text' },
     { fg: 'warning' as const, bg, min: 4.5 as const, use: 'warning text' },
   ]),
-  ...(['bg', 'surface', 'surface-raised'] as const).flatMap((bg) => [
+  ...(['bg', 'surface', 'surface-lift', 'surface-raised'] as const).flatMap((bg) => [
     { fg: 'border-strong' as const, bg, min: 3 as const, use: 'edge of a control' },
     { fg: 'accent' as const, bg, min: 3 as const, use: 'focus ring, selected fill' },
   ]),
@@ -241,6 +275,12 @@ export function designTokensCss(): string {
     'focus-ring': 'var(--focus-ring-width) solid var(--focus-ring-color)',
     'shadow-raised': OVERLAY_TOKENS['shadow-raised'],
     'shadow-overlay': OVERLAY_TOKENS['shadow-overlay'],
+    'shadow-card': OVERLAY_TOKENS['shadow-card'],
+    ...Object.fromEntries(Object.entries(SURFACE_FILLS).map(([k, v]) => [`surface-${k}`, v])),
+    ...Object.fromEntries(Object.entries(RADIUS_ROLES).map(([k, v]) => [`radius-${k}`, `var(--radius-${v})`])),
+    ...Object.fromEntries(Object.entries(LETTER_SPACING).map(([k, v]) => [`letter-spacing-${k}`, v])),
+    ...Object.fromEntries(Object.entries(ICON_SIZES).map(([k, v]) => [`icon-${k}`, px(v)])),
+    'icon-stroke': String(ICON_STROKE),
     ...Object.fromEntries(Object.entries(MOTION).map(([k, v]) => [k, `${v}ms`])),
     'easing-standard': EASING.standard,
     ...Object.fromEntries(Object.entries(Z_INDEX).map(([k, v]) => [`z-${k}`, String(v)])),

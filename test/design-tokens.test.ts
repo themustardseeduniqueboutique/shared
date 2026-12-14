@@ -5,7 +5,11 @@ import {
   CONTRAST_PAIRS,
   CONTROL_SIZES,
   FONT_SIZES,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  ICON_STROKE,
   MIN_AMOUNT_PX,
+  RADII,
   MIN_TEXT_PX,
   TOUCH_TARGET_PX,
   contrastRatio,
@@ -36,7 +40,7 @@ describe('design tokens: colours (U-01)', () => {
   });
 
   it('checks every text colour on every surface (a new surface or text colour must be listed)', () => {
-    const surfaces = ['bg', 'surface', 'surface-raised', 'surface-strong'] as const;
+    const surfaces = ['bg', 'surface', 'surface-lift', 'surface-raised', 'surface-strong'] as const;
     for (const fg of ['text', 'text-muted', 'accent', 'success', 'danger', 'warning'] as const)
       for (const bg of surfaces) expect(CONTRAST_PAIRS.some((p) => p.fg === fg && p.bg === bg && p.min === 4.5), `${fg} on ${bg}`).toBe(true);
   });
@@ -117,5 +121,51 @@ describe('design tokens: CSS (@boutique/shared/tokens.css)', () => {
 
   it('cssVar names a token', () => {
     expect(cssVar('color-accent')).toBe('var(--color-accent)');
+  });
+});
+
+/** U-11 (owner D97): direction A, "Calm and clear" (pos docs/design/u11-plan.md and the mock-up's defaults). */
+describe('design tokens: direction A (U-11)', () => {
+  const css = designTokensCss();
+  const rootBlock = /:root \{([^}]*)\}/.exec(css)![1]!;
+  const registerBlock = /:root\[data-app="register"\] \{([^}]*)\}/.exec(css)![1]!;
+
+  it('soft dark-grey surfaces lit from the top, a faint edge, a lifted card', () => {
+    expect(COLOR_TOKENS).toMatchObject({ surface: '#131316', 'surface-lift': '#18181c', 'surface-raised': '#1c1c20', 'surface-strong': '#27272c', border: '#2c2c31', 'border-strong': '#75757d', 'text-muted': '#a8a8b0' });
+    expect(rootBlock).toContain('--surface-card: linear-gradient(180deg, var(--color-surface-lift), var(--color-surface) 140px);');
+    expect(rootBlock).toContain('--shadow-card: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 12px 32px rgba(0, 0, 0, 0.5);');
+    // Both ends of the card's fill are checked surfaces for every text colour.
+    for (const bg of ['surface', 'surface-lift'] as const) expect(CONTRAST_PAIRS.filter((x) => x.bg === bg && x.min === 4.5).map((x) => x.fg)).toEqual(expect.arrayContaining(['text', 'text-muted', 'accent']));
+  });
+
+  it('rounder corners: controls 12 px, cards and dialogs 18 px, named for what they are for', () => {
+    expect(RADII).toMatchObject({ medium: 12, large: 18 });
+    expect(rootBlock).toContain('--radius-control: var(--radius-medium);');
+    expect(rootBlock).toContain('--radius-card: var(--radius-large);');
+  });
+
+  it("today's type sizes, with the amount due at 40 px on the register and page titles 30 px and extra bold in the back office", () => {
+    expect(FONT_SIZES.register).toMatchObject({ small: 18, body: 18, lead: 20, title: 22, heading: 26, page: 26, amount: 36, due: 40 });
+    expect(FONT_SIZES.backoffice).toMatchObject({ small: 16, body: 16, lead: 18, title: 20, heading: 24, page: 30, amount: 32 });
+    expect(FONT_SIZES.backoffice.due).toBeGreaterThanOrEqual(MIN_AMOUNT_PX);
+    expect(FONT_WEIGHTS.extrabold).toBe(800);
+    expect(rootBlock).toContain('--font-size-page: 30px;');
+    expect(registerBlock).toContain('--font-size-due: 40px;');
+    expect(rootBlock).toContain('--letter-spacing-title: -0.02em;');
+    expect(rootBlock).toContain('--font-weight-extrabold: 800;');
+  });
+
+  it('an icon beside every label: 20 px (16 small) with a 1.75 line', () => {
+    expect(ICON_SIZES).toEqual({ size: 20, 'size-small': 16 });
+    expect(ICON_STROKE).toBe(1.75);
+    expect(rootBlock).toContain('--icon-size: 20px;');
+    expect(rootBlock).toContain('--icon-size-small: 16px;');
+    expect(rootBlock).toContain('--icon-stroke: 1.75;');
+  });
+
+  it("the sizes that would move a layout are new names, so the old ones keep today's values", () => {
+    expect(FONT_SIZES.register.amount).toBe(36);
+    expect(FONT_SIZES.backoffice.heading).toBe(24);
+    expect(FONT_SIZES.register.display).toBe(48);
   });
 });

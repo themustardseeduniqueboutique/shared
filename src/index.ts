@@ -44,6 +44,7 @@ export * from './vendor-returns.js';
 export * from './cash-rounding.js';
 export * from './points-discount.js';
 export * from './design-tokens.js';
+export * from './icons.js';
 export * from './display-format.js';
 export * from './design-check.js';
 export * from './website-catalog.js';
