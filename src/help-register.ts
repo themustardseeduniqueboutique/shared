@@ -82,9 +82,9 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Add items',
         steps: [
           'Scan the barcode, or type a name or SKU in the box and press Enter.',
+          'Typing a name: after two letters the items that match show under the box. Tap the right size or color (or press the down arrow, then Enter). Escape clears the box.',
           'Several of the same item: type the number and * first (3* for three), then scan.',
-          'More than one match: pick the right size or color from the list.',
-          'No barcode (gift wrap, alterations, bags): tap Quick keys and tap the tile.',
+          'No barcode (gift wrap, alterations, bags): tap its quick key, under the box. On a phone, tap Quick keys first.',
           'Tap the quantity to change it.',
           'Tap a line to pick it: Discount, Price and Remove show on the line you picked (to start with, the item you just added). Remove takes the line off.',
         ],
@@ -130,8 +130,9 @@ export const REGISTER_HELP: HelpTopic[] = [
       },
     ],
     where: [
-      'Shortcut keys are on the buttons: F1 help, F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold, F10 gift card. Quick keys has no key: tap it.',
-      'More… has everything else: held sales, notes, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, Day so far and closing the day.',
+      'On a wide screen the sale is on the right (the customer, the lines, the total and the payments) and finding items is on the left (the scan box, the items that match, the quick keys and the tools).',
+      'Shortcut keys are on the buttons: F1 help, F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold, F10 gift card.',
+      'More… has everything else: held sales, notes, Clear sale, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, Day so far and closing the day.',
       'The top bar says All sent when every sale has been sent, or "N refused: tell a manager" in red while the server has refused a sale. Selling works without internet: sales send by themselves when it is back. Tap Offline in the top bar to see what still works and what needs the server.',
     ],
     manager: ['Discounts and price changes.', 'Opening the drawer without a sale.', 'Custom items over the store limit.', 'Tax-exempt sales on an expired certificate.'],
@@ -283,7 +284,7 @@ export const REGISTER_HELP: HelpTopic[] = [
     title: 'Customers on a sale',
     purpose: 'Add the customer to a sale so they earn points, can use store credit, and their purchases are kept together.',
     tasks: [
-      { id: 'attach', title: 'Add a customer to the sale', steps: ['Tap + Customer (F6).', 'Search by name, phone or email, and tap the customer: they go on the sale and their details open.', 'Tap Done. The sale shows their name, points and store credit.'] },
+      { id: 'attach', title: 'Add a customer to the sale', steps: ['Tap + Customer (F6).', 'Search by name, phone or email, and tap the customer: they go on the sale and their details open.', 'Tap Done. The sale shows their name, points and store credit on one line.'] },
       {
         id: 'new',
         title: 'Add a new customer',
@@ -304,7 +305,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'The receipt shows the points used, the points earned and the balance.',
         ],
       },
-      { id: 'change', title: 'Change or remove the customer', steps: ["Remove (under the customer's name) takes them off the sale.", 'Details shows their purchases and notes, with Change customer.'] },
+      { id: 'change', title: 'Change or remove the customer', steps: ["Tap the customer's line on the sale: their details open, with their purchases and notes.", 'Remove from sale takes them off the sale; Change customer picks someone else.'] },
     ],
     manager: ['Merging two records of the same person (Merge duplicate…).'],
     related: ['sell'],
@@ -331,10 +332,11 @@ export const REGISTER_HELP: HelpTopic[] = [
       { id: 'price-check', title: 'Price check and stock (F7)', steps: ['Scan or type the item: you see its price, how many you can sell now (Can sell) and how many are on order.', 'Items on a layaway, or held for a special order that has arrived, are in the store but not for sale. The lookup says so under the number, for example 3 in stock, 1 on layaway.', 'Add to sale puts it on the current sale.'] },
       {
         id: 'note-drawer',
-        title: 'Notes, the drawer and reprints',
+        title: 'Notes, clearing a sale, the drawer and reprints',
         steps: [
           'Note: a note on this sale. Tick Print on receipt to print it; otherwise only staff see it (Receipts, back office).',
           'Open drawer (manager): opens the cash drawer without a sale (counted as a no-sale).',
+          'Clear sale: takes everything off the sale (items and returns) and starts again. It asks first.',
           'Reprint last receipt, or Gift receipt (last sale).',
         ],
       },
