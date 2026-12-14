@@ -38,6 +38,15 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Stop using the old computer for selling.',
         ],
       },
+      {
+        id: 'turned-off',
+        title: 'It says "This register was turned off"',
+        steps: [
+          'An admin turned this register off in the back office (for a computer that is lost, sold or no longer used). When it next connected, it deleted everything it kept on this computer: its sales, register days, staff PINs and its key.',
+          'Its sales that were already sent are safe in the back office.',
+          'To use this computer again, an admin turns the register on (Settings, then Registers) or picks another one, then taps Set up this computer again here.',
+        ],
+      },
     ],
     manager: ['Setting up needs an admin or a manager. Only admins add a new register.'],
   },
@@ -82,6 +91,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Add items',
         steps: [
           'Scan the barcode, or type a name or SKU in the box and press Enter.',
+          'On a phone or tablet, tap Scan with camera and point the back camera at the barcode: each code it reads is added, with a beep. Tap Close when you are done.',
           'Typing a name: after two letters the items that match show under the box. Tap the right size or color (or press the down arrow, then Enter). Escape clears the box.',
           'Several of the same item: type the number and * first (3* for three), then scan.',
           'No barcode (gift wrap, alterations, bags): tap its quick key, under the box. On a phone, tap Quick keys first.',
