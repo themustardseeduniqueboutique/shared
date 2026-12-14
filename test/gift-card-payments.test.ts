@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ApprovalCheckRequestSchema,
+  REGISTER_HELP,
+  GIFT_CARD_UNCHECKED_DAY_CAP_CENTS,
+  GIFT_CARD_UNCHECKED_PAYMENT,
+  GIFT_CARD_VARIANT_ID,
+  SERVER_CHECKED_ACTIONS,
+  SERVER_CHECKED_PAYMENT_APPROVALS,
+  UNCHECKED_PAYMENT_TYPES,
+  giftCardsLoadedCents,
+  otherMachineCents,
+  uncheckedGiftCardCents,
+  type SaleRecord,
+} from '../src/index.js';
+
+/**
+ * S1-34: gift cards paid for with payments the server can't check (a card on the terminal, the other
+ * card machine, a check) are worked out the same way by the register and the API.
+ */
+
+type Line = SaleRecord['lines'][number];
+type Tender = SaleRecord['tenders'][number];
+const card = (cents: number): Line => ({ variantId: GIFT_CARD_VARIANT_ID, giftCardCode: 'GC-0000-0000-1234', netCents: cents, returned: false }) as Line;
+const item = (cents: number): Line => ({ variantId: 'v1', giftCardCode: null, netCents: cents, returned: false }) as Line;
+const pay = (type: Tender['type'], amountCents: number): Tender => ({ type, amountCents }) as Tender;
+const sale = (lines: Line[], tenders: Tender[], kind: SaleRecord['kind'] = 'sale') => ({ kind, lines, tenders });
+
+describe('S1-34: gift card value paid with payments the server cannot check', () => {
+  it('counts a card, the other card machine and a check, never cash, gift cards, store credit or points', () => {
+    expect([...UNCHECKED_PAYMENT_TYPES]).toEqual(['card', 'card_other', 'check']);
+    for (const type of ['card', 'card_other', 'check'] as const) expect(uncheckedGiftCardCents(sale([card(5000)], [pay(type, 5000)]))).toBe(5000);
+    for (const type of ['cash', 'gift_card', 'store_credit', 'points', 'deposit'] as const) expect(uncheckedGiftCardCents(sale([card(5000)], [pay(type, 5000)]))).toBe(0);
+  });
+
+  it('counts those payments toward the gift cards first, as far as they go', () => {
+    // A $50 card and a $50 sweater, paid $50 cash and $50 by card: the card's $50 counts.
+    expect(uncheckedGiftCardCents(sale([card(5000), item(5000)], [pay('cash', 5000), pay('card', 5000)]))).toBe(5000);
+    // Paid $100 by card: only the card's $50 (the sweater's $50 is an ordinary card sale).
+    expect(uncheckedGiftCardCents(sale([card(5000), item(5000)], [pay('card', 10000)]))).toBe(5000);
+    // Paid $80 cash and $20 by check: $20.
+    expect(uncheckedGiftCardCents(sale([card(5000), item(5000)], [pay('cash', 8000), pay('check', 2000)]))).toBe(2000);
+    // Two cards and a top-up, all by card: all of it.
+    expect(uncheckedGiftCardCents(sale([card(2500), card(2500), card(10000)], [pay('card', 15000)]))).toBe(15000);
+    // No gift card on the sale: nothing, whatever paid for it.
+    expect(uncheckedGiftCardCents(sale([item(9000)], [pay('card', 9000)]))).toBe(0);
+  });
+
+  it('leaves out returned gift card lines, a return and refunds', () => {
+    expect(giftCardsLoadedCents(sale([{ ...card(5000), returned: true }], []))).toBe(0);
+    expect(giftCardsLoadedCents(sale([card(5000)], [], 'return'))).toBe(0);
+    expect(uncheckedGiftCardCents(sale([card(5000), { ...item(9000), returned: true }], [pay('card', -4000)], 'exchange'))).toBe(0);
+  });
+
+  it("leaves out the other machine's payments when its approval was checked by the server", () => {
+    const s = sale([card(5000), card(3000)], [pay('card_other', 6000), pay('check', 2000)]);
+    expect(uncheckedGiftCardCents(s)).toBe(8000);
+    expect(uncheckedGiftCardCents(s, { otherMachineChecked: true })).toBe(2000);
+    expect(otherMachineCents(s)).toBe(6000);
+    expect(otherMachineCents(sale([], [pay('card_other', -2500)]))).toBe(2500);
+  });
+
+  it('the server checks PINs for both approvals, with the amount they cover', () => {
+    expect([...SERVER_CHECKED_PAYMENT_APPROVALS]).toEqual(['card_other_machine', GIFT_CARD_UNCHECKED_PAYMENT]);
+    for (const action of SERVER_CHECKED_PAYMENT_APPROVALS) {
+      expect(SERVER_CHECKED_ACTIONS).toContain(action);
+      expect(ApprovalCheckRequestSchema.safeParse({ saleId: '00000000-0000-4000-8000-000000000001', action, approverId: 'm1', pin: '482613', amountCents: 5000 }).success).toBe(true);
+    }
+    expect(GIFT_CARD_UNCHECKED_DAY_CAP_CENTS).toBe(20_000);
+  });
+
+  it("the register's help says when selling a gift card needs a manager's PIN", () => {
+    const steps = REGISTER_HELP.find((t) => t.id === 'gift-cards')!.tasks.find((t) => t.id === 'sell')!.steps.join(' ');
+    expect(steps).toContain('Paid by card, on the other card machine or by check: past $200.00 of gift cards a day at this register, a manager approves the sale with their PIN');
+  });
+});

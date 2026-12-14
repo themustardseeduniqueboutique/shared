@@ -37,8 +37,24 @@ export type ServerCheckedApproval = (typeof SERVER_CHECKED_APPROVALS)[number];
  */
 export const SERVER_CHECKED_CASH_APPROVALS = ['cash_movement', 'close_day'] as const;
 export type ServerCheckedCashApproval = (typeof SERVER_CHECKED_CASH_APPROVALS)[number];
+/**
+ * Security fix S1-34: payments the server can't see (a card on the terminal, until card batch matching
+ * is built; the other card machine; a check) can "pay" for a gift card that a copy of a register's key
+ * made up. An online till asks the server to check these PINs too (the same POST /register/approvals),
+ * and the proof goes on the sale's approval (`approvals[].proof`) as for S1-03:
+ *  - `card_other_machine` (G-01's approval of a card payment or refund on another card machine): for
+ *    the most it can be for when the manager says yes (what is owed, or that share of the refund);
+ *  - `gift_card_unchecked_payment` (gift-card-payments.ts): gift cards paid that way, past what a
+ *    register may sell like that in a day without a manager's PIN the server checked, for the gift
+ *    card value those payments pay for.
+ * The server books such a sale either way while under that day's amount (owner D79: an offline till
+ * keeps working) and lists each one for review; past it, without a proof, it is refused and kept on
+ * Needs attention, where a manager re-processing it approves it.
+ */
+export const SERVER_CHECKED_PAYMENT_APPROVALS = ['card_other_machine', 'gift_card_unchecked_payment'] as const;
+export type ServerCheckedPaymentApproval = (typeof SERVER_CHECKED_PAYMENT_APPROVALS)[number];
 /** Every approval the server can check a PIN for. */
-export const SERVER_CHECKED_ACTIONS = [...SERVER_CHECKED_APPROVALS, ...SERVER_CHECKED_CASH_APPROVALS] as const;
+export const SERVER_CHECKED_ACTIONS = [...SERVER_CHECKED_APPROVALS, ...SERVER_CHECKED_CASH_APPROVALS, ...SERVER_CHECKED_PAYMENT_APPROVALS] as const;
 export type ServerCheckedAction = (typeof SERVER_CHECKED_ACTIONS)[number];
 
 /** How long a proof counts for: the sale it is on must reach the server within this many minutes of the PIN check (S1-33). */
@@ -59,7 +75,10 @@ export const ApprovalCheckRequestSchema = z.object({
    *  - `refund_tender_change`: the value going into store credit, a gift card or points that the
    *    items coming back weren't paid with (or, before the refund is split, all that comes back);
    *  - `cash_movement` (S1-35): the cash in, cash out or drop's amount;
-   *  - `close_day` (S1-35): $0.00 (the manager approves before the count).
+   *  - `close_day` (S1-35): $0.00 (the manager approves before the count);
+   *  - `card_other_machine` (S1-34): the most the payment (or refund) on the other card machine can be;
+   *  - `gift_card_unchecked_payment` (S1-34): the gift card value that a card, the other card machine
+   *    or a check pays for on the sale (uncheckedGiftCardCents).
    * It goes into the proof, and a sale (or movement) needing more isn't covered by it. Left out: $0.00.
    */
   amountCents: z.number().int().min(0).max(100_000_000).optional(),

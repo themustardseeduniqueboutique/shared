@@ -49,3 +49,4 @@ export * from './website-catalog.js';
 export * from './sale-search.js';
 export * from './approvals.js';
 export * from './pins.js';
+export * from './gift-card-payments.js';

@@ -41,7 +41,7 @@ describe('server-checked approvals (S1-03)', () => {
 
   it('the check request takes only the approvals the server checks, a sale id and a 4 to 8 digit PIN', () => {
     expect(SERVER_CHECKED_APPROVALS).toEqual(['return_without_receipt', 'refund_tender_change']);
-    expect(SERVER_CHECKED_ACTIONS).toEqual(['return_without_receipt', 'refund_tender_change', 'cash_movement', 'close_day']);
+    expect(SERVER_CHECKED_ACTIONS).toEqual(['return_without_receipt', 'refund_tender_change', 'cash_movement', 'close_day', 'card_other_machine', 'gift_card_unchecked_payment']);
     const ok = { saleId: SALE, action: 'refund_tender_change', approverId: 'manager-1', pin: '48213' };
     expect(ApprovalCheckRequestSchema.parse(ok)).toEqual(ok);
     for (const bad of [

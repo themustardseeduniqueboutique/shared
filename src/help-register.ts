@@ -1,4 +1,6 @@
 import type { HelpGuide, HelpTopic } from './help.js';
+import { GIFT_CARD_UNCHECKED_DAY_CAP_CENTS } from './gift-card-payments.js';
+import { formatUsd } from './money.js';
 
 /**
  * The register's help (HELP-01): one topic per screen or panel, opened by the "?" button, and the
@@ -247,6 +249,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Tap More…, then Gift card (F10), then Sell or reload.',
           'Scan the card (or type its number; on a phone or tablet, tap Scan with camera), then tap an amount or type one.',
           'Tap Add … to the sale: the card goes on the sale. Take payment as usual.',
+          `Paid by card, on the other card machine or by check: past ${formatUsd(GIFT_CARD_UNCHECKED_DAY_CAP_CENTS)} of gift cards a day at this register, a manager approves the sale with their PIN, and the server checks it. Offline, the card works once a manager approves the sale in the back office.`,
           'A gift card slip with the balance prints with the receipt.',
         ],
       },
