@@ -210,7 +210,7 @@ export type ShiftOpenEvent = z.infer<typeof ShiftOpenEventSchema>;
  * S1-35: the server's proof of the approving manager's approval (E-23: their tap on their phone; before
  * it, a PIN sent to POST /register/approvals; shared approvals.ts), for the movement's id or, on a
  * close, the day's. Left out offline, or by a register from before S1-35: the approval then counts as
- * checked at the till only.
+ * checked at the register only.
  */
 const approvalProof = z.string().max(200).optional();
 
@@ -277,7 +277,7 @@ const staffRef = z.object({ id, name: z.string() });
  *  - numbers_differ: everything arrived, yet the register's expected cash differs from the cloud's;
  *  - opening_differs: the opening count differs from what the last close left in the drawer;
  *  - unapproved_movement: a cashier's cash in/out/drop has no manager's approval the server checked
- *    (S1-35: a PIN checked at the till only counts as none);
+ *    (S1-35: a PIN checked at the register only counts as none);
  *  - unapproved_close: a cashier closed the day without a manager's approval the server checked;
  *  - open_overnight: the day is still open from an earlier date;
  *  - never_closed: a newer day was opened on the same register without closing this one;
@@ -316,7 +316,7 @@ export type DayClosingFlag = (typeof DAY_CLOSING_FLAGS)[number];
  * S1-35: how a cashier's movement or close was approved, as the server saw it when the event arrived:
  * an approval it checked ('server'; E-23: a manager's tap on their phone), checked for less than the
  * amount or over APPROVAL_PROOF_MAX_AGE_MINUTES before ('server_short', 'server_expired'), a PIN checked
- * at the till only ('till'), from someone who isn't an active manager ('not_a_manager'), or none. Only
+ * at the register only ('till'), from someone who isn't an active manager ('not_a_manager'), or none. Only
  * 'server' counts as approved. The words follow the manager's name ("Morgan: approved on their phone").
  */
 export const CASH_APPROVAL_CHECKS = ['server', 'server_short', 'server_expired', 'till', 'not_a_manager', 'none'] as const;
@@ -325,7 +325,7 @@ export const CASH_APPROVAL_CHECK_TEXT: Record<CashApprovalCheck, string> = {
   server: 'approved on their phone',
   server_short: 'approved on their phone for less than this',
   server_expired: 'approved on their phone over an hour before it arrived',
-  till: 'PIN checked at the till only',
+  till: 'PIN checked at the register only',
   not_a_manager: 'not an active manager',
   none: 'no approval',
 };
@@ -406,8 +406,8 @@ export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
   numbers_differ: "The register's expected cash differs from the server's for the same receipts. Compare the day closing the register printed with the one on Day closings.",
   opening_differs: 'The opening count was different from what the last close left in the drawer.',
   unapproved_movement:
-    "A cash in, cash out or drop to safe by a cashier, or by someone switched off, has no manager's approval checked by the server (a PIN checked at the till only, or none). Ask the staff member and the manager named what it was for, and check its slip against the receipt or the safe.",
-  unapproved_close: "A cashier, or someone switched off, closed this day without a manager's approval checked by the server (a PIN checked at the till only, or none).",
+    "A cash in, cash out or drop to safe by a cashier, or by someone switched off, has no manager's approval checked by the server (a PIN checked at the register only, or none). Ask the staff member and the manager named what it was for, and check its slip against the receipt or the safe.",
+  unapproved_close: "A cashier, or someone switched off, closed this day without a manager's approval checked by the server (a PIN checked at the register only, or none).",
   open_overnight: 'This day is still open from an earlier date. Close it at the register.',
   never_closed: 'A newer day was opened on this register without closing this one.',
   overlaps_another_day:

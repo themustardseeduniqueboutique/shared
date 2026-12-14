@@ -17,6 +17,7 @@ const NOT_WORDS: [RegExp, string][] = [
   [/\b[XZ][ -]reports?\b/, 'Day so far / the day closing'],
   [/\bswap(?:s|ped|ping)?\b/i, 'exchange, or replace'],
   [/\b(?:the )?cloud\b/i, 'the server'],
+  [/\btills?\b/i, 'register'],
 ];
 const helpTexts = (topics: HelpTopic[]) => topics.flatMap((t) => [t.title, t.purpose, ...t.tasks.flatMap((k) => [k.title, ...k.steps]), ...(t.where ?? []), ...(t.manager ?? [])]);
 const ours = (s: string) => s.replace(/\(Erply calls (?:it|them) [^)]*\)/g, '');

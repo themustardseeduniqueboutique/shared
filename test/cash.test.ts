@@ -6,6 +6,7 @@ import { receiptToText } from '../src/receipt.js';
 import { GIFT_CARD_VARIANT_ID } from '../src/giftcards.js';
 import { ORDER_PAYMENT_VARIANT_ID } from '../src/orders.js';
 import {
+  CASH_APPROVAL_CHECK_TEXT,
   DAY_CLOSING_FLAG_TEXT,
   DAY_CLOSING_FLAGS,
   DAY_CLOSING_HEADING,
@@ -188,9 +189,9 @@ describe('summarizeShift', () => {
     }
   });
 
-  it("words the day closing warnings in the glossary's terms: receipts, the server, drop to safe", () => {
-    for (const [flag, text] of Object.entries(DAY_CLOSING_FLAG_TEXT)) {
-      expect(text, flag).not.toMatch(/transaction|cloud|\bsync|cash in\/out/i);
+  it("words the day closing warnings in the glossary's terms: receipts, the server, drop to safe, register", () => {
+    for (const [flag, text] of Object.entries({ ...DAY_CLOSING_FLAG_TEXT, ...CASH_APPROVAL_CHECK_TEXT })) {
+      expect(text, flag).not.toMatch(/transaction|cloud|\bsync|cash in\/out|\btills?\b/i);
       expect(text, flag).not.toMatch(/\bdrop\b(?! to safe)/i);
     }
     expect(DAY_CLOSING_FLAG_TEXT.not_synced).toMatch(/receipts haven't reached the server/);
