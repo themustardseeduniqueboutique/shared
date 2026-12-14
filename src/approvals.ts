@@ -25,14 +25,30 @@ import { z } from 'zod';
 export const SERVER_CHECKED_APPROVALS = ['return_without_receipt', 'refund_tender_change'] as const;
 export type ServerCheckedApproval = (typeof SERVER_CHECKED_APPROVALS)[number];
 
+/**
+ * Security fix S1-35: a cashier's cash in, cash out (pay-out) or drop to the safe, and the close of a
+ * day, need a manager's approval, and a record only names who gave it, so a made-up pay-out "approved"
+ * by a manager could hide the cash from a gift card sold for cash. An online till asks the server to
+ * check these PINs too (the same POST /register/approvals) and puts the proof on the day event
+ * (`approvalProof`): `saleId` is then the cash movement's id, or the day's for `close_day`, and
+ * `amountCents` the movement's amount (0 for a close, approved before the count). The server books such
+ * an event either way (owner D79: an offline till keeps working) and counts the approval as given only
+ * with a valid proof; otherwise the day is flagged and the event goes on To review.
+ */
+export const SERVER_CHECKED_CASH_APPROVALS = ['cash_movement', 'close_day'] as const;
+export type ServerCheckedCashApproval = (typeof SERVER_CHECKED_CASH_APPROVALS)[number];
+/** Every approval the server can check a PIN for. */
+export const SERVER_CHECKED_ACTIONS = [...SERVER_CHECKED_APPROVALS, ...SERVER_CHECKED_CASH_APPROVALS] as const;
+export type ServerCheckedAction = (typeof SERVER_CHECKED_ACTIONS)[number];
+
 /** How long a proof counts for: the sale it is on must reach the server within this many minutes of the PIN check (S1-33). */
 export const APPROVAL_PROOF_MAX_AGE_MINUTES = 60;
 
-/** POST /register/approvals: check a manager's PIN for one approval on one sale (store registers only). */
+/** POST /register/approvals: check a manager's PIN for one approval on one sale, cash movement or day (store registers only). */
 export const ApprovalCheckRequestSchema = z.object({
-  /** The sale the approval is for (the record's id, made by the register). */
+  /** What the approval is for, as the register made its id: the sale, or (S1-35) the cash movement or the day being closed. */
   saleId: z.uuid(),
-  action: z.enum(SERVER_CHECKED_APPROVALS),
+  action: z.enum(SERVER_CHECKED_ACTIONS),
   /** The manager approving (their staff id). */
   approverId: z.string().min(1).max(64),
   /** What the manager typed. Sent once, to this call only; never stored or logged. */
@@ -41,17 +57,19 @@ export const ApprovalCheckRequestSchema = z.object({
    * The most this approval covers (S1-33), as the screen shows it when the manager approves:
    *  - `return_without_receipt`: the value (with tax) of the items coming back without a receipt;
    *  - `refund_tender_change`: the value going into store credit, a gift card or points that the
-   *    items coming back weren't paid with (or, before the refund is split, all that comes back).
-   * It goes into the proof, and a sale needing more isn't covered by it. Left out: $0.00.
+   *    items coming back weren't paid with (or, before the refund is split, all that comes back);
+   *  - `cash_movement` (S1-35): the cash in, cash out or drop's amount;
+   *  - `close_day` (S1-35): $0.00 (the manager approves before the count).
+   * It goes into the proof, and a sale (or movement) needing more isn't covered by it. Left out: $0.00.
    */
   amountCents: z.number().int().min(0).max(100_000_000).optional(),
 });
 export type ApprovalCheckRequest = z.infer<typeof ApprovalCheckRequestSchema>;
 
 export const ApprovalCheckResponseSchema = z.object({
-  action: z.enum(SERVER_CHECKED_APPROVALS),
+  action: z.enum(SERVER_CHECKED_ACTIONS),
   approvedBy: z.string(),
-  /** Goes on the sale's approval for this action (`approvals[].proof`). Tied to this register, sale, action and manager. */
+  /** Goes on the sale's approval for this action (`approvals[].proof`), or on the day event (`approvalProof`, S1-35). Tied to this register, sale (movement, day), action and manager. */
   proof: z.string(),
   /** When the server checked the PIN (ISO time). */
   checkedAt: z.string(),

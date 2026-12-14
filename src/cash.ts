@@ -206,6 +206,13 @@ export const ShiftOpenEventSchema = z.object({
 });
 export type ShiftOpenEvent = z.infer<typeof ShiftOpenEventSchema>;
 
+/**
+ * S1-35: the server's proof that it checked the approving manager's PIN (POST /register/approvals,
+ * shared approvals.ts), for the movement's id or, on a close, the day's. Left out offline, or by a
+ * register from before S1-35: the approval then counts as checked at the till only.
+ */
+const approvalProof = z.string().max(200).optional();
+
 export const CashMovementEventSchema = z.object({
   ...eventBase,
   type: z.literal('movement'),
@@ -213,6 +220,7 @@ export const CashMovementEventSchema = z.object({
   amountCents: CashMovementSchema.shape.amountCents,
   reason: CashMovementSchema.shape.reason,
   approvedBy: id.nullable().default(null),
+  approvalProof,
 });
 export type CashMovementEvent = z.infer<typeof CashMovementEventSchema>;
 
@@ -235,6 +243,7 @@ export const ShiftCloseEventSchema = z.object({
   overShortCents: cents,
   /** Manager who approved the close with their PIN (cashiers need one), else null. */
   approvedBy: id.nullable().default(null),
+  approvalProof,
   note: z.string().max(1000).nullable().default(null),
   /** The Z report as the register printed it. */
   report: ZReportSchema,
@@ -266,8 +275,9 @@ const staffRef = z.object({ id, name: z.string() });
  *  - not_synced: the register counted more transactions for the day than the cloud has received;
  *  - numbers_differ: everything arrived, yet the register's expected cash differs from the cloud's;
  *  - opening_differs: the opening count differs from what the last close left in the drawer;
- *  - unapproved_movement: a cashier's cash in/out/drop has no approval from a manager;
- *  - unapproved_close: a cashier closed the day without a manager's approval;
+ *  - unapproved_movement: a cashier's cash in/out/drop has no manager's approval the server checked
+ *    (S1-35: a PIN checked at the till only counts as none);
+ *  - unapproved_close: a cashier closed the day without a manager's approval the server checked;
  *  - open_overnight: the day is still open from an earlier date;
  *  - never_closed: a newer day was opened on the same register without closing this one;
  *  - overlaps_another_day (E-14 S1-36): another day of the same register overlaps this one in time (both
@@ -286,6 +296,23 @@ export const DAY_CLOSING_FLAGS = [
 ] as const;
 export type DayClosingFlag = (typeof DAY_CLOSING_FLAGS)[number];
 
+/**
+ * S1-35: how a cashier's movement or close was approved, as the server saw it when the event arrived:
+ * a PIN it checked ('server'), checked for less than the amount or over APPROVAL_PROOF_MAX_AGE_MINUTES
+ * before ('server_short', 'server_expired'), checked at the till only ('till'), from someone who isn't
+ * an active manager ('not_a_manager'), or none. Only 'server' counts as approved.
+ */
+export const CASH_APPROVAL_CHECKS = ['server', 'server_short', 'server_expired', 'till', 'not_a_manager', 'none'] as const;
+export type CashApprovalCheck = (typeof CASH_APPROVAL_CHECKS)[number];
+export const CASH_APPROVAL_CHECK_TEXT: Record<CashApprovalCheck, string> = {
+  server: 'PIN checked by the server',
+  server_short: 'PIN checked by the server for less than this',
+  server_expired: 'PIN checked by the server over an hour before it arrived',
+  till: 'PIN checked at the till only',
+  not_a_manager: 'not an active manager',
+  none: 'no approval',
+};
+
 export const DayClosingSchema = z.object({
   shiftId: z.uuid(),
   registerId: id,
@@ -299,6 +326,8 @@ export const DayClosingSchema = z.object({
   closedBy: staffRef.nullable(),
   /** Manager who approved the close for a cashier. */
   approvedBy: staffRef.nullable(),
+  /** S1-35: how the close's approval was checked (null while open, or for a close from before S1-35). */
+  closeApproval: z.enum(CASH_APPROVAL_CHECKS).nullable().optional(),
   openingFloatCents: nonNegCents,
   /** What the register pre-filled (the previous close's "left in drawer"). */
   suggestedFloatCents: nonNegCents.nullable(),
@@ -337,6 +366,8 @@ export const DayClosingMovementSchema = z.object({
   at: isoDate,
   staff: staffRef,
   approvedBy: staffRef.nullable(),
+  /** S1-35: how its approval was checked when it arrived (null for one from before S1-35). */
+  approval: z.enum(CASH_APPROVAL_CHECKS).nullable().optional(),
 });
 export type DayClosingMovement = z.infer<typeof DayClosingMovementSchema>;
 
@@ -357,8 +388,9 @@ export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
   not_synced: "Some of this day's receipts haven't reached the server yet. Check the register is on and connected: the numbers update once it sends them.",
   numbers_differ: "The register's expected cash differs from the server's for the same receipts. Compare the day closing the register printed with the one on Day closings.",
   opening_differs: 'The opening count was different from what the last close left in the drawer.',
-  unapproved_movement: 'A cash in, cash out or drop to safe by a cashier has no approval from a manager. Ask the cashier what it was for.',
-  unapproved_close: "A cashier closed this day without a manager's approval.",
+  unapproved_movement:
+    "A cashier's cash in, cash out or drop to safe has no manager's approval checked by the server (a PIN checked at the till only, or none). Ask the cashier and the manager named what it was for, and check its slip against the receipt or the safe.",
+  unapproved_close: "A cashier closed this day without a manager's approval checked by the server (a PIN checked at the till only, or none).",
   open_overnight: 'This day is still open from an earlier date. Close it at the register.',
   never_closed: 'A newer day was opened on this register without closing this one.',
   overlaps_another_day:

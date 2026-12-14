@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { APPROVAL_PROOF_MAX_AGE_MINUTES, ApprovalCheckRequestSchema, ApprovalCheckResponseSchema, SERVER_CHECKED_APPROVALS } from '../src/approvals.js';
+import { APPROVAL_PROOF_MAX_AGE_MINUTES, ApprovalCheckRequestSchema, ApprovalCheckResponseSchema, SERVER_CHECKED_ACTIONS, SERVER_CHECKED_APPROVALS, SERVER_CHECKED_CASH_APPROVALS } from '../src/approvals.js';
+import { CASH_APPROVAL_CHECKS, CASH_APPROVAL_CHECK_TEXT, DAY_CLOSING_FLAG_TEXT, ShiftEventSchema } from '../src/cash.js';
 import { priceCart } from '../src/pricing.js';
 import { SaleRecordSchema } from '../src/schemas.js';
 
@@ -38,8 +39,9 @@ describe('server-checked approvals (S1-03)', () => {
     expect(SaleRecordSchema.safeParse(record([{ action: 'return_without_receipt', approvedBy: 'manager-1', proof: 'x'.repeat(201) }])).success).toBe(false);
   });
 
-  it('the check request takes only the two approvals the server checks, a sale id and a 4 to 8 digit PIN', () => {
+  it('the check request takes only the approvals the server checks, a sale id and a 4 to 8 digit PIN', () => {
     expect(SERVER_CHECKED_APPROVALS).toEqual(['return_without_receipt', 'refund_tender_change']);
+    expect(SERVER_CHECKED_ACTIONS).toEqual(['return_without_receipt', 'refund_tender_change', 'cash_movement', 'close_day']);
     const ok = { saleId: SALE, action: 'refund_tender_change', approverId: 'manager-1', pin: '48213' };
     expect(ApprovalCheckRequestSchema.parse(ok)).toEqual(ok);
     for (const bad of [
@@ -63,5 +65,25 @@ describe('server-checked approvals (S1-03)', () => {
     const answer = { action: 'return_without_receipt', approvedBy: 'manager-1', proof: 'v2.1.4330.x', checkedAt: '2026-12-08T15:00:00.000Z', amountCents: 4330, expiresAt: '2026-12-08T16:00:00.000Z' };
     expect(ApprovalCheckResponseSchema.parse(answer)).toEqual(answer);
     expect(APPROVAL_PROOF_MAX_AGE_MINUTES).toBe(60);
+  });
+
+  it("S1-35: a cash movement's or a day close's approval can be checked by the server, and its proof rides on the day event", () => {
+    expect(SERVER_CHECKED_CASH_APPROVALS).toEqual(['cash_movement', 'close_day']);
+    const ask = { saleId: SALE, action: 'cash_movement', approverId: 'manager-1', pin: '48213', amountCents: 30000 };
+    expect(ApprovalCheckRequestSchema.parse(ask)).toEqual(ask);
+    expect(ApprovalCheckRequestSchema.parse({ ...ask, action: 'close_day', amountCents: 0 }).action).toBe('close_day');
+    expect(ApprovalCheckResponseSchema.parse({ action: 'cash_movement', approvedBy: 'manager-1', proof: 'v2.1.30000.x', checkedAt: '2026-12-08T15:00:00.000Z' }).action).toBe('cash_movement');
+    const base = { id: '00000000-0000-4000-8000-000000000002', shiftId: '00000000-0000-4000-8000-000000000003', registerId: 'reg-1', staffUserId: 'cashier-1', at: '2026-12-08T15:00:00.000Z' };
+    const out = { ...base, type: 'movement', kind: 'out', amountCents: 30000, reason: 'Supplies', approvedBy: 'manager-1', approvalProof: 'v2.1765206000.30000.abc' };
+    expect(ShiftEventSchema.parse(out)).toMatchObject({ approvalProof: 'v2.1765206000.30000.abc' });
+    // A register offline, or from before S1-35, sends none.
+    const { approvalProof: _p, ...offline } = out;
+    expect('approvalProof' in ShiftEventSchema.parse(offline)).toBe(false);
+    expect(ShiftEventSchema.safeParse({ ...out, approvalProof: 'x'.repeat(201) }).success).toBe(false);
+    // Day closings says how each was checked; only a PIN the server checked counts as approved.
+    expect(Object.keys(CASH_APPROVAL_CHECK_TEXT)).toEqual([...CASH_APPROVAL_CHECKS]);
+    expect(CASH_APPROVAL_CHECK_TEXT.till).toBe('PIN checked at the till only');
+    expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toMatch(/no manager's approval checked by the server \(a PIN checked at the till only, or none\)/);
+    expect(DAY_CLOSING_FLAG_TEXT.unapproved_close).toMatch(/approval checked by the server/);
   });
 });
