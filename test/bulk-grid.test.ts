@@ -13,6 +13,7 @@ import {
   GridSaveSchema,
   describeGridSave,
   gridCodeKey,
+  gridColumnWords,
   isGridProductColumn,
 } from '../src/index.js';
 
@@ -128,5 +129,11 @@ describe('describeGridSave', () => {
     expect(describeGridSave(['onWebsite', 'finalSale', 'noPoints', 'taxClassId'], 1200, 1300)).toBe(
       'Edited in a grid: tax class, on website, final sale and no points · 1,200 products, 1,300 items',
     );
+  });
+
+  it('gives the columns alone in words, for the preview before a save', () => {
+    expect(gridColumnWords(['weightGrams', 'priceCents', 'finalSale', 'costCents', 'categoryId'])).toBe('price, cost, weight, category and final sale');
+    expect(gridColumnWords(['barcode'])).toBe('barcode');
+    expect(gridColumnWords([])).toBe('');
   });
 });

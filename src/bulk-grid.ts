@@ -253,6 +253,8 @@ export interface GridPreview {
     belowCost: number;
     /** Cells that already hold the new value (somebody made the same change): left alone. */
     alreadySet: number;
+    /** The columns whose cells change, in the grid's order (an API from before 2026-12-14 leaves it out). */
+    columns?: GridColumn[];
   };
   /** Send back with the save; empty while there are problems. */
   token: string;
@@ -266,10 +268,15 @@ export function gridCodeKey(code: string): string {
   return code.trim().normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 }
 
+/** "SKU, price and category": the columns in the grid's order, in words ('' for none). */
+export function gridColumnWords(columns: readonly GridColumn[]): string {
+  const words = GRID_COLUMNS.filter((c) => columns.includes(c)).map((c) => (c === 'sku' ? 'SKU' : GRID_COLUMN_LABELS[c].toLowerCase()));
+  return words.length <= 1 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
 /** "Edited in a grid: price, SKU and category · 5 products, 7 items" (the batch's description in Activity). */
 export function describeGridSave(columns: readonly GridColumn[], products: number, items: number): string {
-  const words = GRID_COLUMNS.filter((c) => columns.includes(c)).map((c) => (c === 'sku' ? 'SKU' : GRID_COLUMN_LABELS[c].toLowerCase()));
-  const list = words.length <= 1 ? (words[0] ?? 'nothing') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+  const list = gridColumnWords(columns) || 'nothing';
   const count = (n: number, one: string) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
   const parts = [products ? count(products, 'product') : '', items ? count(items, 'item') : ''].filter(Boolean);
   return `Edited in a grid: ${list} · ${parts.join(', ')}`.slice(0, 300);
