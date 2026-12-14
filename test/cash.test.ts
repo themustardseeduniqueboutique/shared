@@ -222,6 +222,30 @@ describe('summarizeShift', () => {
     expect(verifyZReport(parsed)).toEqual([]);
   });
 
+  it("prints each cash drawer line's sign once: in its words, the amount as it is (QC Q154)", () => {
+    // QC's day: three cash outs of $20.00, $15.00 and $10.00 printed "- Cash out -$45.00".
+    const outs = [2000, 1500, 1000].map((amountCents, i) =>
+      ev({ ...base(10 + i, `2026-11-30T19:0${i}:00.000Z`), type: 'movement', kind: 'out', amountCents, reason: 'Supplies' }),
+    );
+    const z = summarizeShift({ type: 'z', shift, records: [s1, s3, r1], events: [events[0]!, ...outs, events[3]!], count: { closedAt: '2026-11-30T23:00:00.000Z', closedBy: 'm1', countedCents: 15300, leftInDrawerCents: 10000 } });
+    expect(z.cash).toMatchObject({ refundsCents: 5208, outCents: 4500, dropsCents: 10000 });
+    const lines = receiptToText(shiftReportLines(z, { width: 42 }), 42).split('\n');
+    const drawer = lines.slice(lines.indexOf('CASH DRAWER'), lines.findIndex((l) => l.includes('= Expected in drawer')) + 1);
+    expect(drawer).toEqual([
+      'CASH DRAWER',
+      expect.stringMatching(/^ {2}Opening float {2,}\$200\.00$/),
+      expect.stringMatching(/^ {2}\+ Cash sales {2,}\$72\.08$/),
+      expect.stringMatching(/^ {2}- Cash refunds {2,}\$52\.08$/),
+      expect.stringMatching(/^ {2}\+ Cash in {2,}\$0\.00$/),
+      expect.stringMatching(/^ {2}- Cash out {2,}\$45\.00$/),
+      expect.stringMatching(/^ {2}- Drops to safe {2,}\$100\.00$/),
+      expect.stringMatching(/^ {2}= Expected in drawer {2,}\$75\.00$/),
+    ]);
+    // Read as a sum, the lines give what the drawer should hold.
+    expect(20000 + 7208 - 5208 + 0 - 4500 - 10000).toBe(z.cash.expectedCents);
+    for (const l of drawer) expect(l, 'no line carries two signs').not.toMatch(/^\s*[-+=].*\s-\$/);
+  });
+
   it('prints a readable Z report', () => {
     const z = summarizeShift({ type: 'z', shift, records: [s1, s2, s3, r1], events, count: { closedAt: '2026-11-30T23:00:00.000Z', closedBy: 'm1', countedCents: 15300, leftInDrawerCents: 10000 } });
     const text = receiptToText(shiftReportLines(z, { width: 42, storeName: 'The Mustard Seed', registerName: 'Front', names: { u1: 'Casey', m1: 'Morgan' } }), 42);

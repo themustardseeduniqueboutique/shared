@@ -715,12 +715,14 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
   }
   rule();
   text('CASH DRAWER', { bold: true });
+  // The sum reads down the left: each line's sign is in its words, so the amounts print as they are
+  // ("- Cash out  $45.00", never "- Cash out  -$45.00", which reads as adding it back: QC Q154).
   row('  Opening float', formatUsd(c.openingFloatCents));
   row('  + Cash sales', formatUsd(c.salesCents));
-  row('  - Cash refunds', formatUsd(-c.refundsCents));
+  row('  - Cash refunds', formatUsd(c.refundsCents));
   row('  + Cash in', formatUsd(c.inCents));
-  row('  - Cash out', formatUsd(-c.outCents));
-  row('  - Drops to safe', formatUsd(-c.dropsCents));
+  row('  - Cash out', formatUsd(c.outCents));
+  row('  - Drops to safe', formatUsd(c.dropsCents));
   row('  = Expected in drawer', formatUsd(c.expectedCents), true);
   if (c.countedCents !== null) {
     row('  Counted', formatUsd(c.countedCents), true);
