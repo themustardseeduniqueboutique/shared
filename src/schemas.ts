@@ -383,7 +383,18 @@ export const SaleRecordSchema = z.object({
    * when a refund goes to a different kind of tender than the items were paid with.
    */
   approvals: z
-    .array(z.object({ action: z.string().max(40), approvedBy: id, reason: z.string().max(300).nullable().default(null) }))
+    .array(
+      z.object({
+        action: z.string().max(40),
+        approvedBy: id,
+        reason: z.string().max(300).nullable().default(null),
+        /**
+         * S1-03 (approvals.ts): the server's proof that it checked this manager's PIN for this sale
+         * and action (POST /register/approvals). Missing when only the register checked the PIN.
+         */
+        proof: z.string().min(1).max(200).optional(),
+      }),
+    )
     .max(20)
     .default([]),
   /**
