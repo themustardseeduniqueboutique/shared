@@ -22,8 +22,8 @@ import type { Role } from './roles.js';
  *  - 'when_online': it was set before these rules, so it may be shorter than its role needs now (D84),
  *    and whoever set it knows it. Offline it still signs in, so a store that is offline when these
  *    rules arrive can still sell; the register asks again at the next sign-in while online.
- * Either way the server checks nothing else with it (a manager's approval it checks is refused) until
- * the person has chosen a new PIN.
+ * Either way the server checks nothing else with it until the person has chosen a new PIN (since E-23
+ * it checks no approval PINs at all: managers approve those on their phone).
  */
 
 /** The longest PIN, for every role. */

@@ -60,7 +60,7 @@ describe('S1-34: gift card value paid with payments the server cannot check', ()
     expect(otherMachineCents(sale([], [pay('card_other', -2500)]))).toBe(2500);
   });
 
-  it('the server checks PINs for both approvals, with the amount they cover', () => {
+  it('the server checks both approvals, with the amount they cover', () => {
     expect([...SERVER_CHECKED_PAYMENT_APPROVALS]).toEqual(['card_other_machine', GIFT_CARD_UNCHECKED_PAYMENT]);
     for (const action of SERVER_CHECKED_PAYMENT_APPROVALS) {
       expect(SERVER_CHECKED_ACTIONS).toContain(action);
@@ -69,8 +69,9 @@ describe('S1-34: gift card value paid with payments the server cannot check', ()
     expect(GIFT_CARD_UNCHECKED_DAY_CAP_CENTS).toBe(20_000);
   });
 
-  it("the register's help says when selling a gift card needs a manager's PIN", () => {
+  it("the register's help says when selling a gift card needs a manager's approval on their phone (E-23)", () => {
     const steps = REGISTER_HELP.find((t) => t.id === 'gift-cards')!.tasks.find((t) => t.id === 'sell')!.steps.join(' ');
-    expect(steps).toContain('Paid by card, on the other card machine or by check: past $200.00 of gift cards a day at this register, a manager approves the sale with their PIN');
+    expect(steps).toContain('Paid by card, on the other card machine or by check: past $200.00 of gift cards a day at this register, a manager approves the sale on their phone.');
+    expect(steps).not.toContain('with their PIN');
   });
 });

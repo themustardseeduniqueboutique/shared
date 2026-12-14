@@ -98,8 +98,11 @@ describe('server-checked approvals (S1-03)', () => {
     const { approvalProof: _p, ...offline } = out;
     expect('approvalProof' in ShiftEventSchema.parse(offline)).toBe(false);
     expect(ShiftEventSchema.safeParse({ ...out, approvalProof: 'x'.repeat(201) }).success).toBe(false);
-    // Day closings says how each was checked; only a PIN the server checked counts as approved.
+    // Day closings says how each was checked; only an approval the server checked counts as approved
+    // (E-23: a manager's tap on their phone; a PIN is checked at the till only).
     expect(Object.keys(CASH_APPROVAL_CHECK_TEXT)).toEqual([...CASH_APPROVAL_CHECKS]);
+    expect(CASH_APPROVAL_CHECK_TEXT.server).toBe('approved on their phone');
+    expect(Object.values(CASH_APPROVAL_CHECK_TEXT).filter((t) => t.includes('PIN'))).toEqual(['PIN checked at the till only']);
     expect(CASH_APPROVAL_CHECK_TEXT.till).toBe('PIN checked at the till only');
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toMatch(/no manager's approval checked by the server \(a PIN checked at the till only, or none\)/);
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_close).toMatch(/approval checked by the server/);

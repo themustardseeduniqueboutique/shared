@@ -16,10 +16,10 @@ import type { TenderType } from './tender.js';
  *  - the API lists it for review with each payment's reference, to match against the card batch, the
  *    other machine's batch or the bank deposit;
  *  - past GIFT_CARD_UNCHECKED_DAY_CAP_CENTS of such value in a store day at one register, it needs a
- *    manager's PIN checked by the server (`gift_card_unchecked_payment`, approvals.ts), or the API
+ *    manager's approval the server checked (`gift_card_unchecked_payment`, approvals.ts; E-23: on their phone), or the API
  *    refuses it onto Needs attention, where a manager re-processing it approves it. A payment on the
  *    other machine whose own approval (`card_other_machine`) the server checked counts as approved.
- * The register works out the same before it saves the sale, and asks a manager for the PIN then.
+ * The register works out the same before it saves the sale, and asks a manager then.
  */
 
 /** The approval (and the review item) for gift card value paid with payments the server can't check. */
@@ -30,7 +30,7 @@ export const UNCHECKED_PAYMENT_TYPES = ['card', 'card_other', 'check'] as const 
 
 /**
  * Gift card value one store register may sell in a store day for payments the server can't check,
- * without a manager's PIN checked by the server ($200). Past it, each such sale needs that PIN.
+ * without a manager's approval the server checked ($200). Past it, each such sale needs that approval.
  */
 export const GIFT_CARD_UNCHECKED_DAY_CAP_CENTS = 20_000;
 

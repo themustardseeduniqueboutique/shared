@@ -85,7 +85,7 @@ export const CashMovementSchema = z.object({
   reason: z.string().trim().min(1).max(200),
   at: isoDate,
   staffUserId: id,
-  /** Manager who approved it with their PIN (cashiers need one), else null. */
+  /** Manager who approved it (cashiers need one), else null. */
   approvedBy: id.nullable().default(null),
 });
 export type CashMovement = z.infer<typeof CashMovementSchema>;
@@ -207,9 +207,10 @@ export const ShiftOpenEventSchema = z.object({
 export type ShiftOpenEvent = z.infer<typeof ShiftOpenEventSchema>;
 
 /**
- * S1-35: the server's proof that it checked the approving manager's PIN (POST /register/approvals,
- * shared approvals.ts), for the movement's id or, on a close, the day's. Left out offline, or by a
- * register from before S1-35: the approval then counts as checked at the till only.
+ * S1-35: the server's proof of the approving manager's approval (E-23: their tap on their phone; before
+ * it, a PIN sent to POST /register/approvals; shared approvals.ts), for the movement's id or, on a
+ * close, the day's. Left out offline, or by a register from before S1-35: the approval then counts as
+ * checked at the till only.
  */
 const approvalProof = z.string().max(200).optional();
 
@@ -241,7 +242,7 @@ export const ShiftCloseEventSchema = z.object({
   depositCents: nonNegCents,
   expectedCashCents: cents,
   overShortCents: cents,
-  /** Manager who approved the close with their PIN (cashiers need one), else null. */
+  /** Manager who approved the close (cashiers need one), else null. */
   approvedBy: id.nullable().default(null),
   approvalProof,
   note: z.string().max(1000).nullable().default(null),
@@ -313,16 +314,17 @@ export type DayClosingFlag = (typeof DAY_CLOSING_FLAGS)[number];
 
 /**
  * S1-35: how a cashier's movement or close was approved, as the server saw it when the event arrived:
- * a PIN it checked ('server'), checked for less than the amount or over APPROVAL_PROOF_MAX_AGE_MINUTES
- * before ('server_short', 'server_expired'), checked at the till only ('till'), from someone who isn't
- * an active manager ('not_a_manager'), or none. Only 'server' counts as approved.
+ * an approval it checked ('server'; E-23: a manager's tap on their phone), checked for less than the
+ * amount or over APPROVAL_PROOF_MAX_AGE_MINUTES before ('server_short', 'server_expired'), a PIN checked
+ * at the till only ('till'), from someone who isn't an active manager ('not_a_manager'), or none. Only
+ * 'server' counts as approved. The words follow the manager's name ("Morgan: approved on their phone").
  */
 export const CASH_APPROVAL_CHECKS = ['server', 'server_short', 'server_expired', 'till', 'not_a_manager', 'none'] as const;
 export type CashApprovalCheck = (typeof CASH_APPROVAL_CHECKS)[number];
 export const CASH_APPROVAL_CHECK_TEXT: Record<CashApprovalCheck, string> = {
-  server: 'PIN checked by the server',
-  server_short: 'PIN checked by the server for less than this',
-  server_expired: 'PIN checked by the server over an hour before it arrived',
+  server: 'approved on their phone',
+  server_short: 'approved on their phone for less than this',
+  server_expired: 'approved on their phone over an hour before it arrived',
   till: 'PIN checked at the till only',
   not_a_manager: 'not an active manager',
   none: 'no approval',

@@ -413,8 +413,8 @@ export const SaleRecordSchema = z.object({
         approvedBy: id,
         reason: z.string().max(300).nullable().default(null),
         /**
-         * S1-03 (approvals.ts): the server's proof that it checked this manager's PIN for this sale
-         * and action (POST /register/approvals). Missing when only the register checked the PIN.
+         * S1-03 (approvals.ts): the server's proof of this manager's approval for this sale and action
+         * (E-23: from their tap on their phone). Missing when only the register checked a PIN.
          */
         proof: z.string().min(1).max(200).optional(),
       }),
