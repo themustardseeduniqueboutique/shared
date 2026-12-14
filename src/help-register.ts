@@ -159,6 +159,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           'Tap Return items (F3).',
           'Scan the receipt barcode or type its number (or pick it from Recent receipts on this register). Old receipts from Erply are found the same way.',
+          "On a phone or tablet, tap Scan with camera and point the back camera at the receipt's barcode.",
           'Tap + next to each item coming back and choose why it is coming back.',
           'Tap Add to sale.',
           "The points the items earned come off the customer's points, on old Erply receipts too; the receipt shows them as Points taken back.",
@@ -199,7 +200,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'No receipt',
         steps: [
           'Tap Return items, then No receipt (manager).',
-          'After a manager approves, scan or search the item and choose why it is coming back.',
+          'After a manager approves, scan or search the item (on a phone or tablet, Scan with camera reads its barcode) and choose why it is coming back.',
           'The refund starts at what the item sells for today, with any sale on it; the manager can change it.',
           'The money goes back as cash, store credit or a gift card (never to a card).',
           "Store credit or a gift card needs the internet: the server checks the manager's PIN. Offline, refund it in cash.",
@@ -224,7 +225,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Sell or reload a card',
         steps: [
           'Tap More…, then Gift card (F10), then Sell or reload.',
-          'Scan the card (or type its number), then tap an amount or type one.',
+          'Scan the card (or type its number; on a phone or tablet, tap Scan with camera), then tap an amount or type one.',
           'Tap Add … to the sale: the card goes on the sale. Take payment as usual.',
           'A gift card slip with the balance prints with the receipt.',
         ],
@@ -294,7 +295,16 @@ export const REGISTER_HELP: HelpTopic[] = [
     title: 'Customers on a sale',
     purpose: 'Add the customer to a sale so they earn points, can use store credit, and their purchases are kept together.',
     tasks: [
-      { id: 'attach', title: 'Add a customer to the sale', steps: ['Tap + Customer (F6).', 'Search by name, phone or email, and tap the customer: they go on the sale and their details open.', 'Tap Done. The sale shows their name, points and store credit on one line.'] },
+      {
+        id: 'attach',
+        title: 'Add a customer to the sale',
+        steps: [
+          'Tap + Customer (F6).',
+          'Search by name, phone or email, and tap the customer: they go on the sale and their details open.',
+          "On a phone or tablet, Scan with camera reads the barcode on a customer's card into the search.",
+          'Tap Done. The sale shows their name, points and store credit on one line.',
+        ],
+      },
       {
         id: 'new',
         title: 'Add a new customer',

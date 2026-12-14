@@ -14,7 +14,10 @@
 
 /** How often a frame is looked at. */
 export const CAMERA_LOOK_EVERY_MS = 180;
-/** The same code is taken again only after this long (one item held in view counts once). */
+/**
+ * The same code is taken again only this long after it was last taken: two of the same item scanned
+ * one after the other both count, and an item held in view counts again only after this long.
+ */
 export const CAMERA_SAME_CODE_AFTER_MS = 2500;
 /** A code longer than this (a QR code holding a whole page) is ignored. */
 export const CAMERA_CODE_MAX_LENGTH = 200;
@@ -37,8 +40,8 @@ export const CAMERA_WORDS = {
   title: 'Scan with camera',
   hint: 'Point the camera at a barcode.',
   starting: 'Opening the camera…',
-  lightOn: 'Light on',
-  lightOff: 'Light off',
+  /** The light's button: its words stay the same, aria-pressed says whether it is on. */
+  light: 'Light',
   close: 'Close',
   typeInstead: 'Type it instead',
   problems: {
