@@ -55,7 +55,16 @@ export const REGISTER_HELP: HelpTopic[] = [
     title: 'Sign in',
     purpose: 'Everyone signs in with their own PIN, so sales and hours are recorded under the right name.',
     tasks: [
-      { id: 'sign-in', title: 'Sign in', steps: ['Tap your name.', 'Type your PIN on the keypad (or the keyboard) and press Enter.'] },
+      {
+        id: 'sign-in',
+        title: 'Sign in',
+        steps: [
+          'Tap your name.',
+          'Type your PIN on the keypad (or the keyboard) and press Enter. Use your own name and PIN, never someone else\'s.',
+          'The register signs you out after each sale (the change to give stays on screen until the next person signs in) and when nobody touches it for a few minutes.',
+          'A sale signed out halfway waits on the register: whoever signs in next carries on with it, and the log names you both.',
+        ],
+      },
       {
         id: 'clock',
         title: 'Clock in or out',
@@ -67,7 +76,8 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           'If the register asks you to choose a new PIN after you type yours, type a new one, then type it again. Nobody else should know it.',
           'Cashiers: 4 to 8 digits. Managers and admins: 6 to 8. Obvious ones (1234, 1111, a year or a date) are refused.',
-          "Choosing one needs the internet. Offline, you sign in with your PIN as before, and the register asks again when it's back online.",
+          'A PIN an admin set for you works only after you choose your own, which needs the internet: offline, someone else signs in meanwhile.',
+          "A PIN you had before works offline as usual, and the register asks again when it's back online.",
         ],
       },
       {
@@ -75,7 +85,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Wrong or forgotten PIN',
         steps: [
           'After 5 wrong PINs in a row your name is locked for a minute, and managers are told.',
-          'Forgot it? An admin sets a new PIN in the back office (Staff, then PIN).',
+          'Forgot it? An admin sets a new PIN in the back office (Staff, then PIN), and you choose your own at your next sign-in.',
         ],
       },
       {
@@ -87,7 +97,7 @@ export const REGISTER_HELP: HelpTopic[] = [
     where: [
       'Help (F1) explains the screen you are on, on every screen.',
       'Clock in / out is under the names.',
-      'The register signs itself out after some idle minutes (set in Settings). A sale in progress stays and comes back when you sign in.',
+      'When registers sign out (after each sale, and after how many idle minutes) is set for the whole store by an admin in the back office: Settings, then Staff.',
     ],
   },
   {
@@ -384,7 +394,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         ],
       },
     ],
-    where: ['Lock register signs you out and keeps the sale open for when you come back.', 'Back office opens the back office in the browser.'],
+    where: ['Lock register signs you out and keeps the sale open: whoever signs in next carries on with it.', 'Back office opens the back office in the browser.'],
     manager: ['Open drawer.', 'Quick add product (a new product made at the register).'],
     related: ['sell', 'day', 'gift-cards', 'layaways', 'pickups'],
   },
@@ -586,7 +596,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'rules',
         title: 'Register',
         steps: [
-          'Lock the register after this many idle minutes: it signs itself out (0 = never).',
+          'Signing out after each sale and after idle minutes is set for the whole store by an admin in the back office (Settings, then Staff): this register shows it and follows it.',
           'Return window in days: older purchases come back only with a manager. When it is set for the whole store in the back office (Store details), the register shows it and follows it.',
           'Custom (open-price) items over this many dollars need a manager.',
         ],

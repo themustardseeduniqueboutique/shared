@@ -177,6 +177,16 @@ export const CatalogChangesSchema = z.object({
 });
 export type CatalogChanges = z.infer<typeof CatalogChangesSchema>;
 
+/**
+ * X-50 (owner D85, 2026-12-14): everyone signs in as themselves. A store's registers sign the cashier
+ * out after every sale and after a few minutes nobody touches them; an admin sets both in the back
+ * office (api app settings signOutAfterSale and signOutIdleMinutes) and a register only follows them.
+ * A register uses these until its first catalog pull brings the store's own.
+ */
+export const SIGN_OUT_DEFAULTS = { afterSale: 1, idleMinutes: 2 } as const;
+/** The idle minutes an admin can choose (X-50): at least 1, at most 15. */
+export const SIGN_OUT_IDLE_MINUTES = { min: 1, max: 15 } as const;
+
 /** The store-wide settings a register understands (see CatalogChanges.settings). */
 export const CatalogSettingsSchema = z.object({
   /** Days a receipt can be returned within; 0 = no limit. */
@@ -185,6 +195,10 @@ export const CatalogSettingsSchema = z.object({
   cashRoundingCents: z.literal([0, 5]),
   /** 1 = the register records who sold each sale ("Sold by", SELL-21); 0 = off (the default). */
   recordSoldBy: z.int().min(0).max(1),
+  /** X-50: 1 = the register signs the cashier out after every sale (the default, SIGN_OUT_DEFAULTS); 0 = off. */
+  signOutAfterSale: z.int().min(0).max(1),
+  /** X-50: the register signs out after this many minutes nobody touches it (SIGN_OUT_IDLE_MINUTES; 2 to start with). */
+  signOutIdleMinutes: z.int().min(SIGN_OUT_IDLE_MINUTES.min).max(SIGN_OUT_IDLE_MINUTES.max),
 });
 export type CatalogSettings = Partial<z.infer<typeof CatalogSettingsSchema>>;
 
@@ -339,6 +353,12 @@ export const SaleRecordSchema = z.object({
    * "Sales by staff" report credits sold items to it and nets returns back to the original seller.
    */
   soldBy: id.nullable().optional(),
+  /**
+   * X-50 (owner D85): who started this sale, when someone else finished it. The register signed them
+   * out while it was open (after idle minutes, or Lock register) and the next person to sign in carried
+   * on with it. Missing = the cashier (staffUserId) started it too.
+   */
+  startedBy: id.nullable().optional(),
   customerId: id.nullable().default(null),
   originalSaleId: z.uuid().nullable().default(null),
   completedAt: isoDate,
