@@ -287,6 +287,12 @@ const staffRef = z.object({ id, name: z.string() });
  *    register counted at closing (a register counts every receipt of its day, so one was not sent by it);
  *  - movement_after_close (E-14 S1-39): a cash in, cash out or drop to safe reached the server after the
  *    day's close did (a register sends a day's cash records before its close).
+ *  - second_day_on_date (E-14 S1-36, owner D100): another day of the same register opened on the same
+ *    store date (both are flagged). A register opens one day a date; a made-up day sent in order into a
+ *    gap before or after the real one overlaps nothing, but shares its date.
+ *  - outside_opening_hours (E-14 S1-36, owner D100): the day opened, closed, or has a receipt or cash
+ *    record outside the store's opening hours (STORE_HOURS_MARGIN_MINUTES either side), or is on a date
+ *    the store is closed (store-hours.ts). Only once the hours are set.
  * S1-39: a switched-off staff member's movement or close needs a manager's approval like a cashier's.
  */
 export const DAY_CLOSING_FLAGS = [
@@ -300,6 +306,8 @@ export const DAY_CLOSING_FLAGS = [
   'overlaps_another_day',
   'more_receipts_than_counted',
   'movement_after_close',
+  'second_day_on_date',
+  'outside_opening_hours',
 ] as const;
 export type DayClosingFlag = (typeof DAY_CLOSING_FLAGS)[number];
 
@@ -406,6 +414,10 @@ export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
     'The server has more receipts for this day than the register counted when it closed. A register counts every receipt of its day, so one of them may not be from it: compare the receipts with the day closing the register printed, and check any gift card sold for cash.',
   movement_after_close:
     'A cash in, cash out or drop to safe reached the server after this day closed. A register sends its cash records before the close, so this one may not be from it: ask the staff member named what it was for, and check the count against the bank deposit.',
+  second_day_on_date:
+    "This register had another day on the same date. A register opens one day a date, so one of them may not be real, even if its cash balances: compare its days with the printed day closings and the bank deposit, and check every gift card sold for cash in them (To review names them). If a day was closed and opened again on purpose, say so in the manager note.",
+  outside_opening_hours:
+    "This day was opened, used or closed outside the store's opening hours (from an hour before opening to an hour after closing), or on a date the store is closed. Registers are used in opening hours, so this day may not be real, even if its cash balances: compare it with the printed day closing and the bank deposit, and check every gift card sold for cash in it.",
 };
 
 // ---------------------------------------------------------------- math
