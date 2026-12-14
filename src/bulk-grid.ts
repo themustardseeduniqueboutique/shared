@@ -22,6 +22,11 @@ const cents = z.int().min(0).max(100_000_000);
 export const GRID_BLOCK_ROWS = 500;
 /** Most items one grid opens, and so one save changes (as many as one bulk edit changes). */
 export const GRID_MAX_ITEMS = BULK_MAX_ITEMS;
+/**
+ * Largest preview or save the API reads, in bytes. Above any real save: 20,000 changed prices come
+ * to about 2 MB, and every column of 20,000 products and 20,000 items (200-letter names) to about 29 MB.
+ */
+export const GRID_SAVE_MAX_BYTES = 32 * 1024 * 1024;
 
 /** The grid's columns, in the order they are shown. */
 export const GRID_COLUMNS = [

@@ -6,6 +6,7 @@ import {
   GRID_ITEM_COLUMNS,
   GRID_MAX_ITEMS,
   GRID_PRODUCT_COLUMNS,
+  GRID_SAVE_MAX_BYTES,
   GridApplySchema,
   GridProductsRequestSchema,
   GridRowsRequestSchema,
@@ -82,6 +83,11 @@ describe('GridSaveSchema', () => {
     expect(GridSaveSchema.safeParse({ items: items(GRID_MAX_ITEMS), products: products(GRID_MAX_ITEMS) }).success).toBe(true);
     expect(GridSaveSchema.safeParse({ items: items(GRID_MAX_ITEMS + 1) }).success).toBe(false);
     expect(GridSaveSchema.safeParse({ products: products(GRID_MAX_ITEMS + 1) }).success).toBe(false);
+  });
+
+  it('a save of every price in the biggest grid is well inside what the API reads', () => {
+    const items = Array.from({ length: GRID_MAX_ITEMS }, (_, i) => item({ variantId: `variant-${String(i).padStart(30, '0')}` }));
+    expect(new TextEncoder().encode(JSON.stringify({ items, token: 'abcdef0123456789abcdef0123456789' })).length).toBeLessThan(GRID_SAVE_MAX_BYTES / 8);
   });
 
   it('applies with the preview\'s token, and the same checks', () => {
