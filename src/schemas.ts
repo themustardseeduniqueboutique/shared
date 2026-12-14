@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PinChangeSchema } from './pins.js';
 import { ProductWebsiteFieldsSchema } from './website-catalog.js';
 import { ROLES } from './roles.js';
 import { TENDER_TYPES } from './tender.js';
@@ -137,8 +138,11 @@ export const CatalogChangesSchema = z.object({
   variants: z.array(VariantSchema),
   taxClasses: z.array(TaxClassSchema),
   taxRates: z.array(TaxRateSchema),
-  /** Staff who may log in at the register (PIN hashes are only sent to registers). */
-  staff: z.array(StaffUserSchema.extend({ pinHash: z.string().nullable() })),
+  /**
+   * Staff who may log in at the register (PIN hashes are only sent to registers). `pinChange`: the
+   * person must choose their own PIN at their next sign-in (pins.ts); missing when it is their own.
+   */
+  staff: z.array(StaffUserSchema.extend({ pinHash: z.string().nullable(), pinChange: PinChangeSchema })),
   /** The store's receipt design, when it changed since the cursor (null = use the built-in default). */
   receiptTemplate: ReceiptTemplateSchema.nullable().optional(),
   /**

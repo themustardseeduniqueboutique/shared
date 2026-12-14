@@ -62,6 +62,15 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: ['Tap Clock in / out.', 'Tap your name and type your PIN.', 'It records your time only: sign in as usual to sell.'],
       },
       {
+        id: 'new-pin',
+        title: 'Choose a new PIN',
+        steps: [
+          'If the register asks you to choose a new PIN after you type yours, type a new one, then type it again. Nobody else should know it.',
+          'Cashiers: 4 to 8 digits. Managers and admins: 6 to 8. Obvious ones (1234, 1111, a year or a date) are refused.',
+          "Choosing one needs the internet. Offline, you sign in with your PIN as before, and the register asks again when it's back online.",
+        ],
+      },
+      {
         id: 'pin-trouble',
         title: 'Wrong or forgotten PIN',
         steps: [
