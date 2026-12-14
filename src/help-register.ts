@@ -200,8 +200,9 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'No receipt',
         steps: [
           'Tap Return items, then No receipt (manager).',
-          'After a manager approves, scan or search the item (on a phone or tablet, Scan with camera reads its barcode) and choose why it is coming back.',
-          'The refund starts at what the item sells for today, with any sale on it; the manager can change it.',
+          'Scan or search the item (on a phone or tablet, Scan with camera reads its barcode) and choose why it is coming back.',
+          'The refund starts at what the item sells for today, with any sale on it; change it if the manager says so.',
+          'Tap Add to sale: a manager approves that amount with their PIN. If more comes back later, or the sale waits over an hour, they approve again.',
           'The money goes back as cash, store credit or a gift card (never to a card).',
           "Store credit or a gift card needs the internet: the server checks the manager's PIN. Offline, refund it in cash.",
         ],

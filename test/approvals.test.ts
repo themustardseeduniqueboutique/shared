@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApprovalCheckRequestSchema, ApprovalCheckResponseSchema, SERVER_CHECKED_APPROVALS } from '../src/approvals.js';
+import { APPROVAL_PROOF_MAX_AGE_MINUTES, ApprovalCheckRequestSchema, ApprovalCheckResponseSchema, SERVER_CHECKED_APPROVALS } from '../src/approvals.js';
 import { priceCart } from '../src/pricing.js';
 import { SaleRecordSchema } from '../src/schemas.js';
 
@@ -53,5 +53,15 @@ describe('server-checked approvals (S1-03)', () => {
       expect(ApprovalCheckRequestSchema.safeParse(bad).success).toBe(false);
     }
     expect(ApprovalCheckResponseSchema.parse({ action: 'return_without_receipt', approvedBy: 'manager-1', proof: 'v1.1.x', checkedAt: '2026-12-08T15:00:00.000Z' }).proof).toBe('v1.1.x');
+  });
+  it('S1-33: the request may say how much the approval covers, the answer what the proof covers and until when', () => {
+    const ok = { saleId: SALE, action: 'return_without_receipt', approverId: 'manager-1', pin: '48213', amountCents: 4330 };
+    expect(ApprovalCheckRequestSchema.parse(ok)).toEqual(ok);
+    // Left out by a register from before S1-33: the server reads it as $0.00.
+    expect(ApprovalCheckRequestSchema.parse({ ...ok, amountCents: undefined }).amountCents).toBeUndefined();
+    for (const amountCents of [-1, 1.5, 100_000_001, '4330']) expect(ApprovalCheckRequestSchema.safeParse({ ...ok, amountCents }).success).toBe(false);
+    const answer = { action: 'return_without_receipt', approvedBy: 'manager-1', proof: 'v2.1.4330.x', checkedAt: '2026-12-08T15:00:00.000Z', amountCents: 4330, expiresAt: '2026-12-08T16:00:00.000Z' };
+    expect(ApprovalCheckResponseSchema.parse(answer)).toEqual(answer);
+    expect(APPROVAL_PROOF_MAX_AGE_MINUTES).toBe(60);
   });
 });
