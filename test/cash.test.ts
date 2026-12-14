@@ -203,6 +203,15 @@ describe('summarizeShift', () => {
     expect(DAY_CLOSING_FLAG_TEXT.overlaps_another_day).toMatch(/gift card sold for cash/);
   });
 
+  it('has words for S1-39: more receipts than the register counted, a cash record after the close, someone switched off', () => {
+    expect(DAY_CLOSING_FLAGS).toEqual(expect.arrayContaining(['more_receipts_than_counted', 'movement_after_close']));
+    expect(DAY_CLOSING_FLAG_TEXT.more_receipts_than_counted).toMatch(/more receipts for this day than the register counted when it closed/);
+    expect(DAY_CLOSING_FLAG_TEXT.more_receipts_than_counted).toMatch(/gift card sold for cash/);
+    expect(DAY_CLOSING_FLAG_TEXT.movement_after_close).toMatch(/^A cash in, cash out or drop to safe reached the server after this day closed\./);
+    expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toMatch(/by a cashier, or by someone switched off,/);
+    expect(DAY_CLOSING_FLAG_TEXT.unapproved_close).toMatch(/^A cashier, or someone switched off, closed this day/);
+  });
+
   it('accepts Z reports from registers that predate gift card and deposit lines', () => {
     const z = summarizeShift({ type: 'z', shift, records: [s1], events, count: { closedAt: '2026-11-30T23:00:00.000Z', closedBy: 'm1', countedCents: 15300, leftInDrawerCents: 10000 } });
     const { giftCards: _g, deposits: _d, ...older } = z;

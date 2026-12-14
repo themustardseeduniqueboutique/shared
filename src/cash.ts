@@ -283,6 +283,11 @@ const staffRef = z.object({ id, name: z.string() });
  *  - overlaps_another_day (E-14 S1-36): another day of the same register overlaps this one in time (both
  *    are flagged), or this day reached the server after a later day of its register. A register has one
  *    day at a time, so one of them may be made up (a copy of the register's key can open days).
+ *  - more_receipts_than_counted (E-14 S1-39): the server has more receipts in this closed day than the
+ *    register counted at closing (a register counts every receipt of its day, so one was not sent by it);
+ *  - movement_after_close (E-14 S1-39): a cash in, cash out or drop to safe reached the server after the
+ *    day's close did (a register sends a day's cash records before its close).
+ * S1-39: a switched-off staff member's movement or close needs a manager's approval like a cashier's.
  */
 export const DAY_CLOSING_FLAGS = [
   'not_synced',
@@ -293,6 +298,8 @@ export const DAY_CLOSING_FLAGS = [
   'open_overnight',
   'never_closed',
   'overlaps_another_day',
+  'more_receipts_than_counted',
+  'movement_after_close',
 ] as const;
 export type DayClosingFlag = (typeof DAY_CLOSING_FLAGS)[number];
 
@@ -389,12 +396,16 @@ export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
   numbers_differ: "The register's expected cash differs from the server's for the same receipts. Compare the day closing the register printed with the one on Day closings.",
   opening_differs: 'The opening count was different from what the last close left in the drawer.',
   unapproved_movement:
-    "A cashier's cash in, cash out or drop to safe has no manager's approval checked by the server (a PIN checked at the till only, or none). Ask the cashier and the manager named what it was for, and check its slip against the receipt or the safe.",
-  unapproved_close: "A cashier closed this day without a manager's approval checked by the server (a PIN checked at the till only, or none).",
+    "A cash in, cash out or drop to safe by a cashier, or by someone switched off, has no manager's approval checked by the server (a PIN checked at the till only, or none). Ask the staff member and the manager named what it was for, and check its slip against the receipt or the safe.",
+  unapproved_close: "A cashier, or someone switched off, closed this day without a manager's approval checked by the server (a PIN checked at the till only, or none).",
   open_overnight: 'This day is still open from an earlier date. Close it at the register.',
   never_closed: 'A newer day was opened on this register without closing this one.',
   overlaps_another_day:
     'This register had another day open at the same time, or this day reached the server after a later one. A register has one day at a time, so one of them may not be real: compare the two days, and check every gift card sold for cash in them (To review names them).',
+  more_receipts_than_counted:
+    'The server has more receipts for this day than the register counted when it closed. A register counts every receipt of its day, so one of them may not be from it: compare the receipts with the day closing the register printed, and check any gift card sold for cash.',
+  movement_after_close:
+    'A cash in, cash out or drop to safe reached the server after this day closed. A register sends its cash records before the close, so this one may not be from it: ask the staff member named what it was for, and check the count against the bank deposit.',
 };
 
 // ---------------------------------------------------------------- math
