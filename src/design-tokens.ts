@@ -39,7 +39,11 @@ export const COLOR_TOKENS = {
   text: '#ffffff',
   /** Secondary text: hints, labels, "when". Still AA on every surface. */
   'text-muted': '#a3a3a3',
-  /** The store's pink: the one main action, links, what is selected, the focus ring. */
+  /**
+   * The store's pink, the pink budget (owner D76): the one next step (one filled pink button per
+   * screen area; Cash and Card are the one pair), what is selected, links in text, the focus ring.
+   * Not second buttons, figures, savings (green), names or headings.
+   */
   accent: '#fb5fab',
   /** The pink under a pointer or finger. */
   'accent-hover': '#fd80be',

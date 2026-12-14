@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { QUICK_KEY_COLOR_HEX, QUICK_KEY_COLORS, QUICK_KEY_LIMITS, QuickKeyLayoutSchema, QuickKeysDocumentSchema, readQuickKeyLayout } from '../src/index.js';
+import {
+  COLOR_TOKENS,
+  NEW_QUICK_KEY_GROUP_COLOR,
+  QUICK_KEY_COLOR_HEX,
+  QUICK_KEY_COLORS,
+  QUICK_KEY_LIMITS,
+  QuickKeyLayoutSchema,
+  QuickKeysDocumentSchema,
+  readQuickKeyLayout,
+} from '../src/index.js';
 
 const key = (id: string, variantId: string, extra: object = {}) => ({ id, variantId, ...extra });
 const layout = (groups: object[]) => ({ groups });
@@ -10,6 +19,11 @@ describe('quick key layout (SELL-13)', () => {
     expect(l).toEqual({
       groups: [{ id: 'g1', name: 'Services', color: 'pink', keys: [{ id: 'k1', variantId: 'v-wrap', label: null, color: null }, { id: 'k2', variantId: 'v-bag', label: 'Bag', color: 'teal' }] }],
     });
+  });
+
+  it("starts a new group in a colour that is not the store's pink (the pink budget: pink is Cash and Card)", () => {
+    expect(NEW_QUICK_KEY_GROUP_COLOR).not.toBe('pink');
+    expect(QUICK_KEY_COLOR_HEX[NEW_QUICK_KEY_GROUP_COLOR].toLowerCase()).not.toBe(COLOR_TOKENS.accent.toLowerCase());
   });
 
   it('refuses what would confuse the register: duplicate ids, names, items in a group, too many', () => {
