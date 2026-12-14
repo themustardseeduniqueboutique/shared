@@ -104,6 +104,68 @@ describe('custom templates', () => {
   });
 });
 
+describe('X-50 (QC Q151): a sale someone else started', () => {
+  const texts = (lines: ReturnType<typeof buildReceipt>) => lines.flatMap((l) => (l.kind === 'text' ? [l.text] : []));
+
+  it('prints "Started by" under the cashier, on the receipt, its reprint and a gift receipt', () => {
+    for (const opts of [{}, { reprint: true }, { gift: true }]) {
+      const t = texts(buildReceipt(sale(), store, { staffName: 'Casey', startedByName: 'Robin', ...opts }));
+      const at = t.indexOf('Cashier: Casey');
+      expect(at).toBeGreaterThan(-1);
+      expect(t[at + 1]).toBe('Started by: Robin');
+      expect(t.filter((x) => x.startsWith('Started by'))).toHaveLength(1);
+    }
+    // The same on the return of such a sale, and in the HTML preview.
+    expect(receiptToText(buildReceipt(sale('return'), store, { staffName: 'Casey', startedByName: 'Robin' }))).toMatch(/Cashier: Casey\nStarted by: Robin\n/);
+    expect(receiptToHtml(buildReceipt(sale(), store, { staffName: 'Casey', startedByName: 'Robin' }))).toContain('Started by: Robin');
+  });
+
+  it('prints nothing more when one person rang the whole sale', () => {
+    for (const startedByName of [undefined, '', '   ']) {
+      const t = texts(buildReceipt(sale(), store, { staffName: 'Casey', startedByName }));
+      expect(t).toContain('Cashier: Casey');
+      expect(t.some((x) => /started/i.test(x))).toBe(false);
+    }
+  });
+
+  it("follows the store's design: once, under the first block naming the cashier, a table too, and not at all without one", () => {
+    const design = (blocks: unknown[]) => ReceiptTemplateSchema.parse({ blocks: [...blocks, { type: 'discountTotal' }] });
+    const opts = { staffName: 'Casey', startedByName: '  Robin  ', width: 32 };
+    // A text block: same alignment, boldness and size as the cashier's line, and only once.
+    const two = renderReceipt(
+      design([
+        { type: 'text', text: 'Thanks!' },
+        { type: 'text', text: 'Served by {{ cashier }}', align: 'center', bold: true },
+        { type: 'text', text: 'Ask {{cashier}} about our sale' },
+      ]),
+      sale(),
+      store,
+      opts,
+    );
+    const at = two.findIndex((l) => l.kind === 'text' && l.text === 'Served by Casey');
+    expect(two[at + 1]).toEqual({ kind: 'text', text: 'Started by: Robin', align: 'center', bold: true, size: 'normal' });
+    expect(texts(two).filter((x) => x.startsWith('Started by'))).toHaveLength(1);
+    // A table naming the cashier: under the table.
+    const table = renderReceipt(
+      design([
+        { type: 'table', columns: [{ width: 0 }, { width: 0 }], rows: [['Cashier', '{{cashier}}'], ['Receipt', '{{receipt.number}}']] },
+        { type: 'text', text: 'Thank you' },
+      ]),
+      sale(),
+      store,
+      opts,
+    );
+    const tt = texts(table);
+    expect(tt.indexOf('Started by: Robin')).toBe(tt.findIndex((x) => x.startsWith('Receipt')) + 1);
+    // A design that never names the cashier prints neither.
+    expect(texts(renderReceipt(design([{ type: 'text', text: 'Thanks!' }]), sale(), store, opts)).some((x) => /Started by|Casey/.test(x))).toBe(false);
+    // A long name wraps at the paper width.
+    const long = texts(renderReceipt(design([{ type: 'text', text: 'Cashier: {{cashier}}' }]), sale(), store, { ...opts, startedByName: 'Robin Alexandria Montgomery-Whitfield' }));
+    const c = long.indexOf('Cashier: Casey');
+    expect(long.slice(c + 1, c + 3)).toEqual(['Started by: Robin Alexandria', 'Montgomery-Whitfield']);
+  });
+});
+
 describe('layout helpers', () => {
   it('wraps long lines at word boundaries', () => {
     expect(wrap('Returns accepted within thirty days with receipt', 20)).toEqual(['Returns accepted', 'within thirty days', 'with receipt']);

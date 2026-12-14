@@ -296,6 +296,12 @@ export interface ReceiptCoupon {
 export interface ReceiptOptions {
   width?: number;
   staffName?: string;
+  /**
+   * X-50 (QC Q151): who started the sale, when someone else finished it (the first person was signed out
+   * with it open). Printed as "Started by: <name>" under the cashier, wherever the design prints the
+   * cashier ({{cashier}} in a text block or a table); nothing when the design doesn't.
+   */
+  startedByName?: string;
   registerName?: string;
   /** The customer attached to the sale; the Customer block and customer.* placeholders print nothing without it. */
   customer?: ReceiptCustomer | null;
@@ -500,6 +506,14 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
   if (gift) for (const k of ['totals.subtotal', 'totals.discounts', 'totals.pointsDiscount', 'totals.tax', 'totals.total', 'change', 'customer.name', 'customer.points', 'customer.balance', 'customer.credit', 'note']) values[k] = '';
   const out: ReceiptLine[] = [];
   const text = (t: string, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) => out.push({ kind: 'text', text: t, ...extra });
+  // X-50 (QC Q151): once, under the first block that prints the cashier.
+  let startedBy = opts.startedByName?.trim() ? `Started by: ${opts.startedByName.trim()}` : null;
+  const namesCashier = (s: string) => /\{\{\s*cashier\s*\}\}/.test(s);
+  const startedByUnder = (chars: number, extra: Partial<Extract<ReceiptLine, { kind: 'text' }>> = {}) => {
+    if (!startedBy) return;
+    for (const l of wrap(startedBy, chars)) text(l, extra);
+    startedBy = null;
+  };
   if (gift) text('GIFT RECEIPT', { align: 'center', bold: true, size: 'large' });
   if (isVoidRecord(sale)) {
     text('VOID', { align: 'center', bold: true, size: 'large' });
@@ -520,6 +534,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         if (!filled.trim()) break;
         const chars = charsFor(width, block.size);
         for (const raw of filled.split('\n')) for (const l of wrap(raw.trimEnd(), chars)) text(l, { align: block.align, bold: block.bold, size: block.size });
+        if (namesCashier(block.text)) startedByUnder(chars, { align: block.align, bold: block.bold, size: block.size });
         break;
       }
       case 'image':
@@ -642,6 +657,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         const rows = block.rows.map((r) => r.map((c) => fillPlaceholders(c, values)));
         const lines = layoutTable(rows, block.columns, width);
         lines.forEach((l, i) => text(l, { bold: block.headerRow && i === 0 }));
+        if (block.rows.some((r) => r.some(namesCashier))) startedByUnder(width);
         break;
       }
       case 'barcode': {
