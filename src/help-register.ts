@@ -548,7 +548,7 @@ export const REGISTER_HELP: HelpTopic[] = [
   {
     id: 'settings',
     title: 'Settings (managers)',
-    purpose: "This register's printer, cash drawer and card terminal, and a few store rules.",
+    purpose: "This register's printer, cash drawer and card terminal, a few store rules, and whether its saved data is encrypted.",
     tasks: [
       {
         id: 'printer',
@@ -580,6 +580,16 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Lock the register after this many idle minutes: it signs itself out (0 = never).',
           'Return window in days: older purchases come back only with a manager. When it is set for the whole store in the back office (Store details), the register shows it and follows it.',
           'Custom (open-price) items over this many dollars need a manager.',
+        ],
+      },
+      {
+        // E-16: the Windows app's "Saved data on this computer" card.
+        id: 'saved-data',
+        title: 'Saved data on this computer',
+        steps: [
+          "Says whether the sales and settings this register keeps on this computer are encrypted, so a copied drive or file can't be read. Windows keeps the key for the Windows user.",
+          "Not encrypted: turn on BitLocker for this computer's drive.",
+          "Before anyone resets this computer's Windows password or reinstalls Windows, check that the top bar says All sent: sales still waiting can't be opened afterwards.",
         ],
       },
     ],
