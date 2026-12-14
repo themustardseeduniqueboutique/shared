@@ -85,7 +85,8 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Several of the same item: type the number and * first (3* for three), then scan.',
           'More than one match: pick the right size or color from the list.',
           'No barcode (gift wrap, alterations, bags): tap Quick keys and tap the tile.',
-          'Tap the quantity to change it. Remove takes the line off.',
+          'Tap the quantity to change it.',
+          'Tap a line to pick it: Discount, Price and Remove show on the line you picked (to start with, the item you just added). Remove takes the line off.',
         ],
       },
       {
@@ -93,8 +94,8 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Give a discount or change a price',
         steps: [
           'Whole sale: tap Discount (F8) and tap a percent, or type one like 15% or an amount like 5.00.',
-          'One item: tap Discount on its line. Pick why first if you like (Damaged, Price match, Staff, Loyalty, or Other and type it): it shows in the Discounts report.',
-          'Wrong price on the tag: tap Price on the line, type the new price and the reason.',
+          'One item: tap its line, then Discount. Pick why first if you like (Damaged, Price match, Staff, Loyalty, or Other and type it): it shows in the Discounts report.',
+          'Wrong price on the tag: tap the line, then Price, and type the new price and the reason.',
           'A manager approves discounts and price changes with their PIN.',
           "A discount you give doesn't add to a promotion on the same item: the item gets whichever saves the customer more.",
         ],
@@ -103,7 +104,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'pay',
         title: 'Take payment',
         steps: [
-          'Cash: type what the customer gave you in the Cash box (blank = the exact amount), then Cash (F2). The change shows on screen.',
+          'Cash: type what the customer gave you in the Cash box (blank = the exact amount), then Cash (F2). The change to give shows big when the sale is done.',
           'Card: tap Card (F4) and let the customer follow the card terminal.',
           "Card terminal not working: tap Card (other machine) and a manager says yes. Charge the card on the other card machine (or the terminal on its own); when it's approved there, check the amount, add the card's brand and last 4 digits if you can see them, and tap Charged.",
           'Gift card or store credit: tap that button under Cash and Card.',
@@ -115,16 +116,17 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'finish',
         title: 'Finish and print',
         steps: [
-          'When nothing is left to pay, the sale finishes and the receipt prints.',
+          'When nothing is left to pay, the sale finishes and the receipt prints. Done shows the change to give at the top.',
           'If the store records who sold each sale, Sold by shows above the payment buttons: tap it before paying to credit another staff member (it starts as you).',
           'Gift receipt prints one without prices.',
+          "Email it sends the receipt too: the customer's email is filled in when they have one. Check it, then tap Send receipt.",
           'Tap Next customer to start the next sale.',
         ],
       },
       {
         id: 'hold',
         title: 'Hold a sale for later',
-        steps: ['Tap Hold (F9) and type a name to find it by.', 'To bring it back: More…, then Held sales, and pick it.'],
+        steps: ['Tap Hold (F9) and type a name to find it by. The button says how many sales are waiting.', 'To bring it back: More…, then Held sales, and pick it.'],
       },
     ],
     where: [
