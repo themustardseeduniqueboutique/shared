@@ -15,8 +15,11 @@ import { z } from 'zod';
  * the proof is one it made for that register, that sale, that action and that manager:
  *  - `return_without_receipt`: a return without a receipt whose refund goes into store credit, a
  *    gift card or points (a refund to one of them, or a gift card sold on the same sale);
- *  - `refund_tender_change`: a refund into store credit, a gift card or points of value that was
- *    paid another way (for example a card-paid item refunded as store credit).
+ *  - `refund_tender_change`: a refund another way than it was paid (refunds go back the way they
+ *    were paid, owner 2026-11-30): into store credit, a gift card or points of value that was paid
+ *    another way (for example a card-paid item refunded as store credit); and (S1-45) cash for items
+ *    paid by card, on the other card machine, by check or with an order's deposit, or cash or card for
+ *    items paid with points, store credit or a gift card.
  * A manager re-processing a refused sale in the back office (signed in there) approves it too.
  *
  * A proof also says how much it covers and is good for a limited time (security fix S1-33): the
@@ -97,7 +100,8 @@ export const ApprovalCheckRequestSchema = z.object({
    * The most this approval covers (S1-33), as the screen shows it when the manager approves:
    *  - `return_without_receipt`: the value (with tax) of the items coming back without a receipt;
    *  - `refund_tender_change`: the value going into store credit, a gift card or points that the
-   *    items coming back weren't paid with (or, before the refund is split, all that comes back);
+   *    items coming back weren't paid with, plus (S1-45) the money going back another way than it was
+   *    paid (or, before the refund is split, all that comes back);
    *  - `cash_movement` (S1-35): the cash in, cash out or drop's amount;
    *  - `close_day` (S1-35): $0.00 (the manager approves before the count);
    *  - `card_other_machine` (S1-34): the most the payment (or refund) on the other card machine can be;
@@ -152,7 +156,7 @@ export type ApprovalRequestStatus = (typeof APPROVAL_REQUEST_STATUSES)[number];
 /** What is being approved, in plain words, as the manager's phone and the register show it. */
 export const APPROVAL_ACTION_TEXT: Record<ServerCheckedAction, string> = {
   return_without_receipt: 'Return without a receipt',
-  refund_tender_change: 'Refund into store credit, a gift card or points',
+  refund_tender_change: 'Refund another way than it was paid',
   cash_movement: 'Cash in or out of the drawer',
   close_day: 'Close the day',
   card_other_machine: 'Card on the other card machine',
@@ -170,6 +174,26 @@ export const ApprovalRequestLineSchema = z.object({
   returned: z.boolean().optional(),
 });
 export type ApprovalRequestLine = z.infer<typeof ApprovalRequestLineSchema>;
+
+/** S1-48: the ways a layaway's or special order's deposit goes back at a register (no card: its card payment is refunded from its receipt). */
+export const DEPOSIT_GIVE_BACK_WAYS = ['cash', 'gift_card', 'store_credit'] as const;
+export type DepositGiveBackWay = (typeof DEPOSIT_GIVE_BACK_WAYS)[number];
+
+/** S1-48: what the server knows about the order an `order_cancel` request is for (ApprovalRequestView `order`). */
+export const ApprovalOrderFactsSchema = z.object({
+  /** As staff know it: "L12" (a layaway) or "S3" (a special order). */
+  number: z.string(),
+  type: z.enum(['layaway', 'special_order']),
+  /** The customer as the order names them (the back office's Orders page shows the same). */
+  customerName: z.string(),
+  /** The deposit money the store holds for it now: paid, less what already went back or toward its items. */
+  depositHeldCents: z.number().int(),
+  /** What goes back if approved (the request's amount). */
+  givesBackCents: z.number().int(),
+  /** How, as the register said (null: it didn't say). */
+  givesBackAs: z.enum(DEPOSIT_GIVE_BACK_WAYS).nullable(),
+});
+export type ApprovalOrderFacts = z.infer<typeof ApprovalOrderFactsSchema>;
 
 /** POST /register/approval-requests (store registers only): ask a manager to approve one action on one sale, cash movement or day. */
 export const ApprovalRequestCreateSchema = z.object({
@@ -189,6 +213,11 @@ export const ApprovalRequestCreateSchema = z.object({
   moreLines: z.number().int().min(0).max(100_000).optional(),
   /** The sale's total with tax (negative when money goes back). */
   saleTotalCents: z.number().int().min(-100_000_000).max(100_000_000).optional(),
+  /**
+   * S1-48, `order_cancel` only: how the deposit goes back. The manager's card shows it, and the sale
+   * that gives the money back must go that way (the server refuses one that goes another).
+   */
+  givesBackAs: z.enum(DEPOSIT_GIVE_BACK_WAYS).optional(),
 });
 export type ApprovalRequestCreate = z.infer<typeof ApprovalRequestCreateSchema>;
 
@@ -242,6 +271,12 @@ export const ApprovalRequestViewSchema = z.object({
   answeredAt: z.string().nullable(),
   /** When a sale or day record carrying the proof was booked with it. */
   usedAt: z.string().nullable(),
+  /**
+   * S1-48, `order_cancel`: the order as the server has it, so the manager sees which order and whose
+   * deposit they approve (the register's own words can say anything). Null when the order is gone;
+   * left out by a server from before it.
+   */
+  order: ApprovalOrderFactsSchema.nullable().optional(),
 });
 export type ApprovalRequestView = z.infer<typeof ApprovalRequestViewSchema>;
 

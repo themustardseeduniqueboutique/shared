@@ -12,7 +12,10 @@ import {
   ApprovalCheckRequestSchema,
   ApprovalCheckResponseSchema,
   ApprovalListSchema,
+  ApprovalOrderFactsSchema,
   ApprovalRequestCreateSchema,
+  ApprovalRequestViewSchema,
+  DEPOSIT_GIVE_BACK_WAYS,
   ApprovalRequestStateSchema,
   SERVER_CHECKED_ACTIONS,
   SERVER_CHECKED_APPROVALS,
@@ -161,6 +164,43 @@ describe('server-checked approvals (S1-03)', () => {
       expect(ApprovalAnswerRequestSchema.safeParse({ id: REQ, waitSeconds: 21 }).success).toBe(false);
       expect(ApprovalCancelRequestSchema.safeParse({ id: 'x' }).success).toBe(false);
       expect(ApprovalListSchema.parse({ waiting: [], recent: [], serverTime: '2026-12-08T15:00:00.000Z' }).waiting).toEqual([]);
+    });
+
+    it('S1-48: an order cancel says how the deposit goes back, and the manager sees the order as the server has it', () => {
+      expect(DEPOSIT_GIVE_BACK_WAYS).toEqual(['cash', 'gift_card', 'store_credit']);
+      const cancel = { ...ask, action: 'order_cancel', amountCents: 50_000, givesBackAs: 'cash' };
+      expect(ApprovalRequestCreateSchema.parse(cancel)).toEqual(cancel);
+      expect(ApprovalRequestCreateSchema.safeParse({ ...cancel, givesBackAs: 'card' }).success).toBe(false);
+      const view = {
+        id: REQ,
+        code: 'KX7Q',
+        status: 'waiting',
+        action: 'order_cancel',
+        amountCents: 50_000,
+        registerId: 'reg-1',
+        registerName: 'Front register',
+        staff: { id: 'cashier-1', name: 'Casey' },
+        why: "Ann's layaway: she changed her mind",
+        lines: [],
+        moreLines: 0,
+        saleTotalCents: null,
+        createdAt: '2026-12-08T15:00:00.000Z',
+        expiresAt: '2026-12-08T15:05:00.000Z',
+        answeredBy: null,
+        answeredAt: null,
+        usedAt: null,
+      };
+      const order = { number: 'L12', type: 'layaway', customerName: 'Bob Customer', depositHeldCents: 50_000, givesBackCents: 50_000, givesBackAs: 'cash' };
+      expect(ApprovalRequestViewSchema.parse({ ...view, order })).toEqual({ ...view, order });
+      // A server from before S1-48 leaves it out; an order no longer there is null.
+      expect(ApprovalRequestViewSchema.parse(view)).toEqual(view);
+      expect(ApprovalRequestViewSchema.parse({ ...view, order: null }).order).toBeNull();
+      expect(ApprovalOrderFactsSchema.safeParse({ ...order, givesBackAs: null }).success).toBe(true);
+      expect(ApprovalOrderFactsSchema.safeParse({ ...order, type: 'sale' }).success).toBe(false);
+    });
+
+    it('S1-45: a refund another way than it was paid is one approval, named as such (cash for a card as well as store credit)', () => {
+      expect(APPROVAL_ACTION_TEXT.refund_tender_change).toBe('Refund another way than it was paid');
     });
 
     it('every action the server checks has plain words, and the timings are as documented', () => {
