@@ -4,7 +4,7 @@ import { SaleRecordSchema, type SaleRecord } from '../src/schemas.js';
 import { verifySaleRecord } from '../src/verify.js';
 import { combineTotals } from '../src/exchange.js';
 import { buildReceipt, receiptToText } from '../src/receipt.js';
-import { fundingOf, giftCardShareKey, lineTaxBreakdown, quoteReturnLines, refundForUnits, refundPartsOf, refundShares, shareKeyFor, type FundingPart, type ReturnedFromReceipt } from '../src/returns.js';
+import { fundingOf, giftCardShareKey, lineTaxBreakdown, quoteReturnLines, refundForUnits, refundPartsOf, refundShares, shareKeyFor, UNTRACED_SHARE, type FundingPart, type ReturnedFromReceipt } from '../src/returns.js';
 import { isMaskedGiftCardCode, maskGiftCardCode } from '../src/giftcards.js';
 
 // Two rates on clothing, one of them (a "clothing" rate) not on accessories.
@@ -267,7 +267,7 @@ describe('where a refund goes', () => {
       const r: ReturnedFromReceipt = { funding, returnedBeforeCents: rnd(value), returnedNowCents: 1 + rnd(value) };
       const grouped = new Map<string, number>();
       for (const x of refundPartsOf(r)) {
-        const key = x.part?.tender?.type === 'points' ? `points:${x.part.tender.accountId}` : (x.part?.tender?.type ?? 'other');
+        const key = x.part?.tender?.type === 'points' ? `points:${x.part.tender.accountId}` : (x.part?.tender?.type ?? 'untraced');
         const k = key === 'card' ? 'card:REF-9' : key;
         grouped.set(k, (grouped.get(k) ?? 0) + x.cents);
       }
@@ -330,5 +330,126 @@ describe('where a refund goes', () => {
     expect(s.approvals).toEqual([]);
     const withApproval = SaleRecordSchema.parse({ ...s, approvals: [{ action: 'refund_tender_change', approvedBy: 'mgr-1' }] });
     expect(withApproval.approvals[0]).toEqual({ action: 'refund_tender_change', approvedBy: 'mgr-1', reason: null });
+  });
+});
+
+describe('QC Q169: an exchange is followed back to the receipt that took the money, however many came between', () => {
+  /** A $100.00 coat (no tax) paid by card. */
+  const coatSale = (n: number) => sale(n, [{ lineId: 'a', variantId: 'coat', quantity: 1, unitPriceCents: 10000, taxClassId: null }], [card(10000, `REF-Q169-${n}`)], []);
+  /** An even exchange: `prev`'s coat (its line `lineId`) comes back and the same coat goes out, nothing paid. */
+  function evenExchange(n: number, prev: SaleRecord, lineId: string, back = quoteReturnLines(prev, [{ originalLineId: lineId, quantity: 1 }], new Map(), newId)): SaleRecord {
+    const sold = priceCart([{ lineId: `x${n}`, variantId: 'coat', quantity: 1, unitPriceCents: 10000, taxClassId: null }], []);
+    const t = combineTotals(sold, back);
+    const x = SaleRecordSchema.parse({
+      ...prev,
+      id: ID(n),
+      kind: t.kind,
+      receiptNumber: `R1-${String(n).padStart(6, '0')}`,
+      lines: [...sold.lines.map((l) => ({ ...l, sku: 'COAT', description: 'coat' })), ...back.lines],
+      taxes: t.taxes,
+      subtotalCents: t.subtotalCents,
+      discountTotalCents: t.discountTotalCents,
+      taxTotalCents: t.taxTotalCents,
+      totalCents: t.totalCents,
+      tenders: [],
+    });
+    expect(verifySaleRecord(x)).toEqual([]);
+    return x;
+  }
+  /** The card sale and `n` even exchanges of its coat, each from the one before; the last is what the customer holds. */
+  function chain(start: number, n: number) {
+    const paid = coatSale(start);
+    const records = [paid];
+    for (let i = 1; i <= n; i++) records.push(evenExchange(start + i, records[i - 1]!, i === 1 ? 'a' : `x${start + i - 1}`));
+    const byId = new Map(records.map((r) => [r.id, r]));
+    return { paid, last: records[records.length - 1]!, byId, resolve: (id: string) => byId.get(id) ?? null };
+  }
+  const parts = (f: readonly FundingPart[]) => f.map((p) => [p.saleId, p.tender?.type ?? null, p.amountCents]);
+
+  it("QC's table: 1, 4, 5 and 6 even exchanges, and 20, all trace the coat to the card that paid for it", () => {
+    for (const [i, n] of [1, 4, 5, 6, 20].entries()) {
+      const { paid, last, resolve } = chain(1000 + i * 100, n);
+      expect(parts(fundingOf(last, resolve)), `${n} exchanges`).toEqual([[paid.id, 'card', 10000]]);
+      // Returned for cash: all of it is the card's share, none of it free for cash.
+      const shares = refundShares([{ funding: fundingOf(last, resolve), returnedBeforeCents: 0, returnedNowCents: 10000 }]);
+      expect(shares.map((sh) => [sh.key, sh.type, sh.amountCents]), `${n} exchanges`).toEqual([[`card:REF-Q169-${1000 + i * 100}`, 'card', 10000]]);
+    }
+  });
+
+  it('a broken chain: the link that is missing (and only it) is untraced, its own share apart from no-receipt value', () => {
+    const { byId, last } = chain(2000, 6);
+    // The third exchange isn't available (another register's receipt, offline): the coat can't be traced past it.
+    const third = ID(2003);
+    const f = fundingOf(last, (id) => (id === third ? null : (byId.get(id) ?? null)));
+    expect(parts(f)).toEqual([[third, null, 10000]]);
+    const shares = refundShares([{ funding: f, returnedBeforeCents: 0, returnedNowCents: 10000 }], 2500);
+    expect(shares.map((sh) => [sh.key, sh.type, sh.tender, sh.saleIds, sh.amountCents])).toEqual([
+      [UNTRACED_SHARE.key, 'untraced', null, [third], 10000],
+      // Items without a receipt (or an Erply receipt) keep the 'other' share and their own rules.
+      ['other', 'other', null, [], 2500],
+    ]);
+    // An item exchanged from one returned without a receipt: untraced too.
+    const noReceipt = quoteReturnLines(coatSale(2100), [{ originalLineId: 'a', quantity: 1 }], new Map(), newId);
+    const loose = evenExchange(2101, coatSale(2100), 'a', { ...noReceipt, lines: noReceipt.lines.map((l) => ({ ...l, originalSaleId: null, originalLineId: null })) });
+    expect(parts(fundingOf(loose, () => null))).toEqual([[loose.id, null, 10000]]);
+    expect(refundShares([{ funding: fundingOf(loose, () => null), returnedBeforeCents: 0, returnedNowCents: 10000 }]).map((sh) => sh.type)).toEqual(['untraced']);
+  });
+
+  it('a loop (exchanges that lead back round to a receipt in the chain) stops, untraced, without running forever', () => {
+    const { paid, byId } = chain(3000, 3);
+    // A damaged record: the card sale now reads as an exchange taking back the third exchange's coat.
+    const third = byId.get(ID(3003))!;
+    const looped = evenExchange(3000, third, 'x3003');
+    byId.set(paid.id, looped);
+    let calls = 0;
+    const f = fundingOf(third, (id) => {
+      calls++;
+      return byId.get(id) ?? null;
+    });
+    // Third -> second -> first -> the "sale" -> third again: the loop is the untraced part.
+    expect(parts(f)).toEqual([[third.id, null, 10000]]);
+    expect(calls).toBeLessThan(10);
+    expect(refundShares([{ funding: f, returnedBeforeCents: 0, returnedNowCents: 10000 }]).map((sh) => [sh.type, sh.amountCents])).toEqual([['untraced', 10000]]);
+  });
+
+  it('each receipt is worked out once, so a chain that branches and joins again stays quick', () => {
+    // Every exchange takes back two coats from the one before (both bought on it) and sells two: 16 levels
+    // of that is 65,536 paths, but 17 receipts, each looked up once.
+    const two = (n: number) => sale(n, [{ lineId: 'a', variantId: 'coat', quantity: 2, unitPriceCents: 10000, taxClassId: null }], [card(20000, 'REF-TWO')], []);
+    const records: SaleRecord[] = [two(4000)];
+    for (let i = 1; i <= 16; i++) {
+      const prev = records[i - 1]!;
+      const line = prev.lines.find((l) => !l.returned)!;
+      const back = quoteReturnLines(prev, [{ originalLineId: line.lineId, quantity: 2 }], new Map(), newId);
+      // Split into two returned lines of one coat each (two picks of the same line).
+      const half = quoteReturnLines(prev, [{ originalLineId: line.lineId, quantity: 1 }], new Map(), newId);
+      const other = quoteReturnLines(prev, [{ originalLineId: line.lineId, quantity: 1 }], new Map([[line.lineId, 1]]), newId);
+      expect(half.totalCents + other.totalCents).toBe(back.totalCents);
+      const sold = priceCart([{ lineId: `y${i}`, variantId: 'coat', quantity: 2, unitPriceCents: 10000, taxClassId: null }], []);
+      const t = combineTotals(sold, back);
+      records.push(
+        SaleRecordSchema.parse({
+          ...prev,
+          id: ID(4000 + i),
+          kind: t.kind,
+          receiptNumber: `R1-${String(4000 + i).padStart(6, '0')}`,
+          lines: [...sold.lines.map((l) => ({ ...l, sku: 'COAT', description: 'coat' })), ...half.lines, ...other.lines],
+          taxes: t.taxes,
+          subtotalCents: t.subtotalCents,
+          discountTotalCents: t.discountTotalCents,
+          taxTotalCents: t.taxTotalCents,
+          totalCents: t.totalCents,
+          tenders: [],
+        }),
+      );
+    }
+    const byId = new Map(records.map((r) => [r.id, r]));
+    let calls = 0;
+    const f = fundingOf(records[16]!, (id) => {
+      calls++;
+      return byId.get(id) ?? null;
+    });
+    expect(parts(f)).toEqual([[records[0]!.id, 'card', 20000]]);
+    expect(calls).toBe(16);
   });
 });

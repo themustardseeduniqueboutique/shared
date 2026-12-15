@@ -23,6 +23,8 @@ import {
   POINTS_NOT_FOR_ORDER_PAYMENTS,
   paysTowardOrder,
   pointsPaidTowardOrderCents,
+  WEB_FEE_VARIANT_PREFIX,
+  WEB_SHIPPING_VARIANT_ID,
 } from '../src/index.js';
 
 const on: LoyaltySettings = { ...DEFAULT_LOYALTY_SETTINGS, enabled: true };
@@ -188,6 +190,27 @@ describe('loyalty math', () => {
     expect(returnedNetByOriginal(refund).size).toBe(0);
     // A deposit sold together with an item earns on the item only.
     expect(soldNetCents(record({ lines: [line({ netCents: 2500 }), line({ variantId: ORDER_PAYMENT_VARIANT_ID, sku: 'DEPOSIT', netCents: 1100 })] }))).toBe(2500);
+  });
+
+  it("QC Q171: a website order earns on its items only, never on shipping or a fee, and its return takes back exactly that", () => {
+    const LOYALTY_ON = { ...DEFAULT_LOYALTY_SETTINGS, enabled: true, pointsPerDollar: 1 };
+    // QC's order: a $30.00 scarf with a 10% code ($27.00), $8.00 flat-rate shipping, and a $3.00 gift wrap fee.
+    const scarf = line({ lineId: 'scarf', variantId: 'v-scarf', sku: 'SCARF', grossCents: 3000, cartDiscountCents: 300, netCents: 2700, totalCents: 2700 });
+    const shipping = line({ lineId: 'ship', variantId: WEB_SHIPPING_VARIANT_ID, sku: 'SHIPPING', description: 'Flat rate', grossCents: 800, netCents: 800, totalCents: 800 });
+    const fee = line({ lineId: 'wrap', variantId: `${WEB_FEE_VARIANT_PREFIX}gift-wrap`, sku: 'FEE', description: 'Gift wrap', grossCents: 300, netCents: 300, totalCents: 300 });
+    const order = record({ lines: [scarf, shipping, fee], subtotalCents: 4100, discountTotalCents: 300, totalCents: 3800, tenders: [{ id: 't1', type: 'online', amountCents: 3800 }] });
+    expect(order.lines.map((l) => earnsPoints(l))).toEqual([true, false, false]);
+    expect(soldNetCents(order)).toBe(2700);
+    // The checkout said 27; the POS booked 35 before.
+    expect(pointsEarnedFor(loyaltyEligibleCents(order), LOYALTY_ON)).toBe(27);
+    // The whole order refunded (shipping and the fee too): only the scarf's net takes points back, all 27.
+    const back = record({ id: '7b3c5f3e-8d1b-4c39-9a4b-2f4f9c5a1b09', kind: 'return', originalSaleId: order.id, lines: [scarf, shipping, fee].map((l) => ({ ...l, lineId: `r-${l.lineId}`, originalLineId: l.lineId })), subtotalCents: 4100, discountTotalCents: 300, totalCents: 3800, tenders: [{ id: 't1', type: 'online', amountCents: -3800 }] });
+    const now = returnedNetByOriginal(back).get(order.id);
+    expect(now).toBe(2700);
+    expect(pointsToReverse({ earned: 27, originalSoldNetCents: soldNetCents(order), returnedBeforeCents: 0, returnedNowCents: now! })).toBe(27);
+    // Shipping refunded on its own takes nothing back.
+    const shipBack = record({ id: '7b3c5f3e-8d1b-4c39-9a4b-2f4f9c5a1b0a', kind: 'return', originalSaleId: order.id, lines: [{ ...shipping, lineId: 'r2', originalLineId: 'ship' }], totalCents: 800, tenders: [{ id: 't1', type: 'online', amountCents: -800 }] });
+    expect(returnedNetByOriginal(shipBack).size).toBe(0);
   });
 
   it("points can't pay toward a layaway or special order (deposit or payment); they can at pickup", () => {

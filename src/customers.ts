@@ -3,6 +3,7 @@ import { TaxExemptionSchema } from './tax-exempt.js';
 import { mulDivRound, type Cents } from './money.js';
 import type { SaleRecord } from './schemas.js';
 import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
+import { isWebChargeLine } from './points-discount.js';
 
 /**
  * Customers, loyalty points and store credit: the contract between the register (pos),
@@ -20,7 +21,7 @@ import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
  *  - Points earned: when a sale with a customerId syncs and loyalty is enabled,
  *    `pointsEarnedFor(loyaltyEligibleCents(sale))`: whole points per $1 of net spend
  *    (after discounts, before tax), not counting gift-card lines, layaway / special order
- *    deposits (`earnsPoints`) or what was paid with points.
+ *    deposits, the website's shipping and fee lines (`earnsPoints`) or what was paid with points.
  *  - Layaways and special orders earn once, at pickup, on the items. A deposit or payment line
  *    (ORDER_PAYMENT_VARIANT_ID) is money held for the customer, not a sale: it earns nothing, so a
  *    refunded or cancelled deposit takes nothing back, and a cancellation fee (the part of the
@@ -392,11 +393,14 @@ export function isReturnedLine(sale: Pick<SaleRecord, 'kind'>, line: SaleRecord[
 }
 
 /**
- * Can this line earn points (and its return take points back)? Not a gift card (money, not an item)
- * and not a layaway / special order deposit (held for the customer; the items earn at pickup).
+ * Can this line earn points (and its return take points back)? Items only: not a gift card (money,
+ * not an item), not a layaway / special order deposit (held for the customer; the items earn at
+ * pickup), and not the website's shipping or a fee line (QC Q171: charges, not items. The website's
+ * "You'll earn" line counts the items only, as the points discount does, so the POS keeps that
+ * promise, and a return takes back exactly what the items earned).
  */
 export function earnsPoints(line: Pick<SaleRecord['lines'][number], 'giftCardCode' | 'variantId'>): boolean {
-  return !line.giftCardCode && line.variantId !== ORDER_PAYMENT_VARIANT_ID;
+  return !line.giftCardCode && line.variantId !== ORDER_PAYMENT_VARIANT_ID && !isWebChargeLine(line);
 }
 
 /**
@@ -421,7 +425,7 @@ export function pointsPaidTowardOrderCents(sale: Pick<SaleRecord, 'lines' | 'ten
   return sale.tenders.filter((t) => t.type === 'points' && t.amountCents > 0).reduce((a, t) => a + t.amountCents, 0);
 }
 
-/** Net of the lines sold on this transaction that earn points (no gift cards, no deposits). */
+/** Net of the lines sold on this transaction that earn points (no gift cards, deposits, shipping or fees). */
 export function soldNetCents(sale: Pick<SaleRecord, 'kind' | 'lines'>): Cents {
   return sale.lines.filter((l) => !isReturnedLine(sale, l) && earnsPoints(l)).reduce((a, l) => a + l.netCents, 0);
 }

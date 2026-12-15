@@ -18,9 +18,11 @@ import { linePointsCents } from './points-discount.js';
  * 2. Where a refund goes (owner decision 2026-11-30): each part of a refund goes back to the
  *    payment it came from: card to the same card (by reference), points as points, store credit
  *    to store credit, gift card onto a gift card, cash as cash. `fundingOf` says what paid for a
- *    receipt's items (following exchanges back to the receipts they came from) and
- *    `refundShares` splits what comes back now across those payments, cumulatively, so several
- *    partial returns add up to exactly what each payment paid.
+ *    receipt's items (following exchanges back to the receipts they came from, to the first one)
+ *    and `refundShares` splits what comes back now across those payments, cumulatively, so several
+ *    partial returns add up to exactly what each payment paid. A part whose payment can't be
+ *    traced is its own share, 'untraced', which goes back as cash or into credit only with a
+ *    manager's approval, as a card's part does (QC Q169).
  */
 
 type Line = SaleRecord['lines'][number];
@@ -313,43 +315,82 @@ function lineTotals(lines: readonly SaleLine[]) {
 export interface FundingPart {
   /** The receipt the money was taken on. */
   saleId: string;
-  /** The payment (a positive tender), or null when it can't be traced (no receipt, or a receipt not available). */
+  /**
+   * The payment (a positive tender), or null when it can't be traced: an exchange took the item
+   * back without a receipt, or from a receipt that isn't available (an Erply receipt before the
+   * D102 merge, another register's receipt while this one is offline, one the loader stopped
+   * before: FUNDING_CHAIN_MAX), or the exchanges come back round to a receipt already in the chain.
+   */
   tender: SaleTender | null;
   amountCents: Cents;
 }
 
 /**
+ * QC Q169: the most receipts a loader (the API's loadFunding, the register's own chain while
+ * offline) loads to follow an exchange back. Not a depth: an item exchanged any number of times is
+ * followed to the receipt that took its money. It only stops a pathological chain (no real one comes
+ * close); what lies past it can't be traced, which asks a manager (refundShares' 'untraced' share).
+ */
+export const FUNDING_CHAIN_MAX = 500;
+
+/**
  * What paid for the items SOLD on `record` (their total with tax), by payment. A sale: its
  * payments. An exchange: what the customer paid on it, plus the value of the items it took back,
- * which was paid by THOSE items' original receipts (found with `resolve`, up to `depth` receipts
- * back). Parts that can't be traced have `tender: null`. The parts add up to the items' total.
+ * which was paid by THOSE items' original receipts (found with `resolve`), followed back to the
+ * receipt that took the money however many exchanges came between (QC Q169: it stopped after 4,
+ * so a card-paid item exchanged evenly 5 times read as untraced and went back in cash with no
+ * manager). Each receipt is worked out once; an exchange that leads back to a receipt already being
+ * worked out (a loop no register makes, but a damaged record could) stops there. Parts that can't
+ * be traced have `tender: null`. The parts add up to the items' total.
  */
-export function fundingOf(record: SaleRecord, resolve: (saleId: string) => SaleRecord | null | undefined, depth = 4): FundingPart[] {
-  if (record.kind === 'return') return [];
-  const value = sum(soldLines(record), (l) => l.totalCents);
-  if (value <= 0) return [];
-  // Cash rounding (PAY-11) counts with its cash tender: the cash part at its exact value.
-  const own = foldCashRounding(record.tenders)
-    .filter((t) => t.amountCents > 0)
-    .map((t) => ({ saleId: record.id, tender: t, amountCents: t.amountCents }));
-  const ownTotal = Math.min(value, sum(own, (p) => p.amountCents));
-  const parts: FundingPart[] = ownTotal === sum(own, (p) => p.amountCents) ? own : scale(own, ownTotal);
-  const carried = value - ownTotal;
-  if (carried > 0) {
-    // The rest was paid for with the value of the items this exchange took back.
-    const traced: FundingPart[] = [];
-    for (const l of returnedLines(record)) {
-      if (l.totalCents <= 0) continue;
-      const origId = originalSaleIdOf(record, l);
-      const orig = origId && depth > 0 ? resolve(origId) : null;
-      const origParts = orig ? fundingOf(orig, resolve, depth - 1) : [];
-      if (!origParts.length) traced.push({ saleId: origId ?? record.id, tender: null, amountCents: l.totalCents });
-      else traced.push(...scale(origParts, l.totalCents));
+export function fundingOf(
+  record: SaleRecord,
+  resolve: (saleId: string) => SaleRecord | null | undefined,
+  /** Ignored (the chain is followed to its first receipt); kept so a caller that still passes a depth builds. */
+  _depth?: number,
+): FundingPart[] {
+  const done = new Map<string, FundingPart[]>();
+  const open = new Set<string>();
+  const ofId = (id: string): FundingPart[] => {
+    // Already being worked out further up this chain: a loop, so it can't be traced.
+    if (open.has(id)) return [];
+    let parts = done.get(id);
+    if (!parts) {
+      const rec = resolve(id);
+      parts = rec ? of(rec) : [];
+      done.set(id, parts);
     }
-    if (sum(traced, (p) => p.amountCents) > 0) parts.push(...scale(traced, carried));
-    else parts.push({ saleId: record.id, tender: null, amountCents: carried });
-  }
-  return mergeParts(parts);
+    return parts;
+  };
+  const of = (rec: SaleRecord): FundingPart[] => {
+    if (rec.kind === 'return') return [];
+    const value = sum(soldLines(rec), (l) => l.totalCents);
+    if (value <= 0) return [];
+    // Cash rounding (PAY-11) counts with its cash tender: the cash part at its exact value.
+    const own = foldCashRounding(rec.tenders)
+      .filter((t) => t.amountCents > 0)
+      .map((t) => ({ saleId: rec.id, tender: t, amountCents: t.amountCents }));
+    const ownTotal = Math.min(value, sum(own, (p) => p.amountCents));
+    const parts: FundingPart[] = ownTotal === sum(own, (p) => p.amountCents) ? own : scale(own, ownTotal);
+    const carried = value - ownTotal;
+    if (carried > 0) {
+      // The rest was paid for with the value of the items this exchange took back.
+      open.add(rec.id);
+      const traced: FundingPart[] = [];
+      for (const l of returnedLines(rec)) {
+        if (l.totalCents <= 0) continue;
+        const origId = originalSaleIdOf(rec, l);
+        const origParts = origId ? ofId(origId) : [];
+        if (!origParts.length) traced.push({ saleId: origId ?? rec.id, tender: null, amountCents: l.totalCents });
+        else traced.push(...scale(origParts, l.totalCents));
+      }
+      open.delete(rec.id);
+      if (sum(traced, (p) => p.amountCents) > 0) parts.push(...scale(traced, carried));
+      else parts.push({ saleId: rec.id, tender: null, amountCents: carried });
+    }
+    return mergeParts(parts);
+  };
+  return of(record);
 }
 
 /** Spreads `total` over parts in proportion to their amounts (exact cents). */
@@ -374,7 +415,16 @@ function mergeParts(parts: readonly FundingPart[]): FundingPart[] {
   return [...out.values()];
 }
 
-export type ShareType = TenderType | 'other';
+/**
+ * A share's kind: a payment's type; 'other' for value with no receipt here to trace (items without a
+ * receipt, Erply receipts: their own rules); 'untraced' for a receipt's part whose payment can't be
+ * traced (QC Q169: like a card's part, it goes back as cash or into credit only with a manager's
+ * approval).
+ */
+export type ShareType = TenderType | 'other' | 'untraced';
+
+/** QC Q169: the share of a receipt's value whose payment can't be traced (refundShares). */
+export const UNTRACED_SHARE = { key: 'untraced', type: 'untraced' } as const satisfies { key: string; type: ShareType };
 
 export interface RefundShare {
   /** Payments that refund to the same place share a key (e.g. one card payment, one customer's points). */
@@ -431,21 +481,28 @@ export interface ReturnedFromReceipt {
 /**
  * Splits what comes back now across the payments that paid for it. Each receipt's payments get
  * their share cumulatively (after minus before), so several partial returns of one receipt add
- * up to exactly what each payment paid. Value that can't be traced (and no-receipt returns,
- * `noReceiptCents`) goes to the 'other' share. Shares add up to everything coming back.
+ * up to exactly what each payment paid. A receipt's value whose payment can't be traced (a part
+ * with no payment, or more back than the receipt's items were worth) goes to the 'untraced' share
+ * (QC Q169); no-receipt returns and Erply receipts (`noReceiptCents`, their own rules) to the
+ * 'other' share. Shares add up to everything coming back.
  */
 export function refundShares(receipts: readonly ReturnedFromReceipt[], noReceiptCents = 0): RefundShare[] {
   const groups = new Map<string, RefundShare>();
-  const add = (t: SaleTender | null, saleId: string | null, cents: number) => {
+  const add = (t: SaleTender | null, saleId: string | null, cents: number, share: { key: string; type: ShareType } = shareKeyFor(t, t ? saleId : null)) => {
     if (cents <= 0) return;
-    const { key, type } = shareKeyFor(t, t ? saleId : null);
+    const { key, type } = share;
     const g = groups.get(key) ?? { key, type, tender: t, saleIds: [], amountCents: 0, ...(type === 'gift_card' && t && saleId ? { originalTender: { saleId, tenderId: t.id } } : {}) };
     g.amountCents += cents;
     if (saleId && !g.saleIds.includes(saleId)) g.saleIds.push(saleId);
     groups.set(key, g);
   };
   for (const r of receipts) {
-    for (const x of refundPartsOf(r)) add(x.part?.tender ?? null, x.part ? x.part.saleId : (r.funding[0]?.saleId ?? null), x.cents);
+    for (const x of refundPartsOf(r)) {
+      const t = x.part?.tender ?? null;
+      const saleId = x.part ? x.part.saleId : (r.funding[0]?.saleId ?? null);
+      if (t) add(t, saleId, x.cents);
+      else add(null, saleId, x.cents, UNTRACED_SHARE);
+    }
   }
   add(null, null, noReceiptCents);
   return [...groups.values()];
