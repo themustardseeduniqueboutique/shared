@@ -7,6 +7,7 @@ import { GIFT_CARD_VARIANT_ID } from '../src/giftcards.js';
 import { ORDER_PAYMENT_VARIANT_ID } from '../src/orders.js';
 import {
   CASH_APPROVAL_CHECK_TEXT,
+  CASH_OWN_APPROVAL_TEXT,
   DAY_CLOSING_FLAG_TEXT,
   DAY_CLOSING_FLAGS,
   DAY_CLOSING_HEADING,
@@ -20,6 +21,7 @@ import {
   summarizeShift,
   verifyShiftEvent,
   verifyZReport,
+  type CashApprovalCheck,
   type ShiftEvent,
   type ShiftEventInput,
 } from '../src/cash.js';
@@ -190,7 +192,7 @@ describe('summarizeShift', () => {
   });
 
   it("words the day closing warnings in the glossary's terms: receipts, the server, drop to safe, register", () => {
-    for (const [flag, text] of Object.entries({ ...DAY_CLOSING_FLAG_TEXT, ...CASH_APPROVAL_CHECK_TEXT })) {
+    for (const [flag, text] of Object.entries({ ...DAY_CLOSING_FLAG_TEXT, ...CASH_APPROVAL_CHECK_TEXT, ...Object.fromEntries(Object.entries(CASH_OWN_APPROVAL_TEXT).map(([k, v]) => [`own_${k}`, v])) })) {
       expect(text, flag).not.toMatch(/transaction|cloud|\bsync|cash in\/out|\btills?\b/i);
       expect(text, flag).not.toMatch(/\bdrop\b(?! to safe)/i);
     }
@@ -257,5 +259,43 @@ describe('summarizeShift', () => {
     expect(text).toContain('Morgan)');
     expect(text).toMatch(/Opened\s+11\/30\/26 9:00 AM Casey/);
     for (const line of text.split('\n')) expect(line.length).toBeLessThanOrEqual(42);
+  });
+
+  it("marks a manager's own request approved on their phone on the printed day closing, as Day closings does (QC Q166)", () => {
+    // Morgan's own pay-out, approved on Morgan's own phone (S1-39), and Casey's drop that Morgan approved.
+    const own = ev({ ...base(20, '2026-11-30T19:00:00.000Z'), staffUserId: 'm1', type: 'movement', kind: 'out', amountCents: 2500, reason: 'Pay-out to a vendor', approvedBy: 'm1' });
+    const drop = events[3]!;
+    const z = summarizeShift({ type: 'z', shift, records: [s1], events: [events[0]!, own, drop], count: { closedAt: '2026-11-30T23:00:00.000Z', closedBy: 'm1', countedCents: 10000, leftInDrawerCents: 10000 } });
+    const names = { u1: 'Casey Cashier', m1: 'Morgan Manager' };
+    // The wrapped lines read as one text again (wrap breaks at spaces).
+    const read = (approvals?: Record<string, CashApprovalCheck | null>) => {
+      const text = receiptToText(shiftReportLines(z, { width: 42, names, ...(approvals && { approvals }) }), 42);
+      for (const line of text.split('\n')) expect(line.length).toBeLessThanOrEqual(42);
+      return text.split('\n').map((l) => l.trim()).join(' ');
+    };
+
+    // The back office's print knows how the server checked each approval: the screen's own words.
+    const printed = read({ [own.id]: 'server', [drop.id]: 'server' });
+    expect(printed).toContain('Pay-out to a vendor (Morgan Manager, approved their own request on their phone)');
+    expect(printed).not.toContain('Morgan Manager, ok Morgan Manager');
+    // Someone else's approval reads as before.
+    expect(printed).toContain('Large bills to the safe (Casey Cashier, ok Morgan Manager)');
+    expect(read({ [own.id]: 'server_short' })).toContain(`(Morgan Manager, ${CASH_OWN_APPROVAL_TEXT.server_short})`);
+    expect(read({ [own.id]: 'server_expired' })).toContain(`(Morgan Manager, ${CASH_OWN_APPROVAL_TEXT.server_expired})`);
+
+    // One place holds the words, for the screen and the print alike.
+    expect(CASH_OWN_APPROVAL_TEXT).toEqual({
+      server: 'approved their own request on their phone',
+      server_short: 'approved their own request on their phone for less than this',
+      server_expired: 'approved their own request on their phone over an hour before it arrived',
+    });
+
+    // A register's own slip doesn't know how the server checked it, and a PIN isn't a tap on the
+    // phone: still marked as the person's own, never as if a second person had looked.
+    for (const text of [read(), read({ [own.id]: 'till' }), read({ [own.id]: null })]) {
+      expect(text).toContain('Pay-out to a vendor (Morgan Manager, approved their own request)');
+      expect(text).not.toContain('Morgan Manager, ok Morgan Manager');
+      expect(text).toContain('Large bills to the safe (Casey Cashier, ok Morgan Manager)');
+    }
   });
 });

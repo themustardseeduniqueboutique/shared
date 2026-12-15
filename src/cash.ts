@@ -331,6 +331,18 @@ export const CASH_APPROVAL_CHECK_TEXT: Record<CashApprovalCheck, string> = {
   none: 'no approval',
 };
 
+/**
+ * QC Q166: a manager who approved, on their own phone, the request they made themselves at the
+ * register (their own cash out, S1-39). The back office's Day closings screen and the printed day
+ * closing name it in these words. A PIN at the register, or no approval, isn't a tap on the phone,
+ * so those have none here.
+ */
+export const CASH_OWN_APPROVAL_TEXT: Partial<Record<CashApprovalCheck, string>> = {
+  server: 'approved their own request on their phone',
+  server_short: 'approved their own request on their phone for less than this',
+  server_expired: 'approved their own request on their phone over an hour before it arrived',
+};
+
 export const DayClosingSchema = z.object({
   shiftId: z.uuid(),
   registerId: id,
@@ -624,6 +636,12 @@ export interface ShiftReportOptions {
   names?: Record<string, string>;
   timeZone?: string;
   reprint?: boolean;
+  /**
+   * How the server checked each cash in / out's approval, by its id. The back office's Day closings
+   * passes the day's; a register doesn't know them. QC Q166: a manager's own request approved on their
+   * phone then prints in the Day closings screen's words (CASH_OWN_APPROVAL_TEXT).
+   */
+  approvals?: Record<string, CashApprovalCheck | null | undefined>;
 }
 
 const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', card_other: CARD_OTHER_LABEL, gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online', check: 'Check', cash_rounding: 'Cash rounding' };
@@ -658,6 +676,15 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
   const row = (l: string, v: string, bold = false) => text(cols(l, v, w), bold ? { bold: true } : {});
   const rule = () => out.push({ kind: 'rule' });
   const c = r.cash;
+  // Who approved a cash in / out. QC Q166: when the person who asked also approved it, the slip says so,
+  // never "ok" and their own name as if a second person had looked. In the Day closings screen's words
+  // when the server's check is known (a tap on their own phone); a register's own slip doesn't know it.
+  const approvalNote = (m: CashMovement) => {
+    if (!m.approvedBy) return '';
+    if (m.approvedBy !== m.staffUserId) return `, ok ${name(m.approvedBy)}`;
+    const check = opts.approvals?.[m.id];
+    return `, ${(check && CASH_OWN_APPROVAL_TEXT[check]) || 'approved their own request'}`;
+  };
 
   if (opts.storeName) text(opts.storeName, { align: 'center', bold: true });
   text(r.type === 'z' ? DAY_CLOSING_HEADING : DAY_SO_FAR_HEADING, { align: 'center', bold: true });
@@ -738,7 +765,7 @@ export function shiftReportLines(r: ZReport, opts: ShiftReportOptions = {}): Rec
     for (const m of r.movements) {
       const sign = m.kind === 'in' ? 1 : -1;
       row(`  ${time(m.at)} ${CASH_MOVEMENT_LABELS[m.kind]}`, formatUsd(sign * m.amountCents));
-      for (const l of wrap(`${m.reason} (${name(m.staffUserId)}${m.approvedBy ? `, ok ${name(m.approvedBy)}` : ''})`, w - 4)) text(`    ${l}`);
+      for (const l of wrap(`${m.reason} (${name(m.staffUserId)}${approvalNote(m)})`, w - 4)) text(`    ${l}`);
     }
   }
   rule();
