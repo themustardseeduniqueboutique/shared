@@ -17,6 +17,7 @@ export * from './orders.js';
 export * from './registers.js';
 export * from './returns.js';
 export * from './catalog-import.js';
+export * from './barcode-forms.js';
 export * from './promotions.js';
 export * from './category-scope.js';
 export * from './receipt-documents.js';
