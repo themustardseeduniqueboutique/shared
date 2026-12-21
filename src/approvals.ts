@@ -76,8 +76,23 @@ export type ServerCheckedPaymentApproval = (typeof SERVER_CHECKED_PAYMENT_APPROV
  */
 export const SERVER_CHECKED_ORDER_APPROVALS = ['order_cancel'] as const;
 export type ServerCheckedOrderApproval = (typeof SERVER_CHECKED_ORDER_APPROVALS)[number];
+/**
+ * R-14 (owner D92, D96): a customer added at a register to a finished sale that had none (a sale rung up
+ * offline whose phone number or card matched nobody, or a customer who came back with their receipt).
+ * The sale's points then go to that customer. The same store day the cashier does it; for a sale from an
+ * earlier day a manager approves it on their phone: `saleId` is the sale's id and `amountCents` the
+ * sale's total (with tax). It needs the server, so there is no offline way.
+ */
+export const SERVER_CHECKED_CUSTOMER_APPROVALS = ['add_customer_later'] as const;
+export type ServerCheckedCustomerApproval = (typeof SERVER_CHECKED_CUSTOMER_APPROVALS)[number];
 /** Every approval the server checks (E-23: a manager approves it on their phone). */
-export const SERVER_CHECKED_ACTIONS = [...SERVER_CHECKED_APPROVALS, ...SERVER_CHECKED_CASH_APPROVALS, ...SERVER_CHECKED_PAYMENT_APPROVALS, ...SERVER_CHECKED_ORDER_APPROVALS] as const;
+export const SERVER_CHECKED_ACTIONS = [
+  ...SERVER_CHECKED_APPROVALS,
+  ...SERVER_CHECKED_CASH_APPROVALS,
+  ...SERVER_CHECKED_PAYMENT_APPROVALS,
+  ...SERVER_CHECKED_ORDER_APPROVALS,
+  ...SERVER_CHECKED_CUSTOMER_APPROVALS,
+] as const;
 export type ServerCheckedAction = (typeof SERVER_CHECKED_ACTIONS)[number];
 
 /** How long a proof counts for: the sale it is on must reach the server within this many minutes of the manager's approval (S1-33). */
@@ -107,7 +122,8 @@ export const ApprovalCheckRequestSchema = z.object({
    *  - `card_other_machine` (S1-34): the most the payment (or refund) on the other card machine can be;
    *  - `gift_card_unchecked_payment` (S1-34): the gift card value that a card, the other card machine
    *    or a check pays for on the sale (uncheckedGiftCardCents);
-   *  - `order_cancel` (S1-43): the order's deposit money going back (after any fee the store keeps).
+   *  - `order_cancel` (S1-43): the order's deposit money going back (after any fee the store keeps);
+   *  - `add_customer_later` (R-14): the sale's total (with tax).
    * It goes into the proof, and a sale (or movement) needing more isn't covered by it. Left out: $0.00.
    */
   amountCents: z.number().int().min(0).max(100_000_000).optional(),
@@ -162,6 +178,7 @@ export const APPROVAL_ACTION_TEXT: Record<ServerCheckedAction, string> = {
   card_other_machine: 'Card on the other card machine',
   gift_card_unchecked_payment: 'Gift cards paid by card or check',
   order_cancel: 'Give back a layaway or special order deposit',
+  add_customer_later: 'Add a customer to a sale from an earlier day',
 };
 
 /** One line of the sale, so the manager knows which sale it is. */

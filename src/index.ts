@@ -9,6 +9,7 @@ export * from './code128.js';
 export * from './receipt-html.js';
 export * from './cash.js';
 export * from './customers.js';
+export * from './customer-claim.js';
 export * from './inventory.js';
 export * from './exchange.js';
 export * from './receipt-image.js';

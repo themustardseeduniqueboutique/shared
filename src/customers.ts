@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TaxExemptionSchema } from './tax-exempt.js';
+import { LOYALTY_CARD_MAX, LOYALTY_CARD_PATTERN, normalizeLoyaltyCard } from './customer-claim.js';
 import { mulDivRound, type Cents } from './money.js';
 import type { SaleRecord } from './schemas.js';
 import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
@@ -43,7 +44,8 @@ const id = z.string().min(1).max(64);
 const isoDate = z.iso.datetime({ offset: true });
 const emailFormat = z.email();
 
-export const CUSTOMER_LIMITS = { name: 100, email: 254, phone: 40, notes: 2000, tag: 40, tags: 20 } as const;
+/** Most characters accepted per field (`loyaltyCard` as typed, with spaces or dashes; stored, it is at most LOYALTY_CARD_MAX). */
+export const CUSTOMER_LIMITS = { name: 100, email: 254, phone: 40, notes: 2000, tag: 40, tags: 20, loyaltyCard: 40 } as const;
 
 /** Trims text; empty text becomes null. */
 function blankToNull(v: string | null | undefined): string | null {
@@ -100,6 +102,18 @@ const phoneInput = z
     { message: 'Enter a valid phone number' },
   );
 
+/**
+ * R-14 (owner D92): the customer's loyalty card number, as printed or scanned (spaces and dashes are
+ * dropped, letters upper-cased: customer-claim.ts). Left out, it stays as it is (a register, the website
+ * and the import from before it don't send it); empty or null clears it.
+ */
+const loyaltyCardInput = z
+  .string()
+  .max(CUSTOMER_LIMITS.loyaltyCard)
+  .nullish()
+  .transform((v) => (v === undefined ? undefined : normalizeLoyaltyCard(v)))
+  .refine((v) => v == null || LOYALTY_CARD_PATTERN.test(v), { message: 'Enter the card number as printed: 4 to 32 letters or digits, with at least one digit' });
+
 const tagsInput = z
   .array(z.string().trim().min(1).max(CUSTOMER_LIMITS.tag))
   .max(CUSTOMER_LIMITS.tags)
@@ -129,6 +143,8 @@ export const CustomerInputSchema = z.object({
    * customer without it gets no texts.
    */
   marketingTexts: z.boolean().optional(),
+  /** R-14: the loyalty card (loyaltyCardInput: left out, it stays as it is). One card belongs to one customer. */
+  loyaltyCard: loyaltyCardInput,
 });
 /** What callers send (optional fields may be left out). */
 export type CustomerInput = z.input<typeof CustomerInputSchema>;
@@ -167,6 +183,11 @@ export const CustomerSchema = z.object({
    * readers and writers keep working; missing = not exempt.
    */
   taxExemption: TaxExemptionSchema.nullable().optional(),
+  /**
+   * R-14 (owner D92): the customer's loyalty card number (customer-claim.ts's form), which a register
+   * offline can name a sale's customer by. Optional so older readers keep working; missing = no card.
+   */
+  loyaltyCard: z.string().max(LOYALTY_CARD_MAX).nullable().optional(),
 });
 export type Customer = z.infer<typeof CustomerSchema>;
 

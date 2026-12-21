@@ -63,7 +63,8 @@ describe('server-checked approvals (S1-03)', () => {
 
   it('the check request takes only the approvals the server checks, a sale id and a 4 to 8 digit PIN', () => {
     expect(SERVER_CHECKED_APPROVALS).toEqual(['return_without_receipt', 'refund_tender_change']);
-    expect(SERVER_CHECKED_ACTIONS).toEqual(['return_without_receipt', 'refund_tender_change', 'cash_movement', 'close_day', 'card_other_machine', 'gift_card_unchecked_payment', 'order_cancel']);
+    // R-14: a customer added to a sale from an earlier day (customer-claim.test.ts).
+    expect(SERVER_CHECKED_ACTIONS).toEqual(['return_without_receipt', 'refund_tender_change', 'cash_movement', 'close_day', 'card_other_machine', 'gift_card_unchecked_payment', 'order_cancel', 'add_customer_later']);
     // S1-43: giving back a layaway's or special order's deposit (its subject is the order).
     expect(SERVER_CHECKED_ORDER_APPROVALS).toEqual(['order_cancel']);
     expect(APPROVAL_ACTION_TEXT.order_cancel).toBe('Give back a layaway or special order deposit');

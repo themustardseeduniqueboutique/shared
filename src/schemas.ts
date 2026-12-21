@@ -8,6 +8,7 @@ import { PromotionSchema } from './promotions.js';
 import { StoreDetailsSchema } from './store-details.js';
 import { SaleTaxExemptionSchema } from './tax-exempt.js';
 import { ShipToSchema } from './nexus.js';
+import { SaleCustomerClaimSchema } from './customer-claim.js';
 
 /**
  * API contract between the register (pos), the cloud API (api), and the back office.
@@ -428,6 +429,15 @@ export const SaleRecordSchema = z.object({
   taxExemption: SaleTaxExemptionSchema.nullable().optional(),
   /** Web orders: where the order was shipped, state and ZIP only (nexus.ts, the sales-by-state report). */
   shipTo: ShipToSchema.nullable().optional(),
+  /**
+   * R-14 (owner D92): a sale rung up while the register couldn't reach the server, with the customer's
+   * phone number or loyalty card instead of a customer (customerId null; customer-claim.ts). The server
+   * matches it when the sale arrives and keeps it out of the stored sale. Optional (no default), so code
+   * that builds records needs no change. A claim that can't be read is dropped (null) rather than
+   * refusing the sale: a sale the server can't read can't be booked or re-processed, so it would be
+   * stuck for good over a customer it could be given later.
+   */
+  customerClaim: SaleCustomerClaimSchema.nullable().optional().catch(null),
 });
 export type SaleRecord = z.infer<typeof SaleRecordSchema>;
 export type SaleApproval = SaleRecord['approvals'][number];
