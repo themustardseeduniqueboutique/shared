@@ -64,6 +64,22 @@ describe('default receipt', () => {
   });
 });
 
+describe('QC Q184: the practice card terminal', () => {
+  const card = (providerId: string, processorRef: string, amountCents: number) => ({ id: 'c1', type: 'card' as const, amountCents, providerId, processorRef, authCode: '100001', cardBrand: 'Visa', last4: '4242', accountId: null, originalProcessorRef: null });
+  it('says under its payment that no card was charged (or refunded); a real terminal says nothing more', () => {
+    const s = sale();
+    const practice = receiptToText(buildReceipt({ ...s, tenders: [card('mock', 'MOCK-1', s.totalCents)] }, store));
+    expect(practice).toMatch(/Visa \*\*\*\*4242 +\$\d+\.\d\d\n  Auth 100001\n  Practice card: nothing charged\n/);
+    const r = sale('return');
+    expect(receiptToText(buildReceipt({ ...r, tenders: [card('mock', 'MOCK-2', -r.totalCents)] }, store))).toContain('  Practice card: nothing refunded');
+    // Its reference alone marks it too (a record from before the provider was kept).
+    expect(receiptToText(buildReceipt({ ...s, tenders: [card('', 'mock-3', s.totalCents)] }, store))).toContain('Practice card: nothing charged');
+    const real = receiptToText(buildReceipt({ ...s, tenders: [card('tsys', '000123456789', s.totalCents)] }, store));
+    expect(real).toContain('Visa ****4242');
+    expect(real).not.toContain('Practice card');
+  });
+});
+
 describe('custom templates', () => {
   it('requires the "Total discounts" block', () => {
     expect(() => ReceiptTemplateSchema.parse({ blocks: [{ type: 'items' }] })).toThrow(/Total discounts/);

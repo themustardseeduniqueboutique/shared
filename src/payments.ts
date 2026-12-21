@@ -91,6 +91,18 @@ export interface PaymentTerminal {
   lookup(requestId: string, signal?: AbortSignal): Promise<TerminalResult | null>;
 }
 
+/** The register's practice card terminal (MockTerminal): provider "mock", references "MOCK-…". */
+export const PRACTICE_CARD_PROVIDER = 'mock';
+
+/**
+ * A card payment or refund made on the practice card terminal, which approves every amount and moves no
+ * money (R-1). The receipt says so under it (QC Q184), and the server refuses a store's sale with one
+ * unless the store allows them (staging and rehearsals only).
+ */
+export function isPracticeCard(t: { type: string; providerId?: string | null; processorRef?: string | null }): boolean {
+  return t.type === 'card' && (t.providerId === PRACTICE_CARD_PROVIDER || (t.processorRef ?? '').toUpperCase().startsWith('MOCK-'));
+}
+
 /** True when money definitely did not move, so it's safe to try again or pick another tender. */
 export function isSafeToRetry(result: TerminalResult): boolean {
   return result.outcome === 'declined' || result.outcome === 'cancelled' || result.outcome === 'error';

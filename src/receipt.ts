@@ -8,6 +8,7 @@ import { IMAGE_DATA_URL_PATTERN, MAX_IMAGE_DATA_URL_CHARS } from './receipt-imag
 import { isVoidRecord } from './voids.js';
 import { linePointsCents } from './points-discount.js';
 import { formatCouponCode, normalizeCouponCode } from './coupons.js';
+import { isPracticeCard } from './payments.js';
 
 /**
  * Customizable receipts.
@@ -621,6 +622,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
             t.type === 'card' || t.type === 'card_other' ? `${t.cardBrand ?? 'Card'}${t.last4 ? ` ****${t.last4}` : ''}` : t.type === 'gift_card' ? `Gift card${t.accountId ? ` ****${t.accountId.slice(-4)}` : ''}` : t.type === 'store_credit' ? 'Store credit' : t.type === 'points' ? 'Points' : t.type === 'deposit' ? 'Deposit applied' : t.type === 'online' ? 'Paid online' : t.type === 'check' ? `Check${t.reference ? ` #${t.reference}` : ''}` : t.type === 'cash' ? 'Cash' : tenderTypeLabel(t.type);
           text(twoCol(label, formatUsd(t.amountCents), width));
           if (block.showAuthCode && t.type === 'card' && t.authCode) text(`  Auth ${t.authCode}`);
+          // QC Q184: the practice card terminal charges nobody, and the receipt says so whatever the template.
+          if (isPracticeCard(t)) text(t.amountCents < 0 ? '  Practice card: nothing refunded' : '  Practice card: nothing charged');
           if (block.showBalanceLeft && t.balanceAfterCents != null && (t.type === 'gift_card' || t.type === 'store_credit')) {
             text(`  ${t.type === 'gift_card' ? 'Balance left' : 'Credit left'} ${formatUsd(t.balanceAfterCents)}`);
           }
