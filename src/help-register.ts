@@ -64,6 +64,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Tap your name.',
           'Type your PIN on the keypad (or the keyboard) and press Enter. Use your own name and PIN, never someone else\'s.',
           'The register signs you out after each sale (the change to give stays on screen until the next person signs in) and when nobody touches it for a few minutes.',
+          'For 2 minutes after your sale it asks "Carry on as …?" with your name picked: type your PIN to carry on, or anyone else taps their own name. It doesn\'t ask managers or admins, or when the register signed you out for idle minutes.',
           'A sale signed out halfway waits on the register: whoever signs in next carries on with it, and the log names you both.',
         ],
       },
@@ -136,11 +137,11 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Take payment',
         steps: [
           'Cash: type what the customer gave you in the Cash box (blank = the exact amount), then Cash (F2). The change to give shows big when the sale is done.',
-          'Card: tap Card (F4) and let the customer follow the card terminal.',
+          'Card: tap Card (F4). It charges the whole amount due: let the customer follow the card terminal.',
           "Card terminal not working: tap Card (other machine) and a manager says yes. Charge the card on the other card machine (or the terminal on its own); when it's approved there, check the amount, add the card's brand and last 4 digits if you can see them, and tap Charged.",
           'Gift card or store credit: tap that button under Cash and Card.',
           'Points: tap Points under Cash and Card and choose how much. They come off the price before tax, so the total drops; Remove takes them off again.',
-          'Paying two ways: take the first payment for part of the amount, then the rest the other way.',
+          'Paying two ways: take part one way, then the rest the other way. Part on a card: tap Split card… (Shift+F4) and type that part. Part in cash: type it in the Cash box, then Cash (F2).',
         ],
       },
       {
@@ -162,7 +163,7 @@ export const REGISTER_HELP: HelpTopic[] = [
     ],
     where: [
       'On a wide screen the sale is on the right (the customer, the lines, the total and the payments) and finding items is on the left (the scan box, the items that match, the quick keys and the tools).',
-      'Shortcut keys are on the buttons: F1 help, F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold, F10 gift card.',
+      'Shortcut keys are on the buttons: F1 help, F2 cash, F3 return items, F4 card, F6 customer, F7 price check, F8 discount, F9 hold, F10 gift card. Split card… is Shift+F4.',
       'More… has everything else: held sales, notes, Clear sale, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, Day so far and closing the day.',
       'The top bar says All sent when every sale has been sent, or "N refused: tell a manager" in red while the server has refused a sale. Selling works without internet: sales send by themselves when it is back. Tap Offline in the top bar to see what still works and what needs the server.',
     ],
