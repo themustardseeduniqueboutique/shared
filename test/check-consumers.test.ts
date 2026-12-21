@@ -1,6 +1,6 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -14,9 +14,16 @@ import { join, resolve } from 'node:path';
 const repo = resolve(__dirname, '..');
 const script = join(repo, 'scripts', 'check-consumers.mjs');
 
+/** The pretend consumers' folders, removed when the tests end (UN-84: each run left them behind). */
+const made: string[] = [];
+afterAll(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
 /** A pretend consumer: its own @boutique/shared copy, and a typecheck that takes `ms`. */
 function consumer(ms: number) {
   const dir = mkdtempSync(join(tmpdir(), 'qc-consumer-'));
+  made.push(dir);
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'pretend', scripts: { typecheck: `node -e "setTimeout(() => {}, ${ms})"` } }));
   const own = join(dir, 'node_modules', '@boutique', 'shared');
   mkdirSync(join(own, 'dist'), { recursive: true });

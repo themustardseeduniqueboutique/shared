@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkSharedInstall, pinnedSharedCommit, sharedCheckReport } from '../src/install-check.js';
@@ -14,7 +14,16 @@ const repo = resolve(__dirname, '..');
 const stampScript = join(repo, 'scripts', 'write-build-stamp.mjs');
 const A = 'a'.repeat(40);
 const B = '0123456789abcdef0123456789abcdef01234567';
-const tmp = (name: string) => mkdtempSync(join(tmpdir(), `shared-m05-${name}-`));
+/** Each made-up folder, removed when the tests end (UN-84: each run left them behind). */
+const made: string[] = [];
+const tmp = (name: string) => {
+  const dir = mkdtempSync(join(tmpdir(), `shared-m05-${name}-`));
+  made.push(dir);
+  return dir;
+};
+afterAll(() => {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 /** A pretend app folder pinned to `spec`, and a stamp file beside it. */
 function app(spec: string | null, stamp?: object | string) {
