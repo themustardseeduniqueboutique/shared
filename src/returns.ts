@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { allocate, mulDivRound, type Cents } from './money.js';
 import type { LineTax } from './pricing.js';
 import type { SaleLine, SaleRecord, SaleTender } from './schemas.js';
@@ -207,6 +208,96 @@ export function leastRefundForUnits(line: Line, breakdown: readonly LineTax[], q
   return { ...least, taxes, taxCents, totalCents: least.netCents + taxCents };
 }
 
+// ---------------------------------------------------------------- the last units (UN-107)
+
+/**
+ * UN-107: what earlier returns refunded for one sold line, each amount summed over their returned lines (the
+ * server's books, every register's records, plus this register's returns it hasn't sent). `taxes` is null when a
+ * return's split by tax rate isn't known (an older returned line whose breakdown doesn't add up to its tax).
+ */
+export interface LineRefunded {
+  /** Units returned. */
+  qty: number;
+  netCents: Cents;
+  /** Tax refunded, every rate. */
+  taxCents: Cents;
+  /** Tax refunded per rate, or null when it isn't known. */
+  taxes: LineTax[] | null;
+  lineDiscountCents: Cents;
+  cartDiscountCents: Cents;
+  pointsDiscountCents: Cents;
+}
+
+const refundedCents = z.int().min(0).refine(Number.isSafeInteger, 'must be a safe integer');
+/** The api's receipt lookup sends one per sold line that items came back from (`refunded`, UN-107). */
+export const LineRefundedSchema = z.object({
+  qty: z.int().min(0),
+  netCents: refundedCents,
+  taxCents: refundedCents,
+  taxes: z.array(z.object({ taxRateId: z.string().min(1).max(64), taxCents: refundedCents })).max(20).nullable(),
+  lineDiscountCents: refundedCents,
+  cartDiscountCents: refundedCents,
+  pointsDiscountCents: refundedCents,
+});
+
+/** Nothing refunded yet (no unit of the line back). */
+const NOTHING_REFUNDED: LineRefunded = { qty: 0, netCents: 0, taxCents: 0, taxes: [], lineDiscountCents: 0, cartDiscountCents: 0, pointsDiscountCents: 0 };
+
+/** A returned line's tax by rate, when its breakdown adds up to its tax (no tax at all: none by any rate). */
+function returnedLineRates(l: Line): LineTax[] | null {
+  if (!l.taxBreakdown.length) return l.taxCents === 0 ? [] : null;
+  return ownBreakdown(l);
+}
+
+/** `so` (what a sold line refunded so far, or nothing yet) with returned line `l` added. */
+export function addRefunded(so: LineRefunded | undefined, l: Line): LineRefunded {
+  const rates = returnedLineRates(l);
+  let taxes: LineTax[] | null = so ? so.taxes : [];
+  if (taxes && rates) {
+    const byRate = new Map(taxes.map((t) => [t.taxRateId, t.taxCents]));
+    for (const t of rates) byRate.set(t.taxRateId, (byRate.get(t.taxRateId) ?? 0) + t.taxCents);
+    taxes = [...byRate].map(([taxRateId, taxCents]) => ({ taxRateId, taxCents }));
+  } else taxes = null;
+  return {
+    qty: (so?.qty ?? 0) + l.quantity,
+    netCents: (so?.netCents ?? 0) + l.netCents,
+    taxCents: (so?.taxCents ?? 0) + l.taxCents,
+    taxes,
+    lineDiscountCents: (so?.lineDiscountCents ?? 0) + l.lineDiscountCents,
+    cartDiscountCents: (so?.cartDiscountCents ?? 0) + l.cartDiscountCents,
+    pointsDiscountCents: (so?.pointsDiscountCents ?? 0) + linePointsCents(l),
+  };
+}
+
+/**
+ * UN-107: what the last `qty` units of a sold line refund when the units before them refunded `before`: what is left
+ * of each amount, the net, each tax rate's tax and each discount (as `refundForUnits` counts the line's, so the
+ * net and discounts still make up the units' price). Each return's share by units is rounded, and a register that
+ * couldn't see the other registers' returns refunds the least share (QC Q213), so the shares alone can leave up to a
+ * cent per amount behind once every unit is back. This gives it back. Null when `before` doesn't fit the line: not
+ * every other unit, an amount over the line's, a tax rate the line doesn't have, its split by rate unknown on a line
+ * with more than one rate, or amounts that don't make up the units' price. The share by units is quoted then.
+ */
+export function refundLeftForUnits(line: Line, breakdown: readonly LineTax[], qty: number, before: LineRefunded): UnitsRefund | null {
+  if (!Number.isInteger(qty) || qty <= 0 || before.qty + qty !== line.quantity) return null;
+  let taxes: LineTax[];
+  if (!breakdown.length) taxes = [];
+  else if (before.taxes) {
+    if (before.taxes.some((t) => t.taxCents !== 0 && !breakdown.some((b) => b.taxRateId === t.taxRateId))) return null;
+    taxes = breakdown.map((b) => ({ taxRateId: b.taxRateId, taxCents: b.taxCents - (before.taxes!.find((t) => t.taxRateId === b.taxRateId)?.taxCents ?? 0) }));
+  } else if (breakdown.length === 1) taxes = [{ taxRateId: breakdown[0]!.taxRateId, taxCents: breakdown[0]!.taxCents - before.taxCents }];
+  else return null;
+  const netCents = line.netCents - before.netCents;
+  const taxCents = breakdown.length ? sum(taxes, (t) => t.taxCents) : line.taxCents - before.taxCents;
+  const all = discountsThrough(line)(line.quantity);
+  const lineDiscountCents = all.line - before.lineDiscountCents;
+  const cartDiscountCents = all.cart - before.cartDiscountCents;
+  const pointsDiscountCents = all.points - before.pointsDiscountCents;
+  if ([netCents, taxCents, lineDiscountCents, cartDiscountCents, pointsDiscountCents, ...taxes.map((t) => t.taxCents)].some((c) => c < 0)) return null;
+  if (netCents + lineDiscountCents + cartDiscountCents + pointsDiscountCents !== line.unitPriceCents * qty) return null;
+  return { netCents, taxCents, totalCents: netCents + taxCents, lineDiscountCents, cartDiscountCents, pointsDiscountCents, taxes };
+}
+
 /**
  * A sold line's discounts on its first `k` units, as running totals. `k` units' price less their
  * net (the same rounding as the net refunded) is what their discounts add up to. That is split in
@@ -261,6 +352,13 @@ export interface QuoteReturnOptions {
    * return takes every unit left), the quote is the exact share, as without this option.
    */
   othersUnknown?: boolean;
+  /**
+   * UN-107: what earlier returns refunded for each sold line, from the same returns as `already` (the server's
+   * `refunded`, plus this register's own it hasn't sent). The last units of a line then take what is left of each
+   * amount (`refundLeftForUnits`), so the line refunds exactly what was paid once every unit is back. A line missing
+   * here that already had units back, or whose count isn't `already`'s, is quoted by units, as without this.
+   */
+  refunded?: ReadonlyMap<string, LineRefunded>;
 }
 
 /**
@@ -273,6 +371,9 @@ export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPic
   const breakdown = lineTaxBreakdown(original);
   const rateInfo = new Map(original.taxes.map((t) => [t.taxRateId, t]));
   const used = new Map(already);
+  // What each line refunded before the pick in hand (UN-107): the given amounts, then this record's own picks. A line
+  // not given had nothing back; if `already` says it had, what came back isn't known, and the line is quoted by units.
+  const before = new Map(options.refunded ?? []);
   // Units of each line this record has still to return, the pick in hand included (the most others can have
   // returned before it is what that leaves; QC Q213).
   const toCome = new Map<string, number>();
@@ -289,11 +390,17 @@ export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPic
     }
     const rest = toCome.get(ol.lineId) ?? pick.quantity;
     toCome.set(ol.lineId, rest - pick.quantity);
-    const r = options.othersUnknown
-      ? leastRefundForUnits(ol, breakdown.get(ol.lineId) ?? [], pick.quantity, prev, Math.max(prev, ol.quantity - rest))
-      : refundForUnits(ol, breakdown.get(ol.lineId) ?? [], pick.quantity, prev);
+    // The line's last units by this register's count and by what came back (refundLeftForUnits checks its count too),
+    // so a count that disagrees with `already` is quoted by units.
+    const so = options.refunded ? (before.get(ol.lineId) ?? NOTHING_REFUNDED) : null;
+    const left = so && prev + pick.quantity === ol.quantity ? refundLeftForUnits(ol, breakdown.get(ol.lineId) ?? [], pick.quantity, so) : null;
+    const r =
+      left ??
+      (options.othersUnknown
+        ? leastRefundForUnits(ol, breakdown.get(ol.lineId) ?? [], pick.quantity, prev, Math.max(prev, ol.quantity - rest))
+        : refundForUnits(ol, breakdown.get(ol.lineId) ?? [], pick.quantity, prev));
     used.set(ol.lineId, prev + pick.quantity);
-    lines.push({
+    const line: SaleLine = {
       lineId: pick.lineId ?? newId(),
       variantId: ol.variantId,
       sku: ol.sku,
@@ -324,7 +431,9 @@ export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPic
       // Bought tax-free on a sales tax holiday: it refunds no tax (its breakdown is empty), and the
       // holiday report nets it out (tax-holiday.ts).
       ...(ol.taxHolidayId ? { taxHolidayId: ol.taxHolidayId } : {}),
-    });
+    };
+    lines.push(line);
+    if (so) before.set(ol.lineId, addRefunded(so, line));
   }
   if (!lines.length) throw new Error('Choose at least one item to return.');
   return { lines, taxes: taxLinesFor(lines, rateInfo), ...lineTotals(lines) };
