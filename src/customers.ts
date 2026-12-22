@@ -5,6 +5,7 @@ import { mulDivRound, type Cents } from './money.js';
 import type { SaleRecord } from './schemas.js';
 import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 import { isWebChargeLine } from './points-discount.js';
+import { putsItemsOnSale, type Promotion } from './promotions.js';
 
 /**
  * Customers, loyalty points and store credit: the contract between the register (pos),
@@ -22,7 +23,9 @@ import { isWebChargeLine } from './points-discount.js';
  *  - Points earned: when a sale with a customerId syncs and loyalty is enabled,
  *    `pointsEarnedFor(loyaltyEligibleCents(sale))`: whole points per $1 of net spend
  *    (after discounts, before tax), not counting gift-card lines, layaway / special order
- *    deposits, the website's shipping and fee lines (`earnsPoints`) or what was paid with points.
+ *    deposits, the website's shipping and fee lines, sale-priced items (the owner's D126:
+ *    `earnsPoints`, `salePricedForPoints`) or what was paid with points. A discount (the cashier's,
+ *    an order discount, a coupon, a deal, a price lowered at the register) still earns on the net.
  *  - Layaways and special orders earn once, at pickup, on the items. A deposit or payment line
  *    (ORDER_PAYMENT_VARIANT_ID) is money held for the customer, not a sale: it earns nothing, so a
  *    refunded or cancelled deposit takes nothing back, and a cancellation fee (the part of the
@@ -414,14 +417,54 @@ export function isReturnedLine(sale: Pick<SaleRecord, 'kind'>, line: SaleRecord[
 }
 
 /**
- * Can this line earn points (and its return take points back)? Items only: not a gift card (money,
- * not an item), not a layaway / special order deposit (held for the customer; the items earn at
- * pickup), and not the website's shipping or a fee line (QC Q171: charges, not items. The website's
- * "You'll earn" line counts the items only, as the points discount does, so the POS keeps that
- * promise, and a return takes back exactly what the items earned).
+ * Is this line an item for points (and can its return take points back)? Items only: not a gift card
+ * (money, not an item), not a layaway / special order deposit (held for the customer; the items earn
+ * at pickup), and not the website's shipping or a fee line (QC Q171: charges, not items. The
+ * website's "You'll earn" line counts the items only, as the points discount does, so the POS keeps
+ * that promise, and a return takes back exactly what the items earned). A returned line is counted by
+ * this, never by its own `salePriced` flag: what it takes back follows what its sale earned.
  */
-export function earnsPoints(line: Pick<SaleRecord['lines'][number], 'giftCardCode' | 'variantId'>): boolean {
+export function isPointsItem(line: Pick<SaleRecord['lines'][number], 'giftCardCode' | 'variantId'>): boolean {
   return !line.giftCardCode && line.variantId !== ORDER_PAYMENT_VARIANT_ID && !isWebChargeLine(line);
+}
+
+/**
+ * Can this sold line earn points? An item (`isPointsItem`) not sold at a sale price (UN-147, the
+ * owner's D126: `salePriced`, which `salePricedForPoints` decides from the promotions). A discount
+ * still earns on the net after it: the cashier's line or order discount, a coupon, a whole-sale deal,
+ * a promotion for tagged customers, a price lowered at the register.
+ */
+export function earnsPoints(line: Pick<SaleRecord['lines'][number], 'giftCardCode' | 'variantId' | 'salePriced'>): boolean {
+  return isPointsItem(line) && line.salePriced !== true;
+}
+
+/** What `salePricedForPoints` needs to know of a promotion (the caller's own record of it). */
+export type PromotionForPoints = Pick<Promotion, 'kind' | 'trigger' | 'customerTags'>;
+
+/**
+ * UN-147 (the owner's D126): `sale` with each sold line's `salePriced` decided by the promotion that
+ * applied to it (its `promotionId`; where a promotion and the cashier's discount competed, the one
+ * that applied: promotions.ts `putsItemsOnSale`), to work out the points it earns. `promotionOf(id)` is
+ * the caller's own record of a promotion: the server's (never a register's flag), or a register's own
+ * list for its receipt. A promotion it has no record of (undefined or null) is taken as a discount, so
+ * the line still earns: the server never deletes a promotion, so only a faulty or altered register
+ * names one it doesn't have (its promotion check lists that line for the owner), and such a line earns
+ * what a cashier's discount of the same size would. A line's own flag counts only with
+ * `keepOwnFlags` (the website's: it may mark an item WooCommerce sold at its own sale price). A
+ * returned line's flag is dropped: what a return takes back follows the lines its sale earned on.
+ */
+export function salePricedForPoints<T extends Pick<SaleRecord, 'kind' | 'lines'>>(
+  sale: T,
+  promotionOf: (id: string) => PromotionForPoints | null | undefined,
+  opts: { keepOwnFlags?: boolean } = {},
+): T {
+  const lines = sale.lines.map((l) => {
+    const { salePriced: own, ...line } = l;
+    if (isReturnedLine(sale, l)) return line;
+    const p = l.promotionId ? promotionOf(l.promotionId) : null;
+    return (opts.keepOwnFlags === true && own === true) || (!!p && putsItemsOnSale(p)) ? { ...line, salePriced: true } : line;
+  });
+  return { ...sale, lines: lines as T['lines'] };
 }
 
 /**
@@ -446,7 +489,7 @@ export function pointsPaidTowardOrderCents(sale: Pick<SaleRecord, 'lines' | 'ten
   return sale.tenders.filter((t) => t.type === 'points' && t.amountCents > 0).reduce((a, t) => a + t.amountCents, 0);
 }
 
-/** Net of the lines sold on this transaction that earn points (no gift cards, deposits, shipping or fees). */
+/** Net of the lines sold on this transaction that earn points (no gift cards, deposits, shipping, fees or sale-priced items). */
 export function soldNetCents(sale: Pick<SaleRecord, 'kind' | 'lines'>): Cents {
   return sale.lines.filter((l) => !isReturnedLine(sale, l) && earnsPoints(l)).reduce((a, l) => a + l.netCents, 0);
 }
@@ -458,13 +501,16 @@ export function loyaltyEligibleCents(sale: LoyaltySale): Cents {
 }
 
 /**
- * Net returned on this transaction, per original sale (gift cards and deposits excluded: they never
- * earned). `fallbackOriginalId` is the record's own originalSaleId (old-style returns).
+ * Net of the items returned on this transaction, per original sale (gift cards, deposits, shipping
+ * and fees excluded: they never earned; `isPointsItem`). A sale-priced item is counted here: which
+ * lines take points back is decided per original by the lines it earned on (the API's earned row),
+ * never by a returned line's own flag. `fallbackOriginalId` is the record's own originalSaleId
+ * (old-style returns).
  */
 export function returnedNetByOriginal(sale: LoyaltySale & Pick<SaleRecord, 'originalSaleId'>): Map<string, Cents> {
   const out = new Map<string, Cents>();
   for (const l of sale.lines) {
-    if (!isReturnedLine(sale, l) || !earnsPoints(l)) continue;
+    if (!isReturnedLine(sale, l) || !isPointsItem(l)) continue;
     const orig = l.originalSaleId ?? sale.originalSaleId;
     if (!orig) continue;
     out.set(orig, (out.get(orig) ?? 0) + l.netCents);

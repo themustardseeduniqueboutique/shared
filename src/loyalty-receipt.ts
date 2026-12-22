@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isReturnedLine, loyaltyEligibleCents, pointsEarnedFor, pointsForValue, pointsToReverse, type LoyaltySettings } from './customers.js';
+import { isReturnedLine, loyaltyEligibleCents, pointsEarnedFor, pointsForValue, pointsToReverse, salePricedForPoints, type LoyaltySettings, type PromotionForPoints } from './customers.js';
 import type { SaleRecord } from './schemas.js';
 
 /**
@@ -68,6 +68,12 @@ export interface ReceiptPointsInput {
   settings: LoyaltySettings;
   /** Items on this sale that earn no points (the register's catalog flags). */
   noPointsVariantIds: ReadonlySet<string>;
+  /**
+   * UN-147 (the owner's D126): the register's own record of each promotion by id, so an item sold at a
+   * sale price earns nothing here as on the server (`salePricedForPoints`; one it has no record of is a
+   * discount). Missing (an older caller): the lines' own `salePriced` flags count.
+   */
+  promotionOf?: (id: string) => PromotionForPoints | null | undefined;
   /** Each receipt this sale returns items from: its points (null = it earned none; missing = not known). */
   originals: ReadonlyMap<string, OriginalPoints | null | undefined>;
   /** This register's returns from the same receipts that the API hasn't booked yet (they sync first). */
@@ -104,7 +110,8 @@ export function receiptPoints(input: ReceiptPointsInput): ReceiptPoints | null {
   if (!sale.customerId) return null;
   mine.add(sale.customerId);
 
-  const forPoints = { ...sale, lines: sale.lines.filter((l) => !input.noPointsVariantIds.has(l.variantId)) };
+  const priced = input.promotionOf ? salePricedForPoints(sale, input.promotionOf) : sale;
+  const forPoints = { ...priced, lines: priced.lines.filter((l) => !input.noPointsVariantIds.has(l.variantId)) };
   const earned = pointsEarnedFor(loyaltyEligibleCents(forPoints), settings);
 
   let takenBack = 0;
