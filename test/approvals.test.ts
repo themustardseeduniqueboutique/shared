@@ -11,6 +11,7 @@ import {
   ApprovalCancelRequestSchema,
   ApprovalCheckRequestSchema,
   ApprovalCheckResponseSchema,
+  ApprovalCustomerFactsSchema,
   ApprovalListSchema,
   ApprovalOrderFactsSchema,
   ApprovalRequestCreateSchema,
@@ -198,6 +199,40 @@ describe('server-checked approvals (S1-03)', () => {
       expect(ApprovalRequestViewSchema.parse({ ...view, order: null }).order).toBeNull();
       expect(ApprovalOrderFactsSchema.safeParse({ ...order, givesBackAs: null }).success).toBe(true);
       expect(ApprovalOrderFactsSchema.safeParse({ ...order, type: 'sale' }).success).toBe(false);
+    });
+
+    it("S1-78: adding a customer to an earlier day's sale names the customer, and the manager sees them as the server has them", () => {
+      const add = { ...ask, action: 'add_customer_later', amountCents: 5208, customerId: 'cust-1' };
+      expect(ApprovalRequestCreateSchema.parse(add)).toEqual(add);
+      // A register from before S1-78 names none: shared still reads it (the server refuses it).
+      const { customerId: _none, ...older } = add;
+      expect(ApprovalRequestCreateSchema.parse(older)).toEqual(older);
+      for (const customerId of ['', 'x'.repeat(65), 42, null]) expect(ApprovalRequestCreateSchema.safeParse({ ...add, customerId }).success).toBe(false);
+      const view = {
+        id: REQ,
+        code: 'KX7Q',
+        status: 'waiting',
+        action: 'add_customer_later',
+        amountCents: 5208,
+        registerId: 'reg-1',
+        registerName: 'Front register',
+        staff: { id: 'cashier-1', name: 'Casey' },
+        why: null,
+        lines: [],
+        moreLines: 0,
+        saleTotalCents: 5208,
+        createdAt: '2026-12-08T15:00:00.000Z',
+        expiresAt: '2026-12-08T15:05:00.000Z',
+        answeredBy: null,
+        answeredAt: null,
+        usedAt: null,
+      };
+      const customer = { id: 'cust-1', name: 'Ann Customer' };
+      expect(ApprovalRequestViewSchema.parse({ ...view, customer })).toEqual({ ...view, customer });
+      // A request that names none is null (its tap can't be used); a server from before S1-78 leaves it out.
+      expect(ApprovalRequestViewSchema.parse({ ...view, customer: null }).customer).toBeNull();
+      expect(ApprovalRequestViewSchema.parse(view)).toEqual(view);
+      expect(ApprovalCustomerFactsSchema.safeParse({ id: 'cust-1' }).success).toBe(false);
     });
 
     it('S1-45: a refund another way than it was paid is one approval, named as such (cash for a card as well as store credit)', () => {

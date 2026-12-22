@@ -235,6 +235,12 @@ export const ApprovalRequestCreateSchema = z.object({
    * that gives the money back must go that way (the server refuses one that goes another).
    */
   givesBackAs: z.enum(DEPOSIT_GIVE_BACK_WAYS).optional(),
+  /**
+   * S1-78, `add_customer_later` only: the customer the sale gets (their id, as the register found them). The
+   * manager's card shows them, and the tap adds that customer only (the server refuses another). The server
+   * refuses a request for it without one (a register from before S1-78 sends none).
+   */
+  customerId: z.string().min(1).max(64).optional(),
 });
 export type ApprovalRequestCreate = z.infer<typeof ApprovalRequestCreateSchema>;
 
@@ -267,6 +273,14 @@ export const ApprovalRequestStateSchema = z.object({
 });
 export type ApprovalRequestState = z.infer<typeof ApprovalRequestStateSchema>;
 
+/** S1-78: the customer an `add_customer_later` request names, as the server has them (ApprovalRequestView `customer`). */
+export const ApprovalCustomerFactsSchema = z.object({
+  /** Their id now: one merged into another customer since the request is shown as the customer kept. */
+  id: z.string(),
+  name: z.string(),
+});
+export type ApprovalCustomerFacts = z.infer<typeof ApprovalCustomerFactsSchema>;
+
 /** A request as the back office's Approvals page shows it (GET /approvals). */
 export const ApprovalRequestViewSchema = z.object({
   id: z.string(),
@@ -294,6 +308,12 @@ export const ApprovalRequestViewSchema = z.object({
    * left out by a server from before it.
    */
   order: ApprovalOrderFactsSchema.nullable().optional(),
+  /**
+   * S1-78, `add_customer_later`: the customer the sale gets, as the server has them, so the manager sees who
+   * they approve. Null when the request names none (a register from before S1-78: its tap can't be used);
+   * left out by a server from before it.
+   */
+  customer: ApprovalCustomerFactsSchema.nullable().optional(),
 });
 export type ApprovalRequestView = z.infer<typeof ApprovalRequestViewSchema>;
 
