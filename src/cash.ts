@@ -345,7 +345,8 @@ export const CASH_OWN_APPROVAL_TEXT: Partial<Record<CashApprovalCheck, string>> 
 
 /**
  * Q257: a receipt of a closed day that reached the server after the day's close. A register sends a day's receipts
- * before its close, so it didn't count this one when it closed (a void is a return that takes a whole sale back).
+ * before its close, so one that came after it was most likely not counted when the day closed (one held back, such
+ * as a return waiting for its sale to be sent, was). A void is a return that takes a whole sale back.
  */
 export const DayClosingReceiptSchema = z.object({
   saleId: z.string(),
@@ -395,8 +396,8 @@ export const DayClosingSchema = z.object({
   /** Receipts (sales, returns, exchanges, voids) the server has for this day, and how many the register counted at closing. */
   transactions: z.object({ received: z.int().min(0), atRegister: z.int().min(0).nullable() }),
   /**
-   * Q257: this day's receipts that reached the server after its close, oldest first. With
-   * `more_receipts_than_counted` they are the receipts to check. Empty while the day is open, and for a close
+   * Q257: this day's receipts that reached the server after its close, in the order they arrived. With
+   * `more_receipts_than_counted` they are the receipts to check first. Empty while the day is open, and for a close
    * from before S1-39 (when it reached the server wasn't kept); left out by a server from before Q257.
    */
   receiptsAfterClose: z.array(DayClosingReceiptSchema).optional(),
