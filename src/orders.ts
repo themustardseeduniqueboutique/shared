@@ -207,6 +207,11 @@ export const OrderDetailSchema = OrderSchema.extend({
   items: z.array(OrderItemSchema),
   cartDiscount: DiscountSchema.nullable(),
   cancelReason: z.string().nullable(),
+  /**
+   * UN-160: why some of a cancelled layaway's money goes back (OrderCancelSchema `feeReason`); null when the store
+   * kept it all, and on every other order. Optional: an api from before UN-160 leaves it out.
+   */
+  feeReason: z.string().nullable().optional(),
   /** Where an order brought over at cutover came from, e.g. "Erply PREPAYMENT 1234". */
   reference: z.string().nullable(),
   /**

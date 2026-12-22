@@ -317,6 +317,18 @@ describe('orders (layaway / special orders)', () => {
     expect(old.settledInErplyAt).toBeUndefined();
     expect(old.erplyNumber).toBeUndefined();
   });
+
+  it('UN-160: an order says why some of a cancelled layaway goes back, and one from an older api, which leaves it out, still parses', () => {
+    const at = '2026-12-22T15:00:00.000Z';
+    const order = {
+      id: 'o1', number: 'L1001', type: 'layaway', status: 'cancelled', statusLabel: 'Cancelled', customerId: null, customerName: 'Pat Test', customerPhone: null, customerEmail: null, itemCount: 1,
+      totalCents: 10000, paidCents: 6000, appliedCents: 0, feeCents: 4000, balanceCents: 0, refundDueCents: 2000, dueDate: null, overdue: false, notes: null, createdAt: at, updatedAt: at, readyAt: null,
+      pickedUpAt: null, cancelledAt: at, pickupSaleId: null, items: [], cartDiscount: null, cancelReason: 'Changed her mind', reference: null, payments: [],
+    };
+    expect(OrderDetailSchema.parse({ ...order, feeReason: 'Wrong size sold' })).toMatchObject({ cancelReason: 'Changed her mind', feeReason: 'Wrong size sold' });
+    expect(OrderDetailSchema.parse({ ...order, feeReason: null }).feeReason).toBeNull();
+    expect(OrderDetailSchema.parse(order).feeReason).toBeUndefined();
+  });
 });
 
 describe('gift cards online: who may use a card (owner rule, as the website plugin does it)', () => {
