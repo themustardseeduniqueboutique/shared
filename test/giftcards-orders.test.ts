@@ -23,8 +23,10 @@ import {
 import {
   ORDER_ITEM_VARIANT_ID,
   ORDER_PAYMENT_VARIANT_ID,
+  OrderCancelSchema,
   OrderDetailSchema,
   availableDeposit,
+  cancelKeepsPaid,
   isOverdue,
   orderBalance,
   orderNeedsCustomerRecord,
@@ -235,6 +237,20 @@ describe('orders (layaway / special orders)', () => {
     expect(suggestedDeposit(10_799)).toBe(2_200); // 20% = 21.60 → rounded up to $22
     expect(suggestedDeposit(500)).toBe(100); // 20% of $5 = $1.00
     expect(suggestedDeposit(0)).toBe(0);
+    // Another share: the caller passes the store's own.
+    expect(suggestedDeposit(10_799, 25)).toBe(2_700); // 25% = 27.00 → $27
+    expect(suggestedDeposit(50, 25)).toBe(50); // never more than the total
+  });
+
+  it('UN-148: a cancelled layaway keeps everything paid by default; what goes back and why are their own fields', () => {
+    expect(cancelKeepsPaid('layaway')).toBe(true);
+    expect(cancelKeepsPaid('special_order')).toBe(false);
+    // As registers from before send it: read as it was, nothing added.
+    expect(OrderCancelSchema.parse({ feeCents: 500, reason: 'Changed mind' })).toEqual({ feeCents: 500, reason: 'Changed mind' });
+    expect(OrderCancelSchema.parse({ reason: 'Changed mind' })).toEqual({ feeCents: 0, reason: 'Changed mind' });
+    expect(OrderCancelSchema.parse({ feeCents: 4000, giveBackCents: 2000, reason: 'Changed mind', feeReason: ' Our mistake ' })).toEqual({ feeCents: 4000, giveBackCents: 2000, reason: 'Changed mind', feeReason: 'Our mistake' });
+    expect(OrderCancelSchema.safeParse({ giveBackCents: -1, reason: 'Changed mind' }).success).toBe(false);
+    expect(OrderCancelSchema.safeParse({ giveBackCents: 100, reason: 'Changed mind', feeReason: ' ' }).success).toBe(false);
   });
 
   it('overdue and labels', () => {

@@ -19,8 +19,10 @@ import type { SetAside } from './inventory.js';
  *    daily report lists it under deposits, not sales.
  *  - Pickup is a normal sale of the order's items (revenue and tax are recognized then) paid
  *    first with a `deposit` tender (accountId = order id) for the money already paid.
- *  - Cancelling keeps an optional fee; the rest of the deposit is refunded with a return
- *    transaction whose line is an ORDER_PAYMENT line (cash, gift card or store credit).
+ *  - Cancelling a layaway keeps everything paid as the store's fee, unless a manager gives some back
+ *    and says why (`cancelKeepsPaid`); cancelling a special order keeps an optional fee. What goes
+ *    back is refunded with a return transaction whose line is an ORDER_PAYMENT line (cash, gift card
+ *    or store credit).
  */
 
 const cents = z.int().refine(Number.isSafeInteger, 'must be a safe integer');
@@ -53,6 +55,16 @@ export const ORDER_TYPE_LABELS: Record<OrderType, string> = { layaway: 'Layaway'
  * order can still be for a name and phone alone.
  */
 export function orderNeedsCustomerRecord(type: OrderType): boolean {
+  return type === 'layaway';
+}
+
+/**
+ * UN-148 (owner D62, D128): cancelling a layaway, one past its date too, keeps everything paid as the
+ * store's fee. Giving some of it back is an exception a manager makes, with the reason
+ * (OrderCancelSchema `giveBackCents`, `feeReason`). Cancelling a special order keeps only the fee
+ * typed in, and the rest goes back, as before.
+ */
+export function cancelKeepsPaid(type: OrderType): boolean {
   return type === 'layaway';
 }
 
@@ -250,9 +262,17 @@ export const OrderSearchSchema = z.object({
 export type OrderSearch = z.infer<typeof OrderSearchSchema>;
 
 export const OrderCancelSchema = z.object({
-  /** Kept by the store; the rest of the deposit is refunded. */
+  /** Kept by the store; the rest of the deposit is refunded. Not used when `giveBackCents` is sent. */
   feeCents: nonNegCents.default(0),
   reason: z.string().trim().min(2).max(300),
+  /**
+   * UN-148: what goes back to the customer. The store keeps the rest of what was paid when the server
+   * cancels it, so a payment that arrives meanwhile is kept, never given back by itself; 0 keeps
+   * everything. A sender also sends `feeCents` as it saw it, for an api from before UN-148.
+   */
+  giveBackCents: nonNegCents.optional(),
+  /** UN-148: why a layaway's fee is less than everything paid (`cancelKeepsPaid`): the api refuses to give any back without it. */
+  feeReason: z.string().trim().min(2).max(300).optional(),
 });
 export type OrderCancel = z.infer<typeof OrderCancelSchema>;
 
