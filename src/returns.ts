@@ -214,6 +214,7 @@ export function leastRefundForUnits(line: Line, breakdown: readonly LineTax[], q
  * UN-107: what earlier returns refunded for one sold line, each amount summed over their returned lines (the
  * server's books, every register's records, plus this register's returns it hasn't sent). `taxes` is null when a
  * return's split by tax rate isn't known (an older returned line whose breakdown doesn't add up to its tax).
+ * `feeKept` is there when one of them kept a fee.
  */
 export interface LineRefunded {
   /** Units returned. */
@@ -226,6 +227,11 @@ export interface LineRefunded {
   lineDiscountCents: Cents;
   cartDiscountCents: Cents;
   pointsDiscountCents: Cents;
+  /**
+   * One of the returns kept a fee (a restocking fee: it refunded less than its units are worth at every count). The
+   * fee stays kept: the line's last units take their share by units, not what is left (the api refuses more).
+   */
+  feeKept?: true;
 }
 
 const refundedCents = z.int().min(0).refine(Number.isSafeInteger, 'must be a safe integer');
@@ -238,6 +244,7 @@ export const LineRefundedSchema = z.object({
   lineDiscountCents: refundedCents,
   cartDiscountCents: refundedCents,
   pointsDiscountCents: refundedCents,
+  feeKept: z.literal(true).optional(),
 });
 
 /** Nothing refunded yet (no unit of the line back). */
@@ -249,7 +256,7 @@ function returnedLineRates(l: Line): LineTax[] | null {
   return ownBreakdown(l);
 }
 
-/** `so` (what a sold line refunded so far, or nothing yet) with returned line `l` added. */
+/** `so` (what a sold line refunded so far, or nothing yet) with returned line `l` added. A fee kept stays marked. */
 export function addRefunded(so: LineRefunded | undefined, l: Line): LineRefunded {
   const rates = returnedLineRates(l);
   let taxes: LineTax[] | null = so ? so.taxes : [];
@@ -266,6 +273,7 @@ export function addRefunded(so: LineRefunded | undefined, l: Line): LineRefunded
     lineDiscountCents: (so?.lineDiscountCents ?? 0) + l.lineDiscountCents,
     cartDiscountCents: (so?.cartDiscountCents ?? 0) + l.cartDiscountCents,
     pointsDiscountCents: (so?.pointsDiscountCents ?? 0) + linePointsCents(l),
+    ...(so?.feeKept ? { feeKept: true as const } : {}),
   };
 }
 
@@ -276,9 +284,11 @@ export function addRefunded(so: LineRefunded | undefined, l: Line): LineRefunded
  * couldn't see the other registers' returns refunds the least share (QC Q213), so the shares alone can leave up to a
  * cent per amount behind once every unit is back. This gives it back. Null when `before` doesn't fit the line: not
  * every other unit, an amount over the line's, a tax rate the line doesn't have, its split by rate unknown on a line
- * with more than one rate, or amounts that don't make up the units' price. The share by units is quoted then.
+ * with more than one rate, or amounts that don't make up the units' price. Null too when an earlier return kept a
+ * fee on the line (`feeKept`): the fee stays kept. The share by units is quoted then.
  */
 export function refundLeftForUnits(line: Line, breakdown: readonly LineTax[], qty: number, before: LineRefunded): UnitsRefund | null {
+  if (before.feeKept) return null;
   if (!Number.isInteger(qty) || qty <= 0 || before.qty + qty !== line.quantity) return null;
   let taxes: LineTax[];
   if (!breakdown.length) taxes = [];

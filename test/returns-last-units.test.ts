@@ -68,8 +68,8 @@ const count = (s: Server) => s.refunded?.qty ?? 0;
 
 /**
  * The api's check of one returned line (api `src/returns.ts`): a refund over the share at the server's count is
- * refused, except that the last units may take what is left of the line's net and total; and the line's refunds
- * may never add up to more than it cost.
+ * refused, except that the last units may take what is left of the line's net and total (not after an earlier
+ * return kept a fee: `feeKept`); and the line's refunds may never add up to more than it cost.
  */
 function serverRefuses(original: SaleRecord, line: SaleRecord['lines'][number], server: Server): string | null {
   const ol = original.lines[0]!;
@@ -79,7 +79,7 @@ function serverRefuses(original: SaleRecord, line: SaleRecord['lines'][number], 
   const plain = refundForLine(ol, line.quantity, prev.qty);
   let maxNet = byRate.netCents;
   let maxTotal = Math.max(byRate.totalCents, plain.totalCents);
-  if (prev.qty + line.quantity === ol.quantity) {
+  if (prev.qty + line.quantity === ol.quantity && !server.refunded?.feeKept) {
     maxNet = Math.max(maxNet, ol.netCents - prev.netCents);
     maxTotal = Math.max(maxTotal, ol.totalCents - (prev.netCents + prev.taxCents));
   }
@@ -230,6 +230,40 @@ describe('UN-107: the last units of a line take what is left of each amount', ()
     expect(LineRefundedSchema.parse(one)).toEqual(one);
     expect(LineRefundedSchema.parse({ ...one, taxes: null }).taxes).toBeNull();
     expect(LineRefundedSchema.safeParse({ ...one, qty: -1 }).success).toBe(false);
+  });
+
+  it('a fee an earlier return kept stays kept: the last units are quoted by their share, and the mark is read and kept', () => {
+    // A website return kept $1.00 of a tee's refund (a restocking fee). The api marks the line (`feeKept`): the fee
+    // stays kept, and the line's last units take their share by units, not what is left.
+    const original = sale(2, 2347, { kind: 'amount', cents: 111 }, 'a', { kind: 'amount', cents: 500 });
+    const ol = original.lines[0]!;
+    const breakdown = lineTaxBreakdown(original).get('l1')!;
+    const first = quoteReturnLines(original, pick(1), new Map(), newId).lines[0]!;
+    const fee = { ...first, netCents: first.netCents - 100, cartDiscountCents: first.cartDiscountCents + 100, totalCents: first.totalCents - 100 };
+    const before = addRefunded(undefined, fee);
+    const marked: LineRefunded = { ...before, feeKept: true };
+    const strip = (q: ReturnQuote) => q.lines.map(({ lineId: _, ...l }) => l);
+    const byUnits = strip(quoteReturnLines(original, pick(1), new Map([['l1', 1]]), newId));
+    // Unmarked, what is left still fits the line (its order discount covers the fee): it would give the $1.00 back.
+    const left = refundLeftForUnits(ol, breakdown, 1, before)!;
+    expect(left.netCents).toBe(ol.netCents - fee.netCents);
+    expect(left.netCents - byUnits[0]!.netCents).toBe(100);
+    // Marked: the share by units.
+    expect(refundLeftForUnits(ol, breakdown, 1, marked)).toBeNull();
+    const quoted = quoteReturnLines(original, pick(1), new Map([['l1', 1]]), newId, { refunded: new Map([['l1', marked]]) });
+    expect(strip(quoted)).toEqual(byUnits);
+    // The server takes the share and refuses what is left: the fee stays kept.
+    const server: Server = { refunded: marked };
+    expect(serverRefuses(original, quoted.lines[0]!, server)).toBeNull();
+    const all = quoteReturnLines(original, pick(1), new Map([['l1', 1]]), newId, { refunded: new Map([['l1', before]]) });
+    expect(all.lines[0]!.netCents).toBe(left.netCents);
+    expect(serverRefuses(original, all.lines[0]!, server)).toMatch(/is more than/);
+    // The schema reads the mark (only `true` is sent) and an answer without it; adding a return keeps it.
+    expect(LineRefundedSchema.parse(marked)).toEqual(marked);
+    expect(LineRefundedSchema.parse(before)).not.toHaveProperty('feeKept');
+    expect(LineRefundedSchema.safeParse({ ...before, feeKept: false }).success).toBe(false);
+    expect(addRefunded(marked, quoted.lines[0]!).feeKept).toBe(true);
+    expect(addRefunded(before, quoted.lines[0]!)).not.toHaveProperty('feeKept');
   });
 
   it('every way the units of a line come back, offline and online: the last return takes what is left, and the server takes it', () => {
