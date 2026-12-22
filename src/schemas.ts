@@ -453,6 +453,13 @@ export const SyncSalesResponseSchema = z.object({
       id: z.uuid(),
       status: z.enum(['created', 'duplicate', 'rejected']),
       error: z.string().optional(),
+      /**
+       * UN-77: true when the server kept the sale's customer claim (R-14: a phone number or loyalty card named
+       * offline), whether it found the customer, put it on To review, or holds it with a refused sale. Optional: an
+       * api from before UN-77 leaves it out, and a register from before UN-77 never reads it (a register's copy of
+       * the number goes by the register's own rule).
+       */
+      customerClaimKept: z.boolean().optional(),
     }),
   ),
 });

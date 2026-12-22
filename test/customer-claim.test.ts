@@ -7,6 +7,7 @@ import {
   SERVER_CHECKED_ACTIONS,
   SaleCustomerClaimSchema,
   SaleRecordSchema,
+  SyncSalesResponseSchema,
   claimLabel,
   claimPhoneDigits,
   customerClaimsFor,
@@ -170,5 +171,21 @@ describe('adding a customer to an earlier sale is approved on a phone', () => {
       staffId: 'u1',
     });
     expect(ask.success).toBe(true);
+  });
+});
+
+describe("UN-77: the sync answer can say a sale's customer claim was kept", () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  it('reads true or false per sale, and an answer without it the same as before', () => {
+    const kept = SyncSalesResponseSchema.parse({ results: [{ id, status: 'created', customerClaimKept: true }, { id, status: 'rejected', error: 'x', customerClaimKept: false }] });
+    expect(kept.results.map((r) => r.customerClaimKept)).toEqual([true, false]);
+    // An api from before UN-77: nothing new, and the result reads exactly as it did.
+    const before = { results: [{ id, status: 'duplicate' }] };
+    expect(SyncSalesResponseSchema.parse(before)).toEqual(before);
+    expect('customerClaimKept' in SyncSalesResponseSchema.parse(before).results[0]!).toBe(false);
+  });
+
+  it('refuses anything but true or false', () => {
+    for (const bad of ['yes', 1, null]) expect(SyncSalesResponseSchema.safeParse({ results: [{ id, status: 'created', customerClaimKept: bad }] }).success).toBe(false);
   });
 });
