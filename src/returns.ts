@@ -182,6 +182,32 @@ export function refundForUnits(line: Line, breakdown: readonly LineTax[], qty: n
 }
 
 /**
+ * QC Q213: what returning `qty` units of a sold line refunds when the units returned before them are known only to
+ * be some number from `fromPrev` to `toPrev`. A register that can't ask the server counts only its own returns, and
+ * another register may have returned more. A share depends on that count (the first units round half up, the last
+ * take what is left), so each amount here is the least it can be for any count in the range: the net, and each tax
+ * rate's tax on its own. The discounts are those at the count that gives the least net, so the net and discounts
+ * still make up the units' price. The API refuses a refund only when it is over the share at its own count, which is
+ * one of these, so it never refuses this one. Several returns spread over registers this way never add up to more
+ * than was paid. With one count in the range (`fromPrev === toPrev`) this is exactly `refundForUnits`.
+ */
+export function leastRefundForUnits(line: Line, breakdown: readonly LineTax[], qty: number, fromPrev: number, toPrev: number): UnitsRefund {
+  if (!Number.isInteger(toPrev) || toPrev < fromPrev) throw new RangeError('the most units returned before must be a whole number, no fewer than the least');
+  const exact = refundForUnits(line, breakdown, qty, fromPrev);
+  let least = exact;
+  let taxes = exact.taxes;
+  let plainTax = exact.taxCents;
+  for (let prev = fromPrev + 1; prev <= toPrev; prev++) {
+    const r = refundForUnits(line, breakdown, qty, prev);
+    if (r.netCents < least.netCents) least = r;
+    taxes = taxes.map((t, i) => ({ taxRateId: t.taxRateId, taxCents: Math.min(t.taxCents, r.taxes[i]!.taxCents) }));
+    plainTax = Math.min(plainTax, r.taxCents);
+  }
+  const taxCents = breakdown.length ? sum(taxes, (t) => t.taxCents) : plainTax;
+  return { ...least, taxes, taxCents, totalCents: least.netCents + taxCents };
+}
+
+/**
  * A sold line's discounts on its first `k` units, as running totals. `k` units' price less their
  * net (the same rounding as the net refunded) is what their discounts add up to. That is split in
  * two, the points share first and the rest in proportion, then the rest between the line discount
@@ -226,16 +252,31 @@ export interface ReturnQuote {
   totalCents: Cents;
 }
 
+export interface QuoteReturnOptions {
+  /**
+   * QC Q213: `already` is only what this register knows came back (it can't reach the server, so it
+   * counts only its own returns). Another register may have returned more of a line, up to what this
+   * return leaves, so each line refunds the least its units can be worth for any of those counts
+   * (`leastRefundForUnits`). The server then never refuses it. When the counts leave only one (this
+   * return takes every unit left), the quote is the exact share, as without this option.
+   */
+  othersUnknown?: boolean;
+}
+
 /**
  * Quotes returned lines against an original receipt: each picked unit refunds its exact share
  * (net, discounts, and tax rate by rate). `already` = units of each original line returned
  * before (all registers when known). Throws a readable error when a pick can't be returned.
  */
-export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPick[], already: ReadonlyMap<string, number>, newId: () => string = () => globalThis.crypto.randomUUID()): ReturnQuote {
+export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPick[], already: ReadonlyMap<string, number>, newId: () => string = () => globalThis.crypto.randomUUID(), options: QuoteReturnOptions = {}): ReturnQuote {
   if (original.kind === 'return') throw new Error(`Receipt ${original.receiptNumber} is a return; it can't be returned again.`);
   const breakdown = lineTaxBreakdown(original);
   const rateInfo = new Map(original.taxes.map((t) => [t.taxRateId, t]));
   const used = new Map(already);
+  // Units of each line this record has still to return, the pick in hand included (the most others can have
+  // returned before it is what that leaves; QC Q213).
+  const toCome = new Map<string, number>();
+  for (const p of picks) if (p.quantity > 0) toCome.set(p.originalLineId, (toCome.get(p.originalLineId) ?? 0) + p.quantity);
   const lines: SaleLine[] = [];
   for (const pick of picks) {
     if (!pick.quantity || pick.quantity <= 0) continue;
@@ -246,7 +287,11 @@ export function quoteReturnLines(original: SaleRecord, picks: readonly ReturnPic
       const left = Math.max(0, ol.quantity - prev);
       throw new Error(left ? `Only ${left} of "${ol.description}" can still be returned from ${original.receiptNumber}.` : `"${ol.description}" from ${original.receiptNumber} was already returned.`);
     }
-    const r = refundForUnits(ol, breakdown.get(ol.lineId) ?? [], pick.quantity, prev);
+    const rest = toCome.get(ol.lineId) ?? pick.quantity;
+    toCome.set(ol.lineId, rest - pick.quantity);
+    const r = options.othersUnknown
+      ? leastRefundForUnits(ol, breakdown.get(ol.lineId) ?? [], pick.quantity, prev, Math.max(prev, ol.quantity - rest))
+      : refundForUnits(ol, breakdown.get(ol.lineId) ?? [], pick.quantity, prev);
     used.set(ol.lineId, prev + pick.quantity);
     lines.push({
       lineId: pick.lineId ?? newId(),
