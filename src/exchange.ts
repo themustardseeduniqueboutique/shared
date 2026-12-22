@@ -98,6 +98,8 @@ const sumOf = (lines: readonly LineAmounts[], f: (l: LineAmounts) => number) => 
  * Record totals for a transaction made of sold lines (priced with `priceCart`) and returned
  * lines (quoted from their original sales), following the rules at the top of this file.
  * Tax lines are netted per tax rate; the sold side's name and rate win when both have one.
+ * A rate either side was taxed at keeps its line even when the two sides cancel ($0 taxable,
+ * $0 tax): a later return of what an even exchange bought takes its rate's name from it.
  */
 export function combineTotals(
   sold: { lines: readonly LineAmounts[]; taxes: readonly TaxAmounts[] },
@@ -133,10 +135,18 @@ export function combineTotals(
   };
 }
 
-/** Adds up tax lines per rate (plus side minus minus side); drops rates that net to nothing. */
+/**
+ * Adds up tax lines per rate (plus side minus minus side). A rate that nets to nothing stays when
+ * a side was taxed at it: an exchange of a $17.89 tee for another keeps the rate's $0 line, so the
+ * record still says which rate, by what name, its lines were taxed at. Without it, a later return
+ * of the new tee was quoted under "Tax" at 0% (quoteReturnLines takes names from the record's
+ * tax lines). Only a line that was $0 on both sides already is dropped.
+ */
 function mergeTaxes(plus: readonly TaxAmounts[], minus: readonly TaxAmounts[]): TaxAmounts[] {
   const out = new Map<string, TaxAmounts>();
+  const taxedAt = new Set<string>();
   const add = (t: TaxAmounts, sign: 1 | -1) => {
+    if (t.taxableCents !== 0 || t.taxCents !== 0) taxedAt.add(t.taxRateId);
     const cur = out.get(t.taxRateId);
     if (cur) {
       cur.taxableCents += sign * t.taxableCents;
@@ -147,5 +157,5 @@ function mergeTaxes(plus: readonly TaxAmounts[], minus: readonly TaxAmounts[]): 
   };
   plus.forEach((t) => add(t, 1));
   minus.forEach((t) => add(t, -1));
-  return [...out.values()].filter((t) => t.taxCents !== 0 || t.taxableCents !== 0);
+  return [...out.values()].filter((t) => t.taxCents !== 0 || t.taxableCents !== 0 || taxedAt.has(t.taxRateId));
 }

@@ -4,6 +4,7 @@ import { SaleRecordSchema, type SaleRecord } from '../src/schemas.js';
 import { verifySaleRecord } from '../src/verify.js';
 import { buildReceipt, receiptToText } from '../src/receipt.js';
 import { combineTotals, lineSign, originalSaleIdOf, returnedLines, signedTotalCents, soldLines, transactionKind } from '../src/exchange.js';
+import { quoteReturnLines } from '../src/returns.js';
 
 const rates: TaxRate[] = [{ id: 'state', name: 'State', ratePpm: 45_000, taxClassIds: ['general'] }];
 const ORIGINAL_ID = '11111111-1111-4111-8111-111111111111';
@@ -92,6 +93,29 @@ describe('exchange records', () => {
     expect(verifySaleRecord(x)).toEqual([]);
     const text = receiptToText(buildReceipt(x, store));
     expect(text).toContain('No payment due');
+  });
+
+  it("an even swap keeps its rate's $0 tax line, so a later return of what it bought is taxed under the rate's name", () => {
+    const x = exchange(3200, () => []);
+    expect(x.taxes).toEqual([{ taxRateId: 'state', name: 'State', ratePpm: 45_000, taxableCents: 0, taxCents: 0 }]);
+    expect(verifySaleRecord(x)).toEqual([]);
+    // The receipt prints no tax line for it, as before: nothing was charged or refunded at the rate.
+    const text = receiptToText(buildReceipt(x, store));
+    expect(text).not.toContain('State');
+    expect(text).toContain('No payment due');
+    const back = quoteReturnLines(x, [{ originalLineId: 'n1', quantity: 1 }], new Map());
+    expect(back.taxes).toEqual([{ taxRateId: 'state', name: 'State', ratePpm: 45_000, taxableCents: 3200, taxCents: 144 }]);
+    // The record as combineTotals made it before (the line dropped): the return was quoted under "Tax" at 0%.
+    const before = quoteReturnLines({ ...x, taxes: [] }, [{ originalLineId: 'n1', quantity: 1 }], new Map());
+    expect(before.taxes).toEqual([{ taxRateId: 'state', name: 'Tax', ratePpm: 0, taxableCents: 3200, taxCents: 144 }]);
+  });
+
+  it('a rate neither side was taxed at gets no line; a sale keeps a 0% rate it was taxed at', () => {
+    const tee = { grossCents: 1000, lineDiscountCents: 0, cartDiscountCents: 0, netCents: 1000, taxCents: 0, totalCents: 1000 };
+    const zero = { taxRateId: 'zero', name: 'Zero rate', ratePpm: 0, taxableCents: 1000, taxCents: 0 };
+    const none = { taxRateId: 'none', name: 'None', ratePpm: 10_000, taxableCents: 0, taxCents: 0 };
+    expect(combineTotals({ lines: [tee], taxes: [zero, none] }, { lines: [tee], taxes: [zero] }).taxes).toEqual([{ ...zero, taxableCents: 0 }]);
+    expect(combineTotals({ lines: [tee], taxes: [zero, none] }, { lines: [], taxes: [] }).taxes).toEqual([zero]);
   });
 
   it('rejects tenders with the wrong sign or a wrong sum', () => {

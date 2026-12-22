@@ -594,7 +594,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
           const used = sale.kind !== 'return' && sale.pointsDiscount ? ` (${sale.pointsDiscount.points.toLocaleString('en-US')} pts)` : '';
           text(twoCol(`Points discount${used}`, money(-points), width));
         }
-        if (block.showTaxLines) for (const t of sale.taxes) text(twoCol(`${t.name} ${formatPpm(t.ratePpm)}`, money(t.taxCents), width));
+        // A rate an even exchange kept at $0 on both sides (combineTotals) isn't printed: nothing was charged or refunded at it.
+        if (block.showTaxLines) for (const t of sale.taxes) if (t.taxCents !== 0 || t.taxableCents !== 0) text(twoCol(`${t.name} ${formatPpm(t.ratePpm)}`, money(t.taxCents), width));
         // Always printed: the certificate is the store's record of why no tax was charged.
         if (sale.taxExemption) text(`Tax exempt: ${taxExemptionLabel(sale.taxExemption)}`);
         // Items that carried no tax because of a sales tax holiday (tax-holiday.ts).
