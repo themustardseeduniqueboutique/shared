@@ -20,7 +20,18 @@ import {
   maskGiftCardCode,
   normalizeGiftCardCode,
 } from '../src/giftcards.js';
-import { ORDER_ITEM_VARIANT_ID, ORDER_PAYMENT_VARIANT_ID, availableDeposit, isOverdue, orderBalance, orderNeedsCustomerRecord, orderStatusLabel, suggestedDeposit } from '../src/orders.js';
+import {
+  ORDER_ITEM_VARIANT_ID,
+  ORDER_PAYMENT_VARIANT_ID,
+  OrderDetailSchema,
+  availableDeposit,
+  isOverdue,
+  orderBalance,
+  orderNeedsCustomerRecord,
+  orderStatusLabel,
+  settledInErplyCents,
+  suggestedDeposit,
+} from '../src/orders.js';
 
 const CODE = '6006491234567890128';
 
@@ -232,6 +243,63 @@ describe('orders (layaway / special orders)', () => {
     expect(isOverdue({ status: 'open', dueDate: null }, '2026-11-30')).toBe(false);
     expect(orderStatusLabel('special_order', 'ready')).toBe('Arrived');
     expect(orderStatusLabel('layaway', 'ready')).toBe('Paid in full');
+  });
+
+  it('Q222: an order Erply settled after the import brought it over says so, and what Erply settled', () => {
+    expect(orderStatusLabel('layaway', 'picked_up')).toBe('Picked up');
+    expect(orderStatusLabel('layaway', 'picked_up', true)).toBe('Picked up in Erply');
+    expect(orderStatusLabel('special_order', 'cancelled')).toBe('Cancelled');
+    expect(orderStatusLabel('special_order', 'cancelled', true)).toBe('Cancelled in Erply');
+    // An open or ready order isn't settled anywhere: its words don't change.
+    expect(orderStatusLabel('layaway', 'open', true)).toBe('Open');
+    // Picked up in Erply: the rest of the total ($30.00 less $10.00 paid here). Cancelled there: the deposit.
+    const money = { totalCents: 3000, paidCents: 1000, appliedCents: 0, feeCents: 0 };
+    expect(settledInErplyCents({ ...money, status: 'picked_up' })).toBe(2000);
+    expect(settledInErplyCents({ ...money, status: 'cancelled' })).toBe(1000);
+    expect(settledInErplyCents({ ...money, paidCents: 3000, status: 'picked_up' })).toBe(0);
+    expect(settledInErplyCents({ ...money, paidCents: 500, feeCents: 200, status: 'cancelled' })).toBe(300);
+  });
+
+  it("Q222: the order carries the close and Erply's number, and an api from before Q222 still parses", () => {
+    const order = {
+      id: 'erply-import-9040',
+      number: 'L1001',
+      type: 'layaway',
+      status: 'picked_up',
+      statusLabel: 'Picked up in Erply',
+      customerId: null,
+      customerName: 'Ann Lee',
+      customerPhone: null,
+      customerEmail: null,
+      itemCount: 1,
+      totalCents: 3000,
+      paidCents: 1000,
+      appliedCents: 0,
+      feeCents: 0,
+      balanceCents: 0,
+      refundDueCents: 0,
+      dueDate: null,
+      overdue: false,
+      notes: null,
+      createdAt: '2026-12-21T15:00:00.000Z',
+      updatedAt: '2026-12-21T16:00:00.000Z',
+      readyAt: null,
+      pickedUpAt: '2026-12-16T15:00:00.000Z',
+      cancelledAt: null,
+      pickupSaleId: null,
+      items: [],
+      cartDiscount: null,
+      cancelReason: null,
+      reference: 'Erply PREPAYMENT L-9040',
+      payments: [],
+    };
+    expect(OrderDetailSchema.parse({ ...order, settledInErplyAt: '2026-12-21T16:00:00.000Z', erplyNumber: 'L-9040' })).toMatchObject({
+      settledInErplyAt: '2026-12-21T16:00:00.000Z',
+      erplyNumber: 'L-9040',
+    });
+    const old = OrderDetailSchema.parse(order);
+    expect(old.settledInErplyAt).toBeUndefined();
+    expect(old.erplyNumber).toBeUndefined();
   });
 });
 

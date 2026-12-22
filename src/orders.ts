@@ -56,12 +56,15 @@ export function orderNeedsCustomerRecord(type: OrderType): boolean {
   return type === 'layaway';
 }
 
-/** Words staff see for a status, by order type. */
-export function orderStatusLabel(type: OrderType, status: OrderStatus): string {
+/**
+ * Words staff see for a status, by order type. Q222: an order Erply picked up or cancelled after the open-order import
+ * brought it over (UN-59) says where that happened.
+ */
+export function orderStatusLabel(type: OrderType, status: OrderStatus, settledInErply = false): string {
   if (status === 'open') return type === 'layaway' ? 'Open' : 'Ordered';
   if (status === 'ready') return type === 'layaway' ? 'Paid in full' : 'Arrived';
-  if (status === 'picked_up') return 'Picked up';
-  return 'Cancelled';
+  if (status === 'picked_up') return settledInErply ? 'Picked up in Erply' : 'Picked up';
+  return settledInErply ? 'Cancelled in Erply' : 'Cancelled';
 }
 
 /**
@@ -178,6 +181,13 @@ export const OrderSchema = z.object({
   pickedUpAt: isoDate.nullable(),
   cancelledAt: isoDate.nullable(),
   pickupSaleId: z.string().nullable(),
+  /**
+   * Q222 (UN-59): when the POS learned that Erply picked up or cancelled this order, which the open-order import had
+   * brought over as open; its status and those times are Erply's. Settled in Erply: it owes nothing here either way,
+   * and nothing here can pay, refund or change it. Null on every other order. Optional: an api from before Q222
+   * leaves it out.
+   */
+  settledInErplyAt: isoDate.nullable().optional(),
 });
 export type Order = z.infer<typeof OrderSchema>;
 
@@ -187,6 +197,12 @@ export const OrderDetailSchema = OrderSchema.extend({
   cancelReason: z.string().nullable(),
   /** Where an order brought over at cutover came from, e.g. "Erply PREPAYMENT 1234". */
   reference: z.string().nullable(),
+  /**
+   * Q222: Erply's number for an order brought over from Erply, from its reference ("Erply ORDER O-1234" gives
+   * "O-1234"), by which staff find it there; its `createdAt` is then the day it was brought over. Null when the
+   * reference names no Erply document. Optional: an api from before Q222 leaves it out.
+   */
+  erplyNumber: z.string().nullable().optional(),
   payments: z.array(OrderPaymentSchema),
 });
 export type OrderDetail = z.infer<typeof OrderDetailSchema>;
@@ -265,6 +281,15 @@ export function availableDeposit(o: OrderMoney): number {
 /** What the customer still owes before (or at) pickup. Never negative. */
 export function orderBalance(o: OrderMoney): number {
   return Math.max(0, o.totalCents - o.paidCents);
+}
+
+/**
+ * Q222: what Erply settled on an order it picked up or cancelled after the open-order import brought it over
+ * (`settledInErplyAt`, UN-59): at its pickup, the rest of the total (the total less what was paid here); at its
+ * cancel, the deposit. Nothing is owed or given back here either way.
+ */
+export function settledInErplyCents(o: OrderMoney & { status: OrderStatus }): number {
+  return o.status === 'cancelled' ? availableDeposit(o) : orderBalance(o);
 }
 
 /**
