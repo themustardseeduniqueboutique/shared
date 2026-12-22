@@ -12,6 +12,8 @@ import {
   DAY_CLOSING_FLAGS,
   DAY_CLOSING_HEADING,
   DAY_SO_FAR_HEADING,
+  DayClosingReceiptSchema,
+  DayClosingSchema,
   DenominationCountsSchema,
   ZReportSchema,
   shiftLineCategory,
@@ -209,10 +211,56 @@ describe('summarizeShift', () => {
   it('has words for S1-39: more receipts than the register counted, a cash record after the close, someone switched off', () => {
     expect(DAY_CLOSING_FLAGS).toEqual(expect.arrayContaining(['more_receipts_than_counted', 'movement_after_close']));
     expect(DAY_CLOSING_FLAG_TEXT.more_receipts_than_counted).toMatch(/more receipts for this day than the register counted when it closed/);
-    expect(DAY_CLOSING_FLAG_TEXT.more_receipts_than_counted).toMatch(/gift card sold for cash/);
     expect(DAY_CLOSING_FLAG_TEXT.movement_after_close).toMatch(/^A cash in, cash out or drop to safe reached the server after this day closed\./);
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toMatch(/by a cashier, or by someone switched off,/);
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_close).toMatch(/^A cashier, or someone switched off, closed this day/);
+  });
+
+  it("Q257: \"numbers differ\" claims no count of receipts, and \"more receipts\" points at the ones the register didn't count, whatever they are", () => {
+    expect(DAY_CLOSING_FLAG_TEXT.numbers_differ).toBe("The register's expected cash differs from the server's. Compare the day closing the register printed with the one on Day closings.");
+    expect(DAY_CLOSING_FLAG_TEXT.more_receipts_than_counted).toMatch(/compare the receipts with the day closing the register printed, and check the ones it didn't count\.$/);
+    expect(DAY_CLOSING_FLAG_TEXT.more_receipts_than_counted).not.toMatch(/gift card/);
+    // The receipts that reached the server after the close, which Day closings names: any kind, a void too.
+    const late = { saleId: 's-2', receiptNumber: 'P1-000124', kind: 'void', totalCents: -500, receivedAt: '2026-12-22T22:10:00.000Z' };
+    expect(DayClosingReceiptSchema.parse(late)).toEqual(late);
+    for (const kind of ['sale', 'return', 'exchange']) expect(DayClosingReceiptSchema.safeParse({ ...late, kind }).success).toBe(true);
+    expect(DayClosingReceiptSchema.safeParse({ ...late, kind: 'gift_card' }).success).toBe(false);
+    const day = {
+      shiftId: '00000000-0000-4000-8000-000000000001',
+      registerId: 'reg-1',
+      registerName: 'Front register',
+      businessDate: '2026-12-22',
+      status: 'closed',
+      openedAt: '2026-12-22T15:00:00.000Z',
+      openedBy: { id: 'm1', name: 'Morgan' },
+      closedAt: '2026-12-22T22:00:00.000Z',
+      closedBy: { id: 'm1', name: 'Morgan' },
+      approvedBy: null,
+      openingFloatCents: 10000,
+      suggestedFloatCents: null,
+      expectedCents: 10000,
+      countedCents: 10500,
+      overShortCents: 500,
+      registerExpectedCents: 10500,
+      registerOverShortCents: 0,
+      leftInDrawerCents: 10000,
+      depositCents: 500,
+      cashInCents: 0,
+      cashOutCents: 0,
+      dropsCents: 0,
+      noSaleCount: 0,
+      voids: { count: 1, totalCents: 500 },
+      transactions: { received: 2, atRegister: 1 },
+      netSalesCents: 0,
+      closeNote: null,
+      managerNote: null,
+      managerNoteBy: null,
+      managerNoteAt: null,
+      flags: ['more_receipts_than_counted'],
+    };
+    expect(DayClosingSchema.parse({ ...day, receiptsAfterClose: [late] }).receiptsAfterClose).toEqual([late]);
+    // A server from before Q257 leaves it out.
+    expect(DayClosingSchema.parse(day).receiptsAfterClose).toBeUndefined();
   });
 
   it('accepts Z reports from registers that predate gift card and deposit lines', () => {

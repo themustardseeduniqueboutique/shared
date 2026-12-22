@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { formatUsd } from './money.js';
 import { CARD_OTHER_LABEL, TENDER_TYPES, type TenderType } from './tender.js';
-import type { SaleRecord } from './schemas.js';
+import { SALE_KINDS, type SaleRecord } from './schemas.js';
 import { isReturnedLine } from './customers.js';
 import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
 import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
@@ -343,6 +343,21 @@ export const CASH_OWN_APPROVAL_TEXT: Partial<Record<CashApprovalCheck, string>> 
   server_expired: 'approved their own request on their phone over an hour before it arrived',
 };
 
+/**
+ * Q257: a receipt of a closed day that reached the server after the day's close. A register sends a day's receipts
+ * before its close, so it didn't count this one when it closed (a void is a return that takes a whole sale back).
+ */
+export const DayClosingReceiptSchema = z.object({
+  saleId: z.string(),
+  receiptNumber: z.string(),
+  kind: z.enum([...SALE_KINDS, 'void']),
+  /** With tax; negative when money went back. */
+  totalCents: cents,
+  /** When it reached the server. */
+  receivedAt: isoDate,
+});
+export type DayClosingReceipt = z.infer<typeof DayClosingReceiptSchema>;
+
 export const DayClosingSchema = z.object({
   shiftId: z.uuid(),
   registerId: id,
@@ -379,6 +394,12 @@ export const DayClosingSchema = z.object({
   voids: z.object({ count: z.int().min(0), totalCents: nonNegCents }).default({ count: 0, totalCents: 0 }),
   /** Receipts (sales, returns, exchanges, voids) the server has for this day, and how many the register counted at closing. */
   transactions: z.object({ received: z.int().min(0), atRegister: z.int().min(0).nullable() }),
+  /**
+   * Q257: this day's receipts that reached the server after its close, oldest first. With
+   * `more_receipts_than_counted` they are the receipts to check. Empty while the day is open, and for a close
+   * from before S1-39 (when it reached the server wasn't kept); left out by a server from before Q257.
+   */
+  receiptsAfterClose: z.array(DayClosingReceiptSchema).optional(),
   netSalesCents: cents,
   closeNote: z.string().nullable(),
   managerNote: z.string().nullable(),
@@ -416,7 +437,7 @@ export type DayClosingDetail = z.infer<typeof DayClosingDetailSchema>;
 
 export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
   not_synced: "Some of this day's receipts haven't reached the server yet. Check the register is on and connected: the numbers update once it sends them.",
-  numbers_differ: "The register's expected cash differs from the server's for the same receipts. Compare the day closing the register printed with the one on Day closings.",
+  numbers_differ: "The register's expected cash differs from the server's. Compare the day closing the register printed with the one on Day closings.",
   opening_differs: 'The opening count was different from what the last close left in the drawer.',
   unapproved_movement:
     "A cash in, cash out or drop to safe by a cashier, or by someone switched off, or a manager's own cash out or drop to safe, has no manager's approval checked by the server (a PIN checked at the register only, or none). Ask the staff member and the manager named what it was for, and check its slip against the receipt or the safe.",
@@ -426,7 +447,7 @@ export const DAY_CLOSING_FLAG_TEXT: Record<DayClosingFlag, string> = {
   overlaps_another_day:
     'This register had another day open at the same time, or this day reached the server after a later one. A register has one day at a time, so one of them may not be real: compare the two days, and check every gift card sold for cash in them (To review names them).',
   more_receipts_than_counted:
-    'The server has more receipts for this day than the register counted when it closed. A register counts every receipt of its day, so one of them may not be from it: compare the receipts with the day closing the register printed, and check any gift card sold for cash.',
+    "The server has more receipts for this day than the register counted when it closed. A register counts every receipt of its day, so one it didn't count may not be from it: compare the receipts with the day closing the register printed, and check the ones it didn't count.",
   movement_after_close:
     'A cash in, cash out or drop to safe reached the server after this day closed. A register sends its cash records before the close, so this one may not be from it: ask the staff member named what it was for, and check the count against the bank deposit.',
   second_day_on_date:
