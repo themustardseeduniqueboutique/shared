@@ -44,6 +44,7 @@ import {
   orderStatusLabel,
   settledInErplyCents,
   suggestedDeposit,
+  OrderItemSchema,
 } from '../src/orders.js';
 
 const CODE = '6006491234567890128';
@@ -455,5 +456,15 @@ describe('cards the website issues wait for their order; refunds name the order'
     const saved = { code: '6006491234567890128', last4: '0128', balanceCents: 0, kind: 'digital', status: 'pending', expiresAt: null, saved: false, transferPending: false };
     expect(WebSavedGiftCardSchema.parse(saved).waitingForOrder).toBe(false);
     expect(WebSavedGiftCardSchema.parse({ ...saved, waitingForOrder: true }).waitingForOrder).toBe(true);
+  });
+});
+
+describe('order items keep the promotion that priced them', () => {
+  const item = { lineId: 'l1', variantId: 'v1', sku: 'S', description: 'Top', quantity: 1, unitPriceCents: 3000, taxClassId: null };
+
+  it('with its name and whether it was final sale; an item from before says nothing', () => {
+    const priced = { ...item, discount: { kind: 'amount', cents: 2000 }, promotionId: 'p1', discountLabel: 'Winter clearance', finalSale: true };
+    expect(OrderItemSchema.parse(priced)).toEqual({ ...priced, priceReason: null });
+    expect(OrderItemSchema.parse(item)).toEqual({ ...item, discount: null, priceReason: null });
   });
 });

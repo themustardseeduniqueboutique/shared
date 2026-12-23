@@ -125,6 +125,19 @@ export const OrderItemSchema = z.object({
   discount: DiscountSchema.nullable().default(null),
   /** Set when the price differs from the catalog (a manager approved it at the register). */
   priceReason: z.string().trim().max(200).nullable().default(null),
+  /**
+   * The promotion whose price the item has (its money off is in `discount`), and its name on the receipt, as a sale's line
+   * keeps them (schemas.ts SaleLine): an order takes the prices the sale showed when it was made, and its pickup sells at
+   * them whether or not the promotion still runs. Left out where no promotion set the price, and by older registers.
+   */
+  promotionId: id.nullable().optional(),
+  discountLabel: z.string().max(60).nullable().optional(),
+  /**
+   * Whether it was final sale at that price (marked so, or a clearance price), for the pickup's line to say (SaleLine
+   * `finalSale`). Left out where it doesn't apply or wasn't known, and by older registers: the pickup then goes by the
+   * product's mark.
+   */
+  finalSale: z.boolean().optional(),
 });
 export type OrderItem = z.infer<typeof OrderItemSchema>;
 
