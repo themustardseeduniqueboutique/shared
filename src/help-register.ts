@@ -597,7 +597,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'receipt',
         title: 'Receipt header and footer',
         steps: [
-          'Store name, address and footer printed on receipts from this register, and the layaway and special order policy printed on order slips.',
+          'Store name, address and footer printed on receipts from this register, and the layaway policy, printed on layaway slips only.',
           'When an admin fills in Store details in the back office, those name, address and phone are used instead.',
         ],
       },
