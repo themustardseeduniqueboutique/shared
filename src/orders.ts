@@ -141,6 +141,8 @@ export const OrderCreateSchema = z.object({
   dueDate: day.nullable().default(null),
   notes: z.string().max(1000).nullable().default(null),
   staffUserId: id,
+  /** RC-14: who approved the layaway's terms (LAYAWAY_TERMS_APPROVAL), when a manager had to. Older registers leave it out. */
+  termsApprovedBy: id.nullable().optional(),
 });
 export type OrderCreate = z.infer<typeof OrderCreateSchema>;
 
@@ -165,7 +167,9 @@ export type OrderPayment = z.infer<typeof OrderPaymentSchema>;
  * UN-156: one decision about a closed order's money, made on its own day (the cancel's day is never changed):
  *  - `late_kept`: a payment reached the server after the cancel, and the store keeps it (its fee goes up by it);
  *  - `late_given_back`: a payment reached the server after the order was closed, and it goes back to the customer;
- *  - `given_back` (UN-158): a manager gave back some of what a cancelled layaway kept (its fee goes down by it).
+ *  - `given_back` (UN-158): a manager gave back some of what a cancelled layaway kept (its fee goes down by it);
+ *  - `late_pickup` (UN-338): a pickup reached the server after the cancel, so the order was picked up after all (the
+ *    amount is the deposit it was paid with; the fee the cancel kept is let go).
  * A kind this package doesn't know (a newer api's) still reads: `orderFeeChangeWords` has words for it.
  */
 export const OrderFeeChangeSchema = z.object({
@@ -183,6 +187,7 @@ export function orderFeeChangeWords(c: Pick<OrderFeeChange, 'kind' | 'amountCent
   const amount = formatUsd(c.amountCents);
   if (c.kind === 'late_kept') return `${amount} came in after it was closed: the store keeps it`;
   if (c.kind === 'late_given_back') return `${amount} came in after it was closed: it goes back to the customer`;
+  if (c.kind === 'late_pickup') return `it was picked up, though it had been cancelled${c.amountCents > 0 ? `: ${amount} of the deposit went toward the sale` : ''}`;
   if (c.kind === 'given_back') return `${amount} of what the store kept goes back to the customer`;
   return `${amount} changed after it was closed`;
 }
@@ -332,14 +337,62 @@ export const LatePaymentDecisionSchema = z.object({
 export type LatePaymentDecision = z.infer<typeof LatePaymentDecisionSchema>;
 
 /**
+ * UN-338: a manager's yes, on Needs attention, to booking a pickup that reached the server after its order was
+ * cancelled. The items are gone and the customer paid, so there is nothing to choose, only to check. Both amounts are as
+ * the manager's screen showed them: the api refuses when either has changed, then and when it books the sale.
+ */
+export const LatePickupDecisionSchema = z.object({
+  orderId: id,
+  /** The order's deposit the sale is paid with. */
+  depositCents: nonNegCents,
+  /** How much of that had already gone back to the customer (or been used): what the store is out. */
+  shortCents: nonNegCents,
+});
+export type LatePickupDecision = z.infer<typeof LatePickupDecisionSchema>;
+
+/**
+ * RC-11: what is known of a late payment on a cancelled layaway besides its order: whether it was taken by the pay-by
+ * date and would have paid the layaway off in full then, and whether the store gives such a payment back first (the
+ * api's setting `giveBackInTimePayment`).
+ */
+export interface LatePaymentFacts {
+  paidOffInTime: boolean;
+  giveBackInTime: boolean;
+}
+
+/**
  * UN-156: what the store does with a payment that reached the server after its order was closed, unless a manager says
  * otherwise and why: a cancelled layaway's is kept, as everything else paid on it is (owner D128); a cancelled special
  * order's goes back, as its deposit does; a picked-up order's goes back, since the customer owes nothing more on it, and
  * `only`: there is no fee on a pickup to keep it as.
+ *
+ * RC-11: a layaway's last payment, made in time, goes back instead: the customer kept to the layaway's terms. Default,
+ * owner may change it (`giveBackInTime`). Without `facts` (nobody worked them out) it is as before.
  */
-export function latePaymentRule(o: { type: OrderType; status: OrderStatus }): { choice: LatePaymentChoice; only: boolean } {
+export function latePaymentRule(o: { type: OrderType; status: OrderStatus }, facts?: LatePaymentFacts): { choice: LatePaymentChoice; only: boolean } {
   if (o.status !== 'cancelled') return { choice: 'give_back', only: true };
+  if (facts?.paidOffInTime && facts.giveBackInTime) return { choice: 'give_back', only: false };
   return { choice: cancelKeepsPaid(o.type) ? 'keep' : 'give_back', only: false };
+}
+
+/** One payment toward a layaway: how much, and the store day it was taken (YYYY-MM-DD). */
+export interface TakenPayment {
+  cents: number;
+  day: string;
+}
+
+/**
+ * RC-11: would this payment have paid the layaway off? 'in_time': by its pay-by date, with every other payment taken by
+ * then (`others`: those booked, and those still waiting on Needs attention, so two last payments that arrive together
+ * are read alike). 'after_date': it would have, but later than that. Null: it wouldn't have, or the layaway has no
+ * pay-by date (one brought over from Erply), so nobody can say what in time was.
+ */
+export function wouldHavePaidOff(o: { type: OrderType; status: OrderStatus; totalCents: number; dueDate: string | null }, payment: TakenPayment, others: readonly TakenPayment[]): 'in_time' | 'after_date' | null {
+  if (!cancelKeepsPaid(o.type) || o.status !== 'cancelled' || !o.dueDate) return null;
+  const due = o.dueDate;
+  const sum = (ps: readonly TakenPayment[]) => ps.reduce((a, p) => a + p.cents, 0);
+  if (payment.day <= due && payment.cents + sum(others.filter((p) => p.day <= due)) >= o.totalCents) return 'in_time';
+  return payment.cents + sum(others) >= o.totalCents ? 'after_date' : null;
 }
 
 /**
@@ -410,6 +463,24 @@ export function suggestedDeposit(totalCents: number, percent = 20): number {
   const raw = Math.ceil((totalCents * percent) / 100);
   return Math.min(totalCents, Math.ceil(raw / 100) * 100);
 }
+
+/** The approval on a sale's record for a payment or pickup on a layaway past its pay-by date (RC-12). */
+export const OVERDUE_LAYAWAY_APPROVAL = 'overdue_layaway';
+/** The approval for a layaway made on other terms than the store's: a smaller first deposit, or a later pay-by date (RC-14). */
+export const LAYAWAY_TERMS_APPROVAL = 'layaway_terms';
+
+/** `days` days after a store day (YYYY-MM-DD). By the calendar, so a clock change in between never adds or drops one. */
+export function dayAfter(day: string, days: number): string {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** RC-14: does a layaway made on `madeOn` have longer to pay than the store gives (`days`)? */
+export const layawayDateTooLate = (o: { type: OrderType; dueDate: string | null; madeOn: string }, days: number): boolean => o.type === 'layaway' && o.dueDate !== null && o.dueDate > dayAfter(o.madeOn, days);
+
+/** RC-14: is a layaway's first deposit less than the store's share (`percent`) of its total? */
+export const layawayDepositTooSmall = (o: { type: OrderType; totalCents: number }, depositCents: number, percent: number): boolean => o.type === 'layaway' && depositCents * 100 < o.totalCents * percent;
 
 /** Is this a past-due open order (store-local date YYYY-MM-DD)? */
 export function isOverdue(o: { status: OrderStatus; dueDate: string | null }, today: string): boolean {

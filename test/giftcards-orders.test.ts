@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { priceCart } from '../src/pricing.js';
-import { SaleRecordSchema, type SaleRecord } from '../src/schemas.js';
+import { SaleRecordSchema, catalogSettings, type SaleRecord } from '../src/schemas.js';
 import { verifySaleRecord } from '../src/verify.js';
 import { buildReceipt, receiptToText } from '../src/receipt.js';
 import {
@@ -30,6 +30,11 @@ import {
   OrderGiveSomeBackSchema,
   canGiveSomeBack,
   latePaymentRule,
+  LatePickupDecisionSchema,
+  dayAfter,
+  layawayDateTooLate,
+  layawayDepositTooSmall,
+  wouldHavePaidOff,
   orderFeeChangeWords,
   availableDeposit,
   cancelKeepsPaid,
@@ -336,10 +341,51 @@ describe('orders (layaway / special orders)', () => {
     expect(OrderDetailSchema.parse(order).feeReason).toBeUndefined();
   });
 
+  it('RC-11: would a late payment have paid the layaway off, and in time?', () => {
+    const o = { type: 'layaway', status: 'cancelled', totalCents: 20000, dueDate: '2026-02-21' } as const;
+    const paid = (cents: number, day: string) => ({ cents, day });
+    const before = [paid(6000, '2026-01-02')];
+    expect(wouldHavePaidOff(o, paid(14000, '2026-02-21'), before)).toBe('in_time'); // the day itself counts
+    expect(wouldHavePaidOff(o, paid(14000, '2026-02-22'), before)).toBe('after_date');
+    expect(wouldHavePaidOff(o, paid(13999, '2026-02-21'), before)).toBeNull();
+    // Two that come in late together: each counts the other.
+    for (const [a, b] of [[8000, 6000], [6000, 8000]] as const) expect(wouldHavePaidOff(o, paid(a, '2026-02-20'), [...before, paid(b, '2026-02-21')])).toBe('in_time');
+    // One of the two was after the date: together they paid it off, but not in time.
+    expect(wouldHavePaidOff(o, paid(8000, '2026-02-20'), [...before, paid(6000, '2026-02-25')])).toBe('after_date');
+    // Nothing to say without a date (an Erply layaway), on a special order, or on an order that isn't cancelled.
+    expect(wouldHavePaidOff({ ...o, dueDate: null }, paid(14000, '2026-01-03'), before)).toBeNull();
+    expect(wouldHavePaidOff({ ...o, type: 'special_order' }, paid(14000, '2026-01-03'), before)).toBeNull();
+    expect(wouldHavePaidOff({ ...o, status: 'picked_up' }, paid(14000, '2026-01-03'), before)).toBeNull();
+  });
+
+  it("RC-14: a later pay-by date, or a smaller first deposit, than the store's terms (given by whoever asks)", () => {
+    expect(dayAfter('2027-01-20', 90)).toBe('2027-04-20'); // past the clock change in March: 90 days, not 91
+    const o = { type: 'layaway', madeOn: '2027-01-20' } as const;
+    expect(layawayDateTooLate({ ...o, dueDate: '2027-04-20' }, 90)).toBe(false);
+    expect(layawayDateTooLate({ ...o, dueDate: '2027-04-21' }, 90)).toBe(true);
+    expect(layawayDateTooLate({ ...o, dueDate: null }, 90)).toBe(false);
+    expect(layawayDateTooLate({ ...o, type: 'special_order', dueDate: '2028-01-01' }, 90)).toBe(false);
+    expect(layawayDepositTooSmall({ type: 'layaway', totalCents: 9999 }, 2500, 25)).toBe(false); // 25% is $24.9975
+    expect(layawayDepositTooSmall({ type: 'layaway', totalCents: 9999 }, 2499, 25)).toBe(true);
+    expect(layawayDepositTooSmall({ type: 'special_order', totalCents: 9999 }, 0, 25)).toBe(false);
+    expect(catalogSettings({ layawayTermsApproval: 0 })).toEqual({ layawayTermsApproval: 0 });
+  });
+
+  it('UN-338: a pickup that reached the server after the cancel: the decision, and how the order reads after', () => {
+    expect(LatePickupDecisionSchema.parse({ orderId: 'o1', depositCents: 6000, shortCents: 0 })).toEqual({ orderId: 'o1', depositCents: 6000, shortCents: 0 });
+    for (const bad of [{ orderId: 'o1', depositCents: 6000 }, { orderId: 'o1', depositCents: -1, shortCents: 0 }]) expect(LatePickupDecisionSchema.safeParse(bad).success).toBe(false);
+    expect(orderFeeChangeWords({ kind: 'late_pickup', amountCents: 6000 })).toBe('it was picked up, though it had been cancelled: $60.00 of the deposit went toward the sale');
+    expect(orderFeeChangeWords({ kind: 'late_pickup', amountCents: 0 })).toBe('it was picked up, though it had been cancelled');
+  });
+
   it('UN-156: a payment that reached the server after its order was closed: what the store does with it unless a manager says why not, and how the order reads after', () => {
     expect(latePaymentRule({ type: 'layaway', status: 'cancelled' })).toEqual({ choice: 'keep', only: false });
     expect(latePaymentRule({ type: 'special_order', status: 'cancelled' })).toEqual({ choice: 'give_back', only: false });
     for (const type of ['layaway', 'special_order'] as const) expect(latePaymentRule({ type, status: 'picked_up' })).toEqual({ choice: 'give_back', only: true });
+    // RC-11: a layaway's last payment made in time goes back first, unless the store's setting says not.
+    expect(latePaymentRule({ type: 'layaway', status: 'cancelled' }, { paidOffInTime: true, giveBackInTime: true })).toEqual({ choice: 'give_back', only: false });
+    for (const facts of [{ paidOffInTime: true, giveBackInTime: false }, { paidOffInTime: false, giveBackInTime: true }]) expect(latePaymentRule({ type: 'layaway', status: 'cancelled' }, facts)).toEqual({ choice: 'keep', only: false });
+    expect(latePaymentRule({ type: 'layaway', status: 'picked_up' }, { paidOffInTime: true, giveBackInTime: true })).toEqual({ choice: 'give_back', only: true });
     expect(LatePaymentDecisionSchema.parse({ orderId: 'o1', choice: 'give_back', amountCents: 2000, reason: ' Paid on time ' })).toEqual({ orderId: 'o1', choice: 'give_back', amountCents: 2000, reason: 'Paid on time' });
     // The amount the manager saw is part of the decision: without it (or with none) there is nothing to check the sale against.
     for (const bad of [{ orderId: 'o1', choice: 'split', amountCents: 2000 }, { orderId: 'o1', amountCents: 2000 }, { orderId: 'o1', choice: 'keep', amountCents: 2000, reason: ' ' }, { orderId: 'o1', choice: 'keep' }, { orderId: 'o1', choice: 'keep', amountCents: 0 }]) expect(LatePaymentDecisionSchema.safeParse(bad).success).toBe(false);
