@@ -67,24 +67,6 @@ export const PROMOTION_KIND_LABELS: Record<PromotionKind, string> = {
 export const SALE_PROMOTION_KINDS: readonly PromotionKind[] = ['buy_get', 'spend_get'];
 export const isSalePromotion = (p: Pick<Promotion, 'kind'>): boolean => p.kind === 'buy_get' || p.kind === 'spend_get';
 
-/**
- * UN-147 (the owner's D126): the kinds that set each item's own price (Sale prices, Percent off, Amount off each
- * item). Not SALE_PROMOTION_KINDS, which are the whole-sale deals.
- */
-export const ITEM_PRICE_KINDS: readonly PromotionKind[] = ['sale_price', 'percent_off', 'amount_off'];
-
-/**
- * UN-147 (the owner's D126, as the coordinator read it on Dec 22): does an item this promotion applied to sell at
- * a sale price, and so earn no loyalty points (customers.ts `earnsPoints`)? Only when the promotion runs on its own
- * (automatic), for every customer (no customer tags) and sets the item's own price (ITEM_PRICE_KINDS). Everything
- * else is a discount, and the item still earns on its price after it: Buy N get M and Spend $X get $Y (whole-sale
- * deals, shared like an order discount, QC Q49), a promotion only for tagged customers (Staff 20 %, VIP 10 %) and a
- * promotion the cashier adds (a coupon). Not `isSalePromotion`, which means a whole-sale deal.
- */
-export function putsItemsOnSale(p: Pick<Promotion, 'kind' | 'trigger' | 'customerTags'>): boolean {
-  return p.trigger === 'automatic' && !p.customerTags?.length && ITEM_PRICE_KINDS.includes(p.kind);
-}
-
 /** Large enough for the store's clearance list (4,846 products in Erply), small enough to sync. */
 export const MAX_PROMOTION_ITEMS = 20_000;
 

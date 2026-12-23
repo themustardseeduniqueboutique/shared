@@ -290,13 +290,6 @@ export const SaleLineSchema = z.object({
    * carry the share of the units coming back; those points go back to the customer.
    */
   pointsDiscountCents: nonNegCents.optional(),
-  /**
-   * UN-147 (the owner's D126): this sold item sold at a sale price, so it earns no loyalty points (customers.ts
-   * `earnsPoints`). For the website to set, later, on an item WooCommerce sold at its own sale price. The server
-   * decides a store register's lines from the promotion that applied to each (`promotionId`, promotions.ts
-   * `putsItemsOnSale`), never from this flag. Missing = not sale-priced (every record before D126).
-   */
-  salePriced: z.boolean().optional(),
 });
 export type SaleLine = z.infer<typeof SaleLineSchema>;
 
