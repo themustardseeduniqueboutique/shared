@@ -201,6 +201,8 @@ export const CatalogSettingsSchema = z.object({
   excludedReturns: z.int().min(0).max(1),
   /** 1 = a payment or pickup on a layaway past its pay-by date needs a manager (the default); 0 = it doesn't. */
   overdueLayawayApproval: z.int().min(0).max(1),
+  /** 1 = a layaway made with a smaller first deposit or a later pay-by date than the store's terms needs a manager (the default); 0 = it doesn't. */
+  layawayTermsApproval: z.int().min(0).max(1),
   /** PAY-11 (cash-rounding.ts): 0 = cash is exact (the default), 5 = cash rounds to the nearest 5¢. */
   cashRoundingCents: z.literal([0, 5]),
   /** 1 = the register records who sold each sale ("Sold by", SELL-21); 0 = off (the default). */
