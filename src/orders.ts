@@ -164,7 +164,8 @@ export type OrderPayment = z.infer<typeof OrderPaymentSchema>;
 /**
  * UN-156: one decision about a closed order's money, made on its own day (the cancel's day is never changed):
  *  - `late_kept`: a payment reached the server after the cancel, and the store keeps it (its fee goes up by it);
- *  - `late_given_back`: a payment reached the server after the order was closed, and it goes back to the customer.
+ *  - `late_given_back`: a payment reached the server after the order was closed, and it goes back to the customer;
+ *  - `given_back` (UN-158): a manager gave back some of what a cancelled layaway kept (its fee goes down by it).
  * A kind this package doesn't know (a newer api's) still reads: `orderFeeChangeWords` has words for it.
  */
 export const OrderFeeChangeSchema = z.object({
@@ -182,6 +183,7 @@ export function orderFeeChangeWords(c: Pick<OrderFeeChange, 'kind' | 'amountCent
   const amount = formatUsd(c.amountCents);
   if (c.kind === 'late_kept') return `${amount} came in after it was closed: the store keeps it`;
   if (c.kind === 'late_given_back') return `${amount} came in after it was closed: it goes back to the customer`;
+  if (c.kind === 'given_back') return `${amount} of what the store kept goes back to the customer`;
   return `${amount} changed after it was closed`;
 }
 
@@ -333,6 +335,29 @@ export type LatePaymentDecision = z.infer<typeof LatePaymentDecisionSchema>;
 export function latePaymentRule(o: { type: OrderType; status: OrderStatus }): { choice: LatePaymentChoice; only: boolean } {
   if (o.status !== 'cancelled') return { choice: 'give_back', only: true };
   return { choice: cancelKeepsPaid(o.type) ? 'keep' : 'give_back', only: false };
+}
+
+/**
+ * UN-158: giving back some of what a cancelled layaway kept (`canGiveSomeBack`), decided after the cancel. The store's
+ * fee goes down by `amountCents` on the day it is decided, and the money goes back at a register as any deposit does.
+ */
+export const OrderGiveSomeBackSchema = z.object({
+  /** Made by the sender for this one decision: sent again (a lost answer) it changes nothing more. */
+  requestId: z.uuid(),
+  amountCents: z.int().min(1).max(10_000_000),
+  /** What the store kept on it (`feeCents`) as the sender's screen showed it: the api refuses when it has changed since. */
+  keptCents: nonNegCents,
+  reason: z.string().trim().min(2).max(300),
+});
+export type OrderGiveSomeBack = z.infer<typeof OrderGiveSomeBackSchema>;
+
+/**
+ * UN-158: may a manager give some of what the store kept back on this order now? Only a cancelled layaway that kept
+ * something (owner D128: giving some back is a manager's exception), not one Erply settled, and not while an earlier
+ * give-back still waits at a register: that money goes back first, so each is approved, and reviewed, on its own.
+ */
+export function canGiveSomeBack(o: Pick<Order, 'type' | 'status' | 'feeCents' | 'refundDueCents' | 'settledInErplyAt'>): boolean {
+  return cancelKeepsPaid(o.type) && o.status === 'cancelled' && !o.settledInErplyAt && o.feeCents > 0 && o.refundDueCents === 0;
 }
 
 export const OrderUpdateSchema = z.object({

@@ -27,6 +27,8 @@ import {
   LatePaymentDecisionSchema,
   OrderDetailSchema,
   OrderFeeChangeSchema,
+  OrderGiveSomeBackSchema,
+  canGiveSomeBack,
   latePaymentRule,
   orderFeeChangeWords,
   availableDeposit,
@@ -342,9 +344,24 @@ describe('orders (layaway / special orders)', () => {
     for (const bad of [{ orderId: 'o1', choice: 'split' }, { orderId: 'o1' }, { orderId: 'o1', choice: 'keep', reason: ' ' }]) expect(LatePaymentDecisionSchema.safeParse(bad).success).toBe(false);
     expect(orderFeeChangeWords({ kind: 'late_kept', amountCents: 2000 })).toBe('$20.00 came in after it was closed: the store keeps it');
     expect(orderFeeChangeWords({ kind: 'late_given_back', amountCents: 2000 })).toBe('$20.00 came in after it was closed: it goes back to the customer');
+    expect(orderFeeChangeWords({ kind: 'given_back', amountCents: 2000 })).toBe('$20.00 of what the store kept goes back to the customer'); // UN-158
     // A kind from a newer api still parses and reads.
     const change = OrderFeeChangeSchema.parse({ at: '2026-12-22T15:00:00.000Z', kind: 'something_new', amountCents: 500, reason: null, by: null });
     expect(orderFeeChangeWords(change)).toBe('$5.00 changed after it was closed');
+  });
+});
+
+describe('UN-158: giving back some of what a cancelled layaway kept', () => {
+  it('only a cancelled layaway that kept something, not one Erply settled, and not while some still waits to go back', () => {
+    const kept = { type: 'layaway', status: 'cancelled', feeCents: 6000, refundDueCents: 0, settledInErplyAt: null } as const;
+    expect(canGiveSomeBack(kept)).toBe(true);
+    expect(canGiveSomeBack({ ...kept, settledInErplyAt: undefined })).toBe(true); // an older api leaves it out
+    for (const over of [{ type: 'special_order' }, { status: 'open' }, { status: 'picked_up' }, { feeCents: 0 }, { refundDueCents: 1 }, { settledInErplyAt: '2026-12-22T15:00:00.000Z' }] as const) expect(canGiveSomeBack({ ...kept, ...over }), JSON.stringify(over)).toBe(false);
+  });
+  it('says how much, of what, why, and which decision it is', () => {
+    const ask = { requestId: '7e0f3a52-5b1c-4c35-9d0e-1f3a2b4c5d6e', amountCents: 2000, keptCents: 6000, reason: ' Regular customer ' };
+    expect(OrderGiveSomeBackSchema.parse(ask)).toEqual({ ...ask, reason: 'Regular customer' });
+    for (const bad of [{ requestId: 'x' }, { amountCents: 0 }, { amountCents: 10.5 }, { keptCents: undefined }, { reason: ' ' }, { reason: undefined }]) expect(OrderGiveSomeBackSchema.safeParse({ ...ask, ...bad }).success, JSON.stringify(bad)).toBe(false);
   });
 });
 
