@@ -518,7 +518,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'different',
         title: 'What is different in training',
         steps: [
-          'Cards go to a practice terminal that charges nobody and approves every card. To practise a declined card: More…, then Practise a declined card.',
+          'Cards go to the practice card terminal, which charges nobody and approves every card. To practise a declined card: More…, then Practise a declined card. To practise a card payment not confirmed: More…, then Practise a card payment not confirmed.',
           'The cash drawer never opens.',
           'Customers, products, layaways, gift card moves, emailed receipts and register setup are turned off.',
           'Clock in / out still records your real hours.',
@@ -598,7 +598,10 @@ export const REGISTER_HELP: HelpTopic[] = [
       {
         id: 'terminal',
         title: 'Card terminal',
-        steps: ['Through the Register Helper on this computer takes real cards.', 'The test terminal never charges anyone: use it for practice only.'],
+        steps: [
+          'Through the Register Helper on this computer takes real cards.',
+          'Practice card terminal (cards are not charged) approves every card and charges nobody. Choose it on the test site only: at the real store, a sale paid on it goes to Needs attention. Training mode uses it on its own.',
+        ],
       },
       {
         id: 'receipt',
