@@ -284,14 +284,13 @@ const staffRef = z.object({ id, name: z.string() });
  *  - never_closed: a newer day was opened on the same register without closing this one;
  *  - overlaps_another_day (E-14): another day of the same register overlaps this one in time (both
  *    are flagged), or this day reached the server after a later day of its register. A register has one
- *    day at a time, so one of them may be made up (a copy of the register's key can open days).
+ *    day at a time, so one of them needs a look.
  *  - more_receipts_than_counted (E-14): the server has more receipts in this closed day than the
  *    register counted at closing (a register counts every receipt of its day, so one was not sent by it);
  *  - movement_after_close (E-14): a cash in, cash out or drop to safe reached the server after the
  *    day's close did (a register sends a day's cash records before its close).
  *  - second_day_on_date (E-14, owner D100): another day of the same register opened on the same
- *    store date (both are flagged). A register opens one day a date; a made-up day sent in order into a
- *    gap before or after the real one overlaps nothing, but shares its date.
+ *    store date (both are flagged). A register opens one day a date.
  *  - outside_opening_hours (E-14, owner D100): the day opened, closed, or has a receipt or cash
  *    record outside the store's opening hours (STORE_HOURS_MARGIN_MINUTES either side), or is on a date
  *    the store is closed (store-hours.ts). Only once the hours are set.

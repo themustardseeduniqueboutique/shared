@@ -9,7 +9,7 @@ import type { Role } from './roles.js';
  * offline. The rules for choosing a PIN live here so the API (which enforces them), the back office
  * and the registers (which check first, to say what is wrong before anything is sent) agree:
  *  - cashiers: 4 to 8 digits; managers and admins: 6 to 8 (D84), since their PIN approves refunds,
- *    discounts and voids, and a PIN hash a register keeps can be guessed offline;
+ *    discounts and voids;
  *  - never an obvious one (isTrivialPin);
  *  - PINs need not be unique: sign-in is a name plus a PIN, and nothing may ever say that a PIN is
  *    someone else's, since that would give it away.
