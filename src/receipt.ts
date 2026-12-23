@@ -561,7 +561,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
           for (const l of sale.kind === 'exchange' ? soldLines(sale) : sale.lines) {
             text(l.quantity > 1 ? `${l.quantity} x ${l.description}` : l.description);
             if (block.showSku) text(`  ${l.sku}`);
-            // Who gets the gift may bring it back: say here that it can't be returned.
+            // Who gets the gift may bring it back: say here that it can't be returned (default, owner may change).
             if (l.finalSale && !isReturnedLine(sale, l)) text('  Final sale');
           }
           break;

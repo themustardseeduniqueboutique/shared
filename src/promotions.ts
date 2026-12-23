@@ -145,8 +145,9 @@ const PromotionFields = z.object({
    */
   singleUseCodes: z.boolean().optional(),
   /**
-   * Sale prices only: a clearance price. What sells at it is final sale (no returns, no points) while the
-   * promotion runs; the products' own marks don't change, so they are ordinary items again when it ends.
+   * Sale prices only: a clearance price. The items it lists are final sale (no returns, no points) while the promotion
+   * runs, whatever sets their price in the end (return-policy.ts `clearanceToday`); the products' own marks don't change,
+   * so they are ordinary items again when it ends.
    * Optional: older clients leave it out.
    */
   finalSale: z.boolean().optional(),
@@ -290,8 +291,6 @@ export interface PromotionDecision {
    * none of them, whichever saves more than the cashier's discounts on those lines together.
    */
   saleWide?: boolean;
-  /** It is a clearance price: the line is final sale when it applies (return-policy.ts `sellsAsFinalSale`). */
-  finalSale?: boolean;
 }
 
 export interface AppliedPromotion {
@@ -300,8 +299,6 @@ export interface AppliedPromotion {
   /** The promotion's name, printed on the receipt as the line discount's label. */
   name: string;
   discountCents: number;
-  /** It is a clearance price: what sells at it is final sale. */
-  finalSale?: boolean;
 }
 
 interface PromotionIndex {
@@ -351,6 +348,12 @@ export function promotionDiscountFor(p: Promotion, line: Omit<PromotionLine, 'el
   if (p.kind === 'percent_off') return Math.min(percentOf(gross, p.percentBasisPoints ?? 0), gross);
   if (p.kind === 'amount_off') return Math.min((p.amountCents ?? 0) * line.quantity, gross);
   return 0;
+}
+
+/** Whether a "Sale prices" promotion lists this item and doesn't leave it out, at any price. Ignores dates and the trigger. */
+export function hasSalePrice(p: Promotion, item: Pick<PromotionLine, 'variantId' | 'productId'>): boolean {
+  const ix = indexOf(p);
+  return ix.prices.has(item.variantId) && !ix.excludeVariants.has(item.variantId) && !(item.productId && ix.excludeProducts.has(item.productId));
 }
 
 /** Whether a line is one of the items `p` lists (or everything), and not excluded. Ignores sale prices. */
@@ -506,7 +509,7 @@ export function decidePromotions(
     const manual = Math.max(0, line.manualDiscountCents ?? 0);
     const deal = dealWins.get(b.p.id);
     const wins = deal === undefined ? b.cents > manual : deal;
-    out.push({ lineId: line.lineId, promotionId: b.p.id, name: b.p.name, promotionCents: b.cents, manualCents: manual, applied: wins ? 'promotion' : 'manual', ...(deal === undefined ? {} : { saleWide: true }), ...(b.p.finalSale ? { finalSale: true } : {}) });
+    out.push({ lineId: line.lineId, promotionId: b.p.id, name: b.p.name, promotionCents: b.cents, manualCents: manual, applied: wins ? 'promotion' : 'manual', ...(deal === undefined ? {} : { saleWide: true }) });
   }
   return out;
 }
@@ -519,7 +522,7 @@ export function applyPromotions(
 ): AppliedPromotion[] {
   return decidePromotions(lines, promotions, opts)
     .filter((d) => d.applied === 'promotion')
-    .map((d) => ({ lineId: d.lineId, promotionId: d.promotionId, name: d.name, discountCents: d.promotionCents, ...(d.finalSale ? { finalSale: true } : {}) }));
+    .map((d) => ({ lineId: d.lineId, promotionId: d.promotionId, name: d.name, discountCents: d.promotionCents }));
 }
 
 /**

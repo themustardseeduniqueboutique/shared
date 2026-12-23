@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CatalogSettingsSchema, PromotionInputSchema, SaleLineSchema, catalogSettings, excludedReturnReasons, soldAsFinalSale, sellsAsFinalSale, earnsAsSold, applyPromotions, decidePromotions, PromotionSchema, PRODUCT_CLEARANCE_CHECKS, parseProductQuery, productQueryParams } from '../src/index.js';
+import { CatalogSettingsSchema, PromotionInputSchema, SaleLineSchema, catalogSettings, excludedReturnReasons, soldAsFinalSale, sellsAsFinalSale, earnsAsSold, applyPromotions, clearanceToday, PromotionSchema, PRODUCT_CLEARANCE_CHECKS, parseProductQuery, productQueryParams } from '../src/index.js';
 
 describe('what the return policy leaves out', () => {
   const plain = { finalSale: false, noReturns: false, orderType: null } as const;
@@ -35,22 +35,33 @@ describe('a clearance promotion', () => {
 });
 
 describe('selling at a clearance price', () => {
-  const at = { id: 'p1', updatedAt: '2026-12-23T12:00:00.000Z', name: 'Clearance', kind: 'sale_price' as const, salePrices: [{ variantId: 'v1', priceCents: 500 }] };
-  const line = { lineId: 'l1', variantId: 'v1', quantity: 1, unitPriceCents: 1000, eligible: true };
-  it('the promotion that applies says so; an ordinary sale price does not', () => {
-    const run = (finalSale?: boolean) => applyPromotions([line], [PromotionSchema.parse({ ...at, ...(finalSale !== undefined && { finalSale }) })], { today: '2026-12-23' })[0];
-    expect(run(true)).toMatchObject({ discountCents: 500, finalSale: true });
-    expect(run(false)).not.toHaveProperty('finalSale');
-    expect(run()).not.toHaveProperty('finalSale');
-    // The cashier's own discount saves more: the clearance price isn't what sets the price.
-    expect(applyPromotions([{ ...line, manualDiscountCents: 600 }], [PromotionSchema.parse({ ...at, finalSale: true })], { today: '2026-12-23' })).toEqual([]);
-    expect(decidePromotions([{ ...line, manualDiscountCents: 600 }], [PromotionSchema.parse({ ...at, finalSale: true })], { today: '2026-12-23' })[0]).toMatchObject({ applied: 'manual' });
+  const at = { id: 'p1', updatedAt: '2026-12-23T12:00:00.000Z', name: 'Clearance', kind: 'sale_price' as const, salePrices: [{ variantId: 'v1', priceCents: 500 }], finalSale: true };
+  const promo = (over: object = {}) => PromotionSchema.parse({ ...at, ...over });
+  const v1 = { variantId: 'v1', productId: 'pr1' };
+  const on = (p: object = {}, opts: object = {}, item = v1) => clearanceToday([promo(p)], { today: '2026-12-23', ...opts })(item);
+
+  it('an item a ticked promotion lists is on clearance, whatever sets its price; an ordinary sale price is not', () => {
+    expect(on()).toBe(true);
+    expect(on({ finalSale: false })).toBe(false);
+    expect(on({ finalSale: undefined })).toBe(false);
+    expect(on({}, {}, { variantId: 'v2', productId: 'pr1' })).toBe(false);
+    // The storewide sale takes more off and sets the price: the item is on clearance all the same.
+    const all = PromotionSchema.parse({ id: 'p0', updatedAt: at.updatedAt, name: '60% off everything', kind: 'percent_off', percentBasisPoints: 6000, appliesTo: 'everything' });
+    const line = { lineId: 'l1', ...v1, quantity: 1, unitPriceCents: 1000, eligible: true };
+    expect(applyPromotions([line], [all, promo()], { today: '2026-12-23' })).toEqual([{ lineId: 'l1', promotionId: 'p0', name: '60% off everything', discountCents: 600 }]);
+    expect(clearanceToday([all, promo()], { today: '2026-12-23' })(v1)).toBe(true);
   });
 
-  it('final sale is the product mark or the clearance price; it earns nothing, and neither does No points', () => {
-    expect(sellsAsFinalSale(false)).toBe(false);
-    expect(sellsAsFinalSale(false, { finalSale: true })).toBe(true);
-    expect(sellsAsFinalSale(true, { finalSale: false })).toBe(true);
+  it('only while it runs, for whom it runs, and not for an item it leaves out', () => {
+    const dates = { startDate: '2026-12-20', endDate: '2026-12-23' };
+    expect([on(dates), on(dates, { today: '2026-12-24' }), on(dates, { today: '2026-12-19' }), on({ active: false })]).toEqual([true, false, false, false]);
+    expect([on({ customerTags: ['Staff'] }), on({ customerTags: ['Staff'] }, { customerTags: ['staff'] })]).toEqual([false, true]);
+    expect([on({ trigger: 'cashier' }), on({ trigger: 'cashier' }, { cashierPromotionIds: ['p1'] })]).toEqual([false, true]);
+    expect([on({ excludeVariantIds: ['v1'] }), on({ excludeProductIds: ['pr1'] })]).toEqual([false, false]);
+  });
+
+  it('final sale is the product mark or clearance; it earns nothing, and neither does No points', () => {
+    expect([sellsAsFinalSale(false, false), sellsAsFinalSale(false, true), sellsAsFinalSale(true, false)]).toEqual([false, true, true]);
     expect(earnsAsSold({ finalSale: true }, { finalSale: false, noPoints: false })).toBe(false);
     expect(earnsAsSold({ finalSale: false }, { finalSale: true, noPoints: false })).toBe(true);
     expect(earnsAsSold({}, { finalSale: true, noPoints: false })).toBe(false);
