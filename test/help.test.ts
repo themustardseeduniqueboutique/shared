@@ -59,7 +59,17 @@ describe('register help', () => {
   it('the staff quick-start has the first-day steps in order', () => {
     const g = buildGuide(STAFF_QUICK_START, REGISTER_HELP);
     expect(g.title).toBe('Your first day at the register');
-    expect(g.sections.map((s) => s.heading)).toEqual(['Sign in', 'Open the day', 'Sell', 'Discounts', "The customer's screen", 'Gift cards', 'Layaways', 'Returns and exchanges', 'Close the day']);
+    expect(g.sections.map((s) => s.heading)).toEqual([
+      'Sign in',
+      'Open the day',
+      'Sell',
+      'Discounts',
+      "The customer's screen",
+      'Gift cards',
+      "Layaways (training mode can't start one)",
+      'Returns and exchanges',
+      'Close the day',
+    ]);
     expect(g.sections.every((s) => s.tasks.length > 0 && s.tasks.every((t) => t.steps.length > 0))).toBe(true);
   });
 
@@ -72,6 +82,59 @@ describe('register help', () => {
       '"a": has 6 tasks (keep 3 to 5 everyday tasks)',
       '"a": related topic "nope" does not exist',
       'Help guide "g": topic "a" has no task "missing"',
+    ]);
+  });
+});
+
+/** A task's steps, as the register's help shows them. */
+const steps = (topic: string, task: string) => REGISTER_HELP.find((t) => t.id === topic)!.tasks.find((k) => k.id === task)!.steps;
+
+// What the help says the register does (the guides chat's G-7 to G-10, and UN-421). The register checks the same
+// words against its own rules and screens (pos test/help-facts.test.ts).
+describe('the help says what the register does', () => {
+  it("the first-day guide marks the one step training mode can't practise: starting a layaway (UN-178)", () => {
+    const g = buildGuide(STAFF_QUICK_START, REGISTER_HELP);
+    const marked = g.sections.filter((s) => /training mode/i.test(s.heading)).map((s) => s.heading);
+    expect(marked).toEqual(["Layaways (training mode can't start one)"]);
+    expect(steps('layaways', 'layaway')).toContain("Training mode can't start a layaway, as it would be a real one: start your first real one with a manager beside you.");
+    // The guide says everyone practises its steps in training mode: the mark is the exception.
+    expect(g.intro).toMatch(/everyone practises them in training mode/);
+  });
+
+  it('a wrong PIN: locks of 1, then 5, 15 and 60 minutes, the register-wide pause, and an admin lifting it early (UN-179, D119)', () => {
+    expect(steps('login', 'pin-trouble')).toEqual([
+      "After 5 wrong PINs in a row your name is locked for a minute, and managers are told. While it is locked you can't sign in, approve or use the time clock.",
+      'Another lock within a day lasts longer: 5 minutes, then 15, then an hour. Once you sign in with your right PIN, the next lock is a minute again.',
+      'After 15 wrong PINs at one register in 10 minutes, whoever typed them, that register takes no PINs for 5 minutes.',
+      "An admin can lift your lockout early in the back office (To review, then Lift lockout) once they know it was you: it ends within a minute while the register is online. The register's 5 minutes end by themselves.",
+      'Forgot it? An admin sets a new PIN in the back office (Staff, then PIN), and you choose your own at your next sign-in.',
+    ]);
+  });
+
+  it('a tax-exempt sale: the certificate on file applies by itself; a manager approves an expired, typed-in or changed one (UN-180)', () => {
+    expect(steps('more', 'tax-exempt')).toEqual([
+      'Add the customer: their certificate on file makes the sale tax exempt by itself while it is valid. Charge tax on this sale takes it off.',
+      'An expired certificate charges tax: a manager can tap Manager: exempt this sale anyway.',
+      "A buyer whose certificate isn't on a customer record: More…, then Tax-exempt sale. Type the certificate number and issuing state, and a manager approves it.",
+      'If the certificate on file was changed or removed in the back office, a manager approves the exemption on the sale too.',
+    ]);
+    expect(REGISTER_HELP.find((t) => t.id === 'sell')!.manager).toContain(
+      'Tax-exempt sales on an expired certificate, a certificate typed in for one sale, or one that differs from the one on file.',
+    );
+  });
+
+  it("offline, a customer's points count from their phone number or loyalty card (UN-181, D92)", () => {
+    expect(steps('customers', 'attach')).toContain(
+      "Offline, the search finds no one: type the customer's phone number (all 10 digits) or scan their loyalty card, then tap Use … for this sale. The server finds them when the sale is sent, and they get its points.",
+    );
+  });
+
+  it('training: every practice card is approved, and a declined card is practised on purpose (UN-421, UN-177)', () => {
+    expect(steps('training', 'different')).toEqual([
+      'Cards go to a practice terminal that charges nobody and approves every card. To practise a declined card: More…, then Practise a declined card.',
+      'The cash drawer never opens.',
+      'Customers, products, layaways, gift card moves, emailed receipts and register setup are turned off.',
+      'Clock in / out still records your real hours.',
     ]);
   });
 });
