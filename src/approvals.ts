@@ -4,15 +4,13 @@ import { z } from 'zod';
  * Manager approvals the server checks itself.
  *
  * At a register a manager approves by typing their PIN, and the register checks it against the PIN
- * hashes it keeps so staff can sign in offline. A record only names who approved, so anyone with a
- * copy of a register's key could name any manager. For the approvals that put money into store
- * credit, a gift card or points, the server makes a proof itself, and the register puts it on the
+ * hashes it keeps so staff can sign in offline. A record only names who approved. For the approvals
+ * that put money into store credit, a gift card or points, the server makes a proof itself, and the register puts it on the
  * sale's approval (SaleRecord `approvals[].proof`). Since E-23 (owner D96) a manager gives
  * it on their phone: the register asks (approval requests, below), a manager signed in to the back
  * office taps Approve, and the answer carries the proof. Until then the register sent the manager's
- * PIN (POST /register/approvals, ApprovalCheckRequest); the server now refuses that, as a register's
- * copy of the PIN hashes let a PIN cracked offline get proofs. The server refuses such a sale unless
- * the proof is one it made for that register, that sale, that action and that manager:
+ * PIN (POST /register/approvals, ApprovalCheckRequest); the server now refuses that.
+ * The server refuses such a sale unless the proof is one it made for that register, that sale, that action and that manager:
  *  - `return_without_receipt`: a return without a receipt whose refund goes into store credit, a
  *    gift card or points (a refund to one of them, or a gift card sold on the same sale);
  *  - `refund_tender_change`: a refund another way than it was paid (refunds go back the way they
@@ -33,8 +31,7 @@ export type ServerCheckedApproval = (typeof SERVER_CHECKED_APPROVALS)[number];
 
 /**
  * A cashier's cash in, cash out (pay-out) or drop to the safe, and the close of a
- * day, need a manager's approval, and a record only names who gave it, so a made-up pay-out "approved"
- * by a manager could hide the cash from a gift card sold for cash. An online till asks the managers'
+ * day, need a manager's approval, and a record only names who gave it. An online till asks the managers'
  * phones for these too (E-23; before it, the same POST /register/approvals) and puts the proof on the day event
  * (`approvalProof`): `saleId` is then the cash movement's id, or the day's for `close_day`, and
  * `amountCents` the movement's amount (0 for a close, approved before the count). The server books such
@@ -45,8 +42,8 @@ export const SERVER_CHECKED_CASH_APPROVALS = ['cash_movement', 'close_day'] as c
 export type ServerCheckedCashApproval = (typeof SERVER_CHECKED_CASH_APPROVALS)[number];
 /**
  * Payments the server can't see (a card on the terminal, until card batch matching
- * is built; the other card machine; a check) can "pay" for a gift card that a copy of a register's key
- * made up. An online till asks the managers' phones for these too (E-23; before it, the same POST
+ * is built; the other card machine; a check) can be on a sale that puts value on a gift card. An online
+ * till asks the managers' phones for these too (E-23; before it, the same POST
  * /register/approvals), and the proof goes on the sale's approval (`approvals[].proof`) as for those above:
  *  - `card_other_machine` (G-01's approval of a card payment or refund on another card machine): for
  *    the most it can be for when the manager says yes (what is owed, or that share of the refund);
@@ -61,9 +58,7 @@ export const SERVER_CHECKED_PAYMENT_APPROVALS = ['card_other_machine', 'gift_car
 export type ServerCheckedPaymentApproval = (typeof SERVER_CHECKED_PAYMENT_APPROVALS)[number];
 /**
  * A layaway's or special order's deposit given back at a store register. A deposit
- * can be paid with a payment the server can't check (a card reference, a check), and a register
- * gave it back by naming a manager, so a copy of a register's key could turn a made-up deposit into
- * cash, store credit or a gift card. Giving a deposit back now needs a manager's approval on their
+ * can be paid with a payment the server can't check (a card reference, a check), so giving one back needs a manager's approval on their
  * phone (E-23), the register's PIN approval `order_cancel` made server-checked: `saleId` is the ORDER's
  * id and `amountCents` the deposit money going back (what is left after any fee). One approval covers
  * the order's cancel and giving its deposit back, as the PIN did:
