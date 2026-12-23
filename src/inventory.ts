@@ -128,6 +128,8 @@ export const StockLevelSchema = z.object({
   brandId: z.string().nullable(),
   /** Product is final sale (no returns). */
   finalSale: z.boolean(),
+  /** The store doesn't take it back (return-policy.ts). Optional: older APIs don't send it. */
+  noReturns: z.boolean().optional(),
   /** Product and variant both for sale. */
   active: z.boolean(),
   onHand: units,
