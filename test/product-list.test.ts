@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BulkEditFilterSchema,
+  BulkMatchRequestSchema,
   DEFAULT_PRODUCT_SORT,
   NONE_PARAM,
   PRODUCT_BUILT_IN_VIEWS,
@@ -29,11 +30,13 @@ describe('product list filter', () => {
       nonStock: false,
       taxClassId: null,
       problems: ['no_barcode', 'zero_price'],
+      grades: ['A', 'D'],
       productIds: ['p1'],
     });
-    expect(full).toMatchObject({ status: 'archived', taxClassId: null, problems: ['no_barcode', 'zero_price'], productIds: ['p1'] });
+    expect(full).toMatchObject({ status: 'archived', taxClassId: null, problems: ['no_barcode', 'zero_price'], grades: ['A', 'D'], productIds: ['p1'] });
     expect(BulkEditFilterSchema.safeParse({ status: 'deleted' }).success).toBe(false);
     expect(BulkEditFilterSchema.safeParse({ problems: ['no_price'] }).success).toBe(false);
+    for (const grades of [['E'], ['a'], 'A', ['A', 'B', 'C', 'D', 'A']]) expect(BulkEditFilterSchema.safeParse({ grades }).success, JSON.stringify(grades)).toBe(false);
     expect(BulkEditFilterSchema.safeParse({ costMinCents: -1 }).success).toBe(false);
   });
 
@@ -61,6 +64,7 @@ describe('product list filter', () => {
       missingWeight: true,
       includeInactive: false,
       problems: [...PRODUCT_PROBLEMS],
+      grades: ['A', 'C'],
     };
     const params = productQueryParams(filter, { by: 'price', dir: 'desc' });
     const back = parseProductQuery(new URLSearchParams(params.toString()));
@@ -89,6 +93,19 @@ describe('product list filter', () => {
     expect(productStatusOf({})).toBe('active');
     expect(productStatusOf({ includeInactive: true })).toBe('all');
     expect(productStatusOf({ includeInactive: true, status: 'archived' })).toBe('archived');
+  });
+
+  it('grades: in a fixed order, each once; none chosen is no filter; a letter it does not know is refused, never dropped in silence', () => {
+    expect(productQueryParams({ grades: ['D', 'A'] }).toString()).toBe('grades=A%2CD');
+    expect(productQueryParams({ grades: [] }).toString()).toBe('');
+    expect(parseProductQuery({ grades: 'D, A,D' })).toMatchObject({ filter: { grades: ['D', 'A'] }, invalid: [] });
+    expect(parseProductQuery(new URLSearchParams('grades=')).filter).toEqual({ stock: 'any', includeInactive: false });
+    const bad = parseProductQuery(new URLSearchParams('grades=A,E'));
+    expect(bad.invalid).toEqual(['grades']);
+    expect(bad.filter.grades).toBeUndefined();
+    // A saved view and a bulk edit keep it: without it they would mean every item.
+    expect(ProductViewInputSchema.parse({ name: 'Best', filter: { grades: ['A'] } }).filter.grades).toEqual(['A']);
+    expect(BulkMatchRequestSchema.parse({ filter: { grades: ['A'] } }).filter.grades).toEqual(['A']);
   });
 
   it('reads plain objects too (the API gets its query as one), last value wins', () => {

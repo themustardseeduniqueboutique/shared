@@ -41,6 +41,14 @@ export type ProductProblem = (typeof PRODUCT_PROBLEMS)[number];
 /** How an imported product with no name is named (api src/cli/erply-map.ts: "(no name) <code>"). */
 export const NO_NAME_PREFIX = '(no name)';
 
+/**
+ * How much an item matters to the store's sales, as the api's Item grades report works it out: A for the items that
+ * together make most of a year's net sales, then B, then C; D for one that sold nothing. An item can have no grade (it
+ * is new, or doesn't track stock): then no grade matches it. A filter naming several matches items with ANY of them.
+ */
+export const ITEM_GRADES = ['A', 'B', 'C', 'D'] as const;
+export type ItemGrade = (typeof ITEM_GRADES)[number];
+
 /** Which items: every criterion given must hold (AND). A null id means "none set". */
 export const BulkEditFilterSchema = z.object({
   /** Search: every word (up to 8) is in the product's name, or the item's SKU or barcode (X-49; was: name or SKU contains, or barcode equals). */
@@ -81,6 +89,8 @@ export const BulkEditFilterSchema = z.object({
   taxClassId: id.nullable().optional(),
   /** Items with any of these problems (PRODUCT_PROBLEMS); empty = no check. */
   problems: z.array(z.enum(PRODUCT_PROBLEMS)).max(PRODUCT_PROBLEMS.length).optional(),
+  /** Items with any of these grades by sales (ITEM_GRADES); empty = no check. */
+  grades: z.array(z.enum(ITEM_GRADES)).max(ITEM_GRADES.length).optional(),
   /** Exactly these products' items (rows picked on the Products page); the other criteria still apply. */
   productIds: z.array(id).max(BULK_MAX_ITEMS).optional(),
 });
