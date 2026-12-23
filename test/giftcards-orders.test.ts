@@ -24,7 +24,11 @@ import {
   ORDER_ITEM_VARIANT_ID,
   ORDER_PAYMENT_VARIANT_ID,
   OrderCancelSchema,
+  LatePaymentDecisionSchema,
   OrderDetailSchema,
+  OrderFeeChangeSchema,
+  latePaymentRule,
+  orderFeeChangeWords,
   availableDeposit,
   cancelKeepsPaid,
   isOverdue,
@@ -328,6 +332,19 @@ describe('orders (layaway / special orders)', () => {
     expect(OrderDetailSchema.parse({ ...order, feeReason: 'Wrong size sold' })).toMatchObject({ cancelReason: 'Changed her mind', feeReason: 'Wrong size sold' });
     expect(OrderDetailSchema.parse({ ...order, feeReason: null }).feeReason).toBeNull();
     expect(OrderDetailSchema.parse(order).feeReason).toBeUndefined();
+  });
+
+  it('UN-156: a payment that reached the server after its order was closed: what the store does with it unless a manager says why not, and how the order reads after', () => {
+    expect(latePaymentRule({ type: 'layaway', status: 'cancelled' })).toEqual({ choice: 'keep', only: false });
+    expect(latePaymentRule({ type: 'special_order', status: 'cancelled' })).toEqual({ choice: 'give_back', only: false });
+    for (const type of ['layaway', 'special_order'] as const) expect(latePaymentRule({ type, status: 'picked_up' })).toEqual({ choice: 'give_back', only: true });
+    expect(LatePaymentDecisionSchema.parse({ orderId: 'o1', choice: 'give_back', reason: ' Paid on time ' })).toEqual({ orderId: 'o1', choice: 'give_back', reason: 'Paid on time' });
+    for (const bad of [{ orderId: 'o1', choice: 'split' }, { orderId: 'o1' }, { orderId: 'o1', choice: 'keep', reason: ' ' }]) expect(LatePaymentDecisionSchema.safeParse(bad).success).toBe(false);
+    expect(orderFeeChangeWords({ kind: 'late_kept', amountCents: 2000 })).toBe('$20.00 came in after it was closed: the store keeps it');
+    expect(orderFeeChangeWords({ kind: 'late_given_back', amountCents: 2000 })).toBe('$20.00 came in after it was closed: it goes back to the customer');
+    // A kind from a newer api still parses and reads.
+    const change = OrderFeeChangeSchema.parse({ at: '2026-12-22T15:00:00.000Z', kind: 'something_new', amountCents: 500, reason: null, by: null });
+    expect(orderFeeChangeWords(change)).toBe('$5.00 changed after it was closed');
   });
 });
 

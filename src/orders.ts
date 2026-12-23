@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { SaleRecord } from './schemas.js';
 import { lineSign } from './exchange.js';
 import type { SetAside } from './inventory.js';
+import { formatUsd } from './money.js';
 
 /**
  * Layaway and special orders (Erply wiki 1710 layaway prepayment, 1815 cancellation fee;
@@ -160,6 +161,30 @@ export const OrderPaymentSchema = z.object({
 });
 export type OrderPayment = z.infer<typeof OrderPaymentSchema>;
 
+/**
+ * UN-156: one decision about a closed order's money, made on its own day (the cancel's day is never changed):
+ *  - `late_kept`: a payment reached the server after the cancel, and the store keeps it (its fee goes up by it);
+ *  - `late_given_back`: a payment reached the server after the order was closed, and it goes back to the customer.
+ * A kind this package doesn't know (a newer api's) still reads: `orderFeeChangeWords` has words for it.
+ */
+export const OrderFeeChangeSchema = z.object({
+  at: isoDate,
+  kind: z.string().max(24),
+  amountCents: nonNegCents,
+  reason: z.string().nullable(),
+  /** The manager who decided it, by name; null when the staff record is gone. */
+  by: z.string().nullable(),
+});
+export type OrderFeeChange = z.infer<typeof OrderFeeChangeSchema>;
+
+/** UN-156: a fee change as staff read it on the order ("$20.00 came in after it was closed: the store keeps it"). */
+export function orderFeeChangeWords(c: Pick<OrderFeeChange, 'kind' | 'amountCents'>): string {
+  const amount = formatUsd(c.amountCents);
+  if (c.kind === 'late_kept') return `${amount} came in after it was closed: the store keeps it`;
+  if (c.kind === 'late_given_back') return `${amount} came in after it was closed: it goes back to the customer`;
+  return `${amount} changed after it was closed`;
+}
+
 export const OrderSchema = z.object({
   id: z.string(),
   /** Short number staff say out loud, e.g. "L1001" or "S1002". */
@@ -178,7 +203,7 @@ export const OrderSchema = z.object({
   paidCents: cents,
   /** Deposit money used to pay for the pickup sale. */
   appliedCents: cents,
-  /** Cancellation fee kept by the store. */
+  /** Cancellation fee kept by the store, as it stands now (with OrderDetail `feeChanges` in it). */
   feeCents: cents,
   /** Still to pay before (or at) pickup. */
   balanceCents: cents,
@@ -221,6 +246,11 @@ export const OrderDetailSchema = OrderSchema.extend({
    */
   erplyNumber: z.string().nullable().optional(),
   payments: z.array(OrderPaymentSchema),
+  /**
+   * UN-156: what a manager decided about its money after it was closed, oldest first; `feeCents` has them in it. Left
+   * out when there is none, and by an api from before UN-156.
+   */
+  feeChanges: z.array(OrderFeeChangeSchema).optional(),
 });
 export type OrderDetail = z.infer<typeof OrderDetailSchema>;
 
@@ -280,6 +310,30 @@ export const OrderCancelSchema = z.object({
   feeReason: z.string().trim().min(2).max(300).optional(),
 });
 export type OrderCancel = z.infer<typeof OrderCancelSchema>;
+
+/** UN-156: what happens to a payment that reached the server after its order was closed. */
+export const LATE_PAYMENT_CHOICES = ['keep', 'give_back'] as const;
+export type LatePaymentChoice = (typeof LATE_PAYMENT_CHOICES)[number];
+
+/** UN-156: a manager's decision on Needs attention about a kept sale's payment toward a closed order. */
+export const LatePaymentDecisionSchema = z.object({
+  orderId: id,
+  choice: z.enum(LATE_PAYMENT_CHOICES),
+  /** Why it isn't what the store does by itself (`latePaymentRule`): the api refuses the other choice without it. */
+  reason: z.string().trim().min(2).max(300).optional(),
+});
+export type LatePaymentDecision = z.infer<typeof LatePaymentDecisionSchema>;
+
+/**
+ * UN-156: what the store does with a payment that reached the server after its order was closed, unless a manager says
+ * otherwise and why: a cancelled layaway's is kept, as everything else paid on it is (owner D128); a cancelled special
+ * order's goes back, as its deposit does; a picked-up order's goes back, since the customer owes nothing more on it, and
+ * `only`: there is no fee on a pickup to keep it as.
+ */
+export function latePaymentRule(o: { type: OrderType; status: OrderStatus }): { choice: LatePaymentChoice; only: boolean } {
+  if (o.status !== 'cancelled') return { choice: 'give_back', only: true };
+  return { choice: cancelKeepsPaid(o.type) ? 'keep' : 'give_back', only: false };
+}
 
 export const OrderUpdateSchema = z.object({
   dueDate: day.nullable().optional(),
