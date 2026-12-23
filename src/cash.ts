@@ -207,9 +207,9 @@ export const ShiftOpenEventSchema = z.object({
 export type ShiftOpenEvent = z.infer<typeof ShiftOpenEventSchema>;
 
 /**
- * S1-35: the server's proof of the approving manager's approval (E-23: their tap on their phone; before
+ * The server's proof of the approving manager's approval (E-23: their tap on their phone; before
  * it, a PIN sent to POST /register/approvals; shared approvals.ts), for the movement's id or, on a
- * close, the day's. Left out offline, or by a register from before S1-35: the approval then counts as
+ * close, the day's. Left out offline, or by a register from before it: the approval then counts as
  * checked at the register only.
  */
 const approvalProof = z.string().max(200).optional();
@@ -276,26 +276,26 @@ const staffRef = z.object({ id, name: z.string() });
  *  - not_synced: the register counted more transactions for the day than the cloud has received;
  *  - numbers_differ: everything arrived, yet the register's expected cash differs from the cloud's;
  *  - opening_differs: the opening count differs from what the last close left in the drawer;
- *  - unapproved_movement: a cashier's cash in/out/drop (or, E-23 with S1-39's carry-over, a manager's own
+ *  - unapproved_movement: a cashier's cash in/out/drop (or, E-23, a manager's own
  *    cash out or drop) has no manager's approval the server checked
- *    (S1-35: a PIN checked at the register only counts as none);
+ *    (a PIN checked at the register only counts as none);
  *  - unapproved_close: a cashier closed the day without a manager's approval the server checked;
  *  - open_overnight: the day is still open from an earlier date;
  *  - never_closed: a newer day was opened on the same register without closing this one;
- *  - overlaps_another_day (E-14 S1-36): another day of the same register overlaps this one in time (both
+ *  - overlaps_another_day (E-14): another day of the same register overlaps this one in time (both
  *    are flagged), or this day reached the server after a later day of its register. A register has one
  *    day at a time, so one of them may be made up (a copy of the register's key can open days).
- *  - more_receipts_than_counted (E-14 S1-39): the server has more receipts in this closed day than the
+ *  - more_receipts_than_counted (E-14): the server has more receipts in this closed day than the
  *    register counted at closing (a register counts every receipt of its day, so one was not sent by it);
- *  - movement_after_close (E-14 S1-39): a cash in, cash out or drop to safe reached the server after the
+ *  - movement_after_close (E-14): a cash in, cash out or drop to safe reached the server after the
  *    day's close did (a register sends a day's cash records before its close).
- *  - second_day_on_date (E-14 S1-36, owner D100): another day of the same register opened on the same
+ *  - second_day_on_date (E-14, owner D100): another day of the same register opened on the same
  *    store date (both are flagged). A register opens one day a date; a made-up day sent in order into a
  *    gap before or after the real one overlaps nothing, but shares its date.
- *  - outside_opening_hours (E-14 S1-36, owner D100): the day opened, closed, or has a receipt or cash
+ *  - outside_opening_hours (E-14, owner D100): the day opened, closed, or has a receipt or cash
  *    record outside the store's opening hours (STORE_HOURS_MARGIN_MINUTES either side), or is on a date
  *    the store is closed (store-hours.ts). Only once the hours are set.
- * S1-39: a switched-off staff member's movement or close needs a manager's approval like a cashier's.
+ * A switched-off staff member's movement or close needs a manager's approval like a cashier's.
  */
 export const DAY_CLOSING_FLAGS = [
   'not_synced',
@@ -314,7 +314,7 @@ export const DAY_CLOSING_FLAGS = [
 export type DayClosingFlag = (typeof DAY_CLOSING_FLAGS)[number];
 
 /**
- * S1-35: how a cashier's movement or close was approved, as the server saw it when the event arrived:
+ * How a cashier's movement or close was approved, as the server saw it when the event arrived:
  * an approval it checked ('server'; E-23: a manager's tap on their phone), checked for less than the
  * amount or over APPROVAL_PROOF_MAX_AGE_MINUTES before ('server_short', 'server_expired'), a PIN checked
  * at the register only ('till'), from someone who isn't an active manager ('not_a_manager'), or none. Only
@@ -333,7 +333,7 @@ export const CASH_APPROVAL_CHECK_TEXT: Record<CashApprovalCheck, string> = {
 
 /**
  * QC Q166: a manager who approved, on their own phone, the request they made themselves at the
- * register (their own cash out, S1-39). The back office's Day closings screen and the printed day
+ * register (their own cash out). The back office's Day closings screen and the printed day
  * closing name it in these words. A PIN at the register, or no approval, isn't a tap on the phone,
  * so those have none here.
  */
@@ -372,7 +372,7 @@ export const DayClosingSchema = z.object({
   closedBy: staffRef.nullable(),
   /** Manager who approved the close for a cashier. */
   approvedBy: staffRef.nullable(),
-  /** S1-35: how the close's approval was checked (null while open, or for a close from before S1-35). */
+  /** How the close's approval was checked (null while open, or for a close from before approvals were checked). */
   closeApproval: z.enum(CASH_APPROVAL_CHECKS).nullable().optional(),
   openingFloatCents: nonNegCents,
   /** What the register pre-filled (the previous close's "left in drawer"). */
@@ -398,7 +398,7 @@ export const DayClosingSchema = z.object({
   /**
    * Q257: this day's receipts that reached the server after its close, in the order they arrived. With
    * `more_receipts_than_counted` they are the receipts to check first. Empty while the day is open, and for a close
-   * from before S1-39 (when it reached the server wasn't kept); left out by a server from before Q257.
+   * from before the server kept when it arrived; left out by a server from before Q257.
    */
   receiptsAfterClose: z.array(DayClosingReceiptSchema).optional(),
   netSalesCents: cents,
@@ -418,7 +418,7 @@ export const DayClosingMovementSchema = z.object({
   at: isoDate,
   staff: staffRef,
   approvedBy: staffRef.nullable(),
-  /** S1-35: how its approval was checked when it arrived (null for one from before S1-35). */
+  /** How its approval was checked when it arrived (null for one from before approvals were checked). */
   approval: z.enum(CASH_APPROVAL_CHECKS).nullable().optional(),
 });
 export type DayClosingMovement = z.infer<typeof DayClosingMovementSchema>;

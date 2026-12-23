@@ -23,8 +23,16 @@ import {
 import {
   ORDER_ITEM_VARIANT_ID,
   ORDER_PAYMENT_VARIANT_ID,
+  OrderCancelSchema,
+  LatePaymentDecisionSchema,
   OrderDetailSchema,
+  OrderFeeChangeSchema,
+  OrderGiveSomeBackSchema,
+  canGiveSomeBack,
+  latePaymentRule,
+  orderFeeChangeWords,
   availableDeposit,
+  cancelKeepsPaid,
   isOverdue,
   orderBalance,
   orderNeedsCustomerRecord,
@@ -146,7 +154,7 @@ describe('gift card lines and tenders in sale records', () => {
     expect(verifySaleRecord(record([line], [{ type: 'gift_card' }]))).toContain('tender t0: gift card tender needs the card code in accountId');
   });
 
-  it("E-14 S1-24: a receipt's last 4 only where the API fills in the card: a refund naming its payment, a card coming back with its receipt", () => {
+  it("E-14: a receipt's last 4 only where the API fills in the card: a refund naming its payment, a card coming back with its receipt", () => {
     const line = { lineId: 'l1', variantId: 'v1', quantity: 1, unitPriceCents: 1000, taxClassId: null };
     const masked = maskGiftCardCode(CODE);
     const refund = (t: Partial<SaleRecord['tenders'][number]>) => {
@@ -235,6 +243,20 @@ describe('orders (layaway / special orders)', () => {
     expect(suggestedDeposit(10_799)).toBe(2_200); // 20% = 21.60 → rounded up to $22
     expect(suggestedDeposit(500)).toBe(100); // 20% of $5 = $1.00
     expect(suggestedDeposit(0)).toBe(0);
+    // Another share: the caller passes the store's own.
+    expect(suggestedDeposit(10_799, 25)).toBe(2_700); // 25% = 27.00 → $27
+    expect(suggestedDeposit(50, 25)).toBe(50); // never more than the total
+  });
+
+  it('UN-148: a cancelled layaway keeps everything paid by default; what goes back and why are their own fields', () => {
+    expect(cancelKeepsPaid('layaway')).toBe(true);
+    expect(cancelKeepsPaid('special_order')).toBe(false);
+    // As registers from before send it: read as it was, nothing added.
+    expect(OrderCancelSchema.parse({ feeCents: 500, reason: 'Changed mind' })).toEqual({ feeCents: 500, reason: 'Changed mind' });
+    expect(OrderCancelSchema.parse({ reason: 'Changed mind' })).toEqual({ feeCents: 0, reason: 'Changed mind' });
+    expect(OrderCancelSchema.parse({ feeCents: 4000, giveBackCents: 2000, reason: 'Changed mind', feeReason: ' Our mistake ' })).toEqual({ feeCents: 4000, giveBackCents: 2000, reason: 'Changed mind', feeReason: 'Our mistake' });
+    expect(OrderCancelSchema.safeParse({ giveBackCents: -1, reason: 'Changed mind' }).success).toBe(false);
+    expect(OrderCancelSchema.safeParse({ giveBackCents: 100, reason: 'Changed mind', feeReason: ' ' }).success).toBe(false);
   });
 
   it('overdue and labels', () => {
@@ -301,6 +323,47 @@ describe('orders (layaway / special orders)', () => {
     expect(old.settledInErplyAt).toBeUndefined();
     expect(old.erplyNumber).toBeUndefined();
   });
+
+  it('UN-160: an order says why some of a cancelled layaway goes back, and one from an older api, which leaves it out, still parses', () => {
+    const at = '2026-12-22T15:00:00.000Z';
+    const order = {
+      id: 'o1', number: 'L1001', type: 'layaway', status: 'cancelled', statusLabel: 'Cancelled', customerId: null, customerName: 'Pat Test', customerPhone: null, customerEmail: null, itemCount: 1,
+      totalCents: 10000, paidCents: 6000, appliedCents: 0, feeCents: 4000, balanceCents: 0, refundDueCents: 2000, dueDate: null, overdue: false, notes: null, createdAt: at, updatedAt: at, readyAt: null,
+      pickedUpAt: null, cancelledAt: at, pickupSaleId: null, items: [], cartDiscount: null, cancelReason: 'Changed her mind', reference: null, payments: [],
+    };
+    expect(OrderDetailSchema.parse({ ...order, feeReason: 'Wrong size sold' })).toMatchObject({ cancelReason: 'Changed her mind', feeReason: 'Wrong size sold' });
+    expect(OrderDetailSchema.parse({ ...order, feeReason: null }).feeReason).toBeNull();
+    expect(OrderDetailSchema.parse(order).feeReason).toBeUndefined();
+  });
+
+  it('UN-156: a payment that reached the server after its order was closed: what the store does with it unless a manager says why not, and how the order reads after', () => {
+    expect(latePaymentRule({ type: 'layaway', status: 'cancelled' })).toEqual({ choice: 'keep', only: false });
+    expect(latePaymentRule({ type: 'special_order', status: 'cancelled' })).toEqual({ choice: 'give_back', only: false });
+    for (const type of ['layaway', 'special_order'] as const) expect(latePaymentRule({ type, status: 'picked_up' })).toEqual({ choice: 'give_back', only: true });
+    expect(LatePaymentDecisionSchema.parse({ orderId: 'o1', choice: 'give_back', amountCents: 2000, reason: ' Paid on time ' })).toEqual({ orderId: 'o1', choice: 'give_back', amountCents: 2000, reason: 'Paid on time' });
+    // The amount the manager saw is part of the decision: without it (or with none) there is nothing to check the sale against.
+    for (const bad of [{ orderId: 'o1', choice: 'split', amountCents: 2000 }, { orderId: 'o1', amountCents: 2000 }, { orderId: 'o1', choice: 'keep', amountCents: 2000, reason: ' ' }, { orderId: 'o1', choice: 'keep' }, { orderId: 'o1', choice: 'keep', amountCents: 0 }]) expect(LatePaymentDecisionSchema.safeParse(bad).success).toBe(false);
+    expect(orderFeeChangeWords({ kind: 'late_kept', amountCents: 2000 })).toBe('$20.00 came in after it was closed: the store keeps it');
+    expect(orderFeeChangeWords({ kind: 'late_given_back', amountCents: 2000 })).toBe('$20.00 came in after it was closed: it goes back to the customer');
+    expect(orderFeeChangeWords({ kind: 'given_back', amountCents: 2000 })).toBe('$20.00 of what the store kept goes back to the customer'); // UN-158
+    // A kind from a newer api still parses and reads.
+    const change = OrderFeeChangeSchema.parse({ at: '2026-12-22T15:00:00.000Z', kind: 'something_new', amountCents: 500, reason: null, by: null });
+    expect(orderFeeChangeWords(change)).toBe('$5.00 changed after it was closed');
+  });
+});
+
+describe('UN-158: giving back some of what a cancelled layaway kept', () => {
+  it('only a cancelled layaway that kept something, not one Erply settled, and not while some still waits to go back', () => {
+    const kept = { type: 'layaway', status: 'cancelled', feeCents: 6000, refundDueCents: 0, settledInErplyAt: null } as const;
+    expect(canGiveSomeBack(kept)).toBe(true);
+    expect(canGiveSomeBack({ ...kept, settledInErplyAt: undefined })).toBe(true); // an older api leaves it out
+    for (const over of [{ type: 'special_order' }, { status: 'open' }, { status: 'picked_up' }, { feeCents: 0 }, { refundDueCents: 1 }, { settledInErplyAt: '2026-12-22T15:00:00.000Z' }] as const) expect(canGiveSomeBack({ ...kept, ...over }), JSON.stringify(over)).toBe(false);
+  });
+  it('says how much, of what, why, and which decision it is', () => {
+    const ask = { requestId: '7e0f3a52-5b1c-4c35-9d0e-1f3a2b4c5d6e', amountCents: 2000, keptCents: 6000, reason: ' Regular customer ' };
+    expect(OrderGiveSomeBackSchema.parse(ask)).toEqual({ ...ask, reason: 'Regular customer' });
+    for (const bad of [{ requestId: 'x' }, { amountCents: 0 }, { amountCents: 10.5 }, { keptCents: undefined }, { reason: ' ' }, { reason: undefined }]) expect(OrderGiveSomeBackSchema.safeParse({ ...ask, ...bad }).success, JSON.stringify(bad)).toBe(false);
+  });
 });
 
 describe('gift cards online: who may use a card (owner rule, as the website plugin does it)', () => {
@@ -320,7 +383,7 @@ describe('gift cards online: who may use a card (owner rule, as the website plug
   });
 });
 
-describe('S1-02: cards the website issues wait for their order; refunds name the order', () => {
+describe('cards the website issues wait for their order; refunds name the order', () => {
   const order = '0b8f3c2e-5d1a-4c7e-9f2b-3a4d5e6f7a8b';
   const refund = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 

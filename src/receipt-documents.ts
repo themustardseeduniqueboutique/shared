@@ -96,7 +96,7 @@ export const OrderSlipSchema = z.object({
   balanceDueCents: cents,
   /** Pay-by (layaway) or expected-by (special order) date; null = none. */
   dueBy: dayOrTime.nullable().default(null),
-  /** The store's layaway / special order policy text, from register settings. */
+  /** The store's policy text for this kind of order, from register settings. A register fills it on layaways only. */
   policy: z.string().max(1000).nullable().default(null),
   at: isoDate,
   staffName: z.string().max(100).nullable().default(null),
@@ -287,7 +287,7 @@ export const ORDER_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'refund', description: 'Given back on cancellation (empty when nothing)' },
   { key: 'fee', description: 'Cancellation fee kept (empty when none)' },
   { key: 'order.dueBy', description: 'Pay-by or expected-by date' },
-  { key: 'order.policy', description: 'Layaway / special order policy from register settings' },
+  { key: 'order.policy', description: 'Layaway policy from register settings (empty on special orders)' },
   ...COMMON_PLACEHOLDERS.slice(5),
 ];
 

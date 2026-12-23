@@ -599,14 +599,14 @@ export interface RefundShare {
   /** Receipts this part came from. */
   saleIds: string[];
   amountCents: Cents;
-  /** A gift card payment's share: that payment, for the refund to name (`SaleTender.originalTender`, E-14 S1-24). */
+  /** A gift card payment's share: that payment, for the refund to name (`SaleTender.originalTender`, E-14). */
   originalTender?: { saleId: string; tenderId: string };
 }
 
 /**
  * Where a payment's refund goes, as a grouping key. A gift card payment on a known receipt (`saleId`)
  * is its own share, keyed by that payment (`gift_card:<saleId>:<payment id>`), not by the number: a
- * store register sees only a card's last 4 on another register's receipt (E-14 S1-24), and two cards
+ * store register sees only a card's last 4 on another register's receipt (E-14), and two cards
  * ending the same way must not merge. A refund onto it names that payment (`originalTender`).
  */
 export function shareKeyFor(t: SaleTender | null, saleId?: string | null): { key: string; type: ShareType } {

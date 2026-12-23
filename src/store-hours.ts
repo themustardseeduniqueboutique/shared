@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { STORE_TIME_ZONE } from './promotions.js';
 
 /**
- * E-14 S1-36 (owner D100, 2026-12-14): the store's opening hours, kept by the api (a manager or an
+ * E-14 (owner D100, 2026-12-14): the store's opening hours, kept by the api (a manager or an
  * admin sets them in the back office, Settings → Opening hours). Day closings flags a register day
  * opened, used or closed outside them, or on a date the store is closed: a copy of a register's key can
  * send a whole made-up day (a Sunday the store was closed, "selling" gift cards for cash) that overlaps

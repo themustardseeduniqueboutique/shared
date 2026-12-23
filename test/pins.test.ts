@@ -9,7 +9,7 @@ import {
 } from '../src/pins.js';
 import { CatalogChangesSchema } from '../src/schemas.js';
 
-describe('register PIN rules (S1-14, D84)', () => {
+describe('register PIN rules (D84)', () => {
   it('cashiers need 4 to 8 digits; managers and admins 6 to 8', () => {
     expect([minPinDigits('cashier'), minPinDigits('manager'), minPinDigits('admin'), PIN_MAX_DIGITS]).toEqual([4, 6, 6, 8]);
     expect(pinProblem('4826', 'cashier')).toBeNull();

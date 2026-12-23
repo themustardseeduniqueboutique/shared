@@ -18,7 +18,7 @@ import {
 } from '../src/index.js';
 
 /**
- * S1-34: gift cards paid for with payments the server can't check (a card on the terminal, the other
+ * Gift cards paid for with payments the server can't check (a card on the terminal, the other
  * card machine, a check) are worked out the same way by the register and the API.
  */
 
@@ -29,7 +29,7 @@ const item = (cents: number): Line => ({ variantId: 'v1', giftCardCode: null, ne
 const pay = (type: Tender['type'], amountCents: number): Tender => ({ type, amountCents }) as Tender;
 const sale = (lines: Line[], tenders: Tender[], kind: SaleRecord['kind'] = 'sale') => ({ kind, lines, tenders });
 
-describe('S1-34: gift card value paid with payments the server cannot check', () => {
+describe('gift card value paid with payments the server cannot check', () => {
   it('counts a card, the other card machine and a check, never cash, gift cards, store credit or points', () => {
     expect([...UNCHECKED_PAYMENT_TYPES]).toEqual(['card', 'card_other', 'check']);
     for (const type of ['card', 'card_other', 'check'] as const) expect(uncheckedGiftCardCents(sale([card(5000)], [pay(type, 5000)]))).toBe(5000);
@@ -72,7 +72,7 @@ describe('S1-34: gift card value paid with payments the server cannot check', ()
     expect(GIFT_CARD_UNCHECKED_DAY_CAP_CENTS).toBe(20_000);
   });
 
-  describe("S1-43: a layaway's or special order's deposit used beyond its own items", () => {
+  describe("a layaway's or special order's deposit used beyond its own items", () => {
     const pickup = (cents: number, orderId: string, extra: Partial<Line> = {}): Line => ({ variantId: 'v1', giftCardCode: null, netCents: cents, totalCents: cents, returned: false, orderId, ...extra }) as Line;
     const deposit = (amountCents: number, accountId: string | null): Tender => ({ type: 'deposit', amountCents, accountId }) as Tender;
 

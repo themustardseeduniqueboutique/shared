@@ -19,7 +19,7 @@ import {
 } from '../src/index.js';
 
 /**
- * E-14 S1-36 (owner D100): the store's opening hours, and whether a register day is outside them. Made-up
+ * E-14 (owner D100): the store's opening hours, and whether a register day is outside them. Made-up
  * hours: closed on Sundays, 10 to 6 on weekdays, 10 to 4 on Saturdays, Friday until 1 AM (a late night),
  * and closed on Christmas Day. Store time is Central (CST is UTC-6, CDT UTC-5).
  */

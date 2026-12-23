@@ -2,14 +2,14 @@ import { z } from 'zod';
 import type { Role } from './roles.js';
 
 /**
- * Register PINs (E-14 S1-14, owner decisions D84 and D85).
+ * Register PINs (E-14, owner decisions D84 and D85).
  *
  * Staff sign in at a register by tapping their name and typing their PIN, and a manager approves
  * things there with theirs. Registers check PINs against the hashes they keep, so sign-in works
  * offline. The rules for choosing a PIN live here so the API (which enforces them), the back office
  * and the registers (which check first, to say what is wrong before anything is sent) agree:
  *  - cashiers: 4 to 8 digits; managers and admins: 6 to 8 (D84), since their PIN approves refunds,
- *    discounts and voids, and a PIN hash a register keeps can be guessed offline (S1-14, S1-31);
+ *    discounts and voids, and a PIN hash a register keeps can be guessed offline;
  *  - never an obvious one (isTrivialPin);
  *  - PINs need not be unique: sign-in is a name plus a PIN, and nothing may ever say that a PIN is
  *    someone else's, since that would give it away.

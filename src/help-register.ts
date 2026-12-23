@@ -310,7 +310,9 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Cancel an order (manager)',
         steps: [
           'Open the order and tap Cancel order (manager).',
-          'Enter any cancellation fee. The rest of the deposit goes back as cash, a gift card or store credit.',
+          'A layaway, one past its Pay by date too: the store keeps everything paid, and nothing goes back. The items go back on sale.',
+          'To make an exception for a layaway, tick Give some of it back, then enter how much, why, and how it goes back.',
+          'A special order: enter any cancellation fee. The rest of the deposit goes back as cash, a gift card or store credit.',
           'When deposit money goes back, a manager approves it on their phone, so the internet must be on. One approval covers the cancel and giving the money back.',
         ],
       },
@@ -595,7 +597,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'receipt',
         title: 'Receipt header and footer',
         steps: [
-          'Store name, address and footer printed on receipts from this register, and the layaway and special order policy printed on order slips.',
+          'Store name, address and footer printed on receipts from this register, and the layaway policy, printed on layaway slips only.',
           'When an admin fills in Store details in the back office, those name, address and phone are used instead.',
         ],
       },

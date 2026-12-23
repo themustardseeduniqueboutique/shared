@@ -326,7 +326,7 @@ export const SaleTenderSchema = z.object({
   /** Checks: the check number (printed on the receipt as "Check #1234"). Optional, like balanceAfterCents. */
   reference: z.string().trim().max(40).nullable().optional(),
   /**
-   * A refund onto the gift card that paid for the items coming back (E-14 S1-24): the payment it goes
+   * A refund onto the gift card that paid for the items coming back (E-14): the payment it goes
    * back to, by its receipt's sale id and the payment's id, instead of the card's number. A store
    * register sees only the last 4 of a gift card on a receipt it looks up (`accountId` then holds
    * that masked number, for the receipt); the API finds the card on that payment and refuses the
@@ -414,7 +414,7 @@ export const SaleRecordSchema = z.object({
         approvedBy: id,
         reason: z.string().max(300).nullable().default(null),
         /**
-         * S1-03 (approvals.ts): the server's proof of this manager's approval for this sale and action
+         * The server's proof (approvals.ts) of this manager's approval for this sale and action
          * (E-23: from their tap on their phone). Missing when only the register checked a PIN.
          */
         proof: z.string().min(1).max(200).optional(),
