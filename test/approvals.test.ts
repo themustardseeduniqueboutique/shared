@@ -199,6 +199,10 @@ describe('server-checked approvals (S1-03)', () => {
       expect(ApprovalRequestViewSchema.parse({ ...view, order: null }).order).toBeNull();
       expect(ApprovalOrderFactsSchema.safeParse({ ...order, givesBackAs: null }).success).toBe(true);
       expect(ApprovalOrderFactsSchema.safeParse({ ...order, type: 'sale' }).success).toBe(false);
+      // UN-158: where it stands, what the store keeps and what already goes back (left out by an older server, as above).
+      const kept = { ...order, status: 'cancelled', keptCents: 50_000, dueCents: 0 };
+      expect(ApprovalRequestViewSchema.parse({ ...view, order: kept }).order).toEqual(kept);
+      expect(ApprovalOrderFactsSchema.safeParse({ ...kept, status: 'lost' }).success).toBe(false);
     });
 
     it("S1-78: adding a customer to an earlier day's sale names the customer, and the manager sees them as the server has them", () => {

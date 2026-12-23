@@ -209,6 +209,16 @@ export const ApprovalOrderFactsSchema = z.object({
   givesBackCents: z.number().int(),
   /** How, as the register said (null: it didn't say). */
   givesBackAs: z.enum(DEPOSIT_GIVE_BACK_WAYS).nullable(),
+  /**
+   * UN-158: where the order stands, so the manager can tell money already owed back from money the store kept: approving
+   * more than `dueCents` on a cancelled layaway gives back some of `keptCents`. All three are left out by a server from
+   * before it.
+   */
+  status: z.enum(['open', 'ready', 'picked_up', 'cancelled']).optional(),
+  /** The fee the store keeps on it now (0 while it is open). */
+  keptCents: z.number().int().optional(),
+  /** What already has to go back to the customer (0 while it is open). */
+  dueCents: z.number().int().optional(),
 });
 export type ApprovalOrderFacts = z.infer<typeof ApprovalOrderFactsSchema>;
 

@@ -340,8 +340,9 @@ describe('orders (layaway / special orders)', () => {
     expect(latePaymentRule({ type: 'layaway', status: 'cancelled' })).toEqual({ choice: 'keep', only: false });
     expect(latePaymentRule({ type: 'special_order', status: 'cancelled' })).toEqual({ choice: 'give_back', only: false });
     for (const type of ['layaway', 'special_order'] as const) expect(latePaymentRule({ type, status: 'picked_up' })).toEqual({ choice: 'give_back', only: true });
-    expect(LatePaymentDecisionSchema.parse({ orderId: 'o1', choice: 'give_back', reason: ' Paid on time ' })).toEqual({ orderId: 'o1', choice: 'give_back', reason: 'Paid on time' });
-    for (const bad of [{ orderId: 'o1', choice: 'split' }, { orderId: 'o1' }, { orderId: 'o1', choice: 'keep', reason: ' ' }]) expect(LatePaymentDecisionSchema.safeParse(bad).success).toBe(false);
+    expect(LatePaymentDecisionSchema.parse({ orderId: 'o1', choice: 'give_back', amountCents: 2000, reason: ' Paid on time ' })).toEqual({ orderId: 'o1', choice: 'give_back', amountCents: 2000, reason: 'Paid on time' });
+    // The amount the manager saw is part of the decision: without it (or with none) there is nothing to check the sale against.
+    for (const bad of [{ orderId: 'o1', choice: 'split', amountCents: 2000 }, { orderId: 'o1', amountCents: 2000 }, { orderId: 'o1', choice: 'keep', amountCents: 2000, reason: ' ' }, { orderId: 'o1', choice: 'keep' }, { orderId: 'o1', choice: 'keep', amountCents: 0 }]) expect(LatePaymentDecisionSchema.safeParse(bad).success).toBe(false);
     expect(orderFeeChangeWords({ kind: 'late_kept', amountCents: 2000 })).toBe('$20.00 came in after it was closed: the store keeps it');
     expect(orderFeeChangeWords({ kind: 'late_given_back', amountCents: 2000 })).toBe('$20.00 came in after it was closed: it goes back to the customer');
     expect(orderFeeChangeWords({ kind: 'given_back', amountCents: 2000 })).toBe('$20.00 of what the store kept goes back to the customer'); // UN-158

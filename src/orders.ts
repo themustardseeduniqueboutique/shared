@@ -321,6 +321,11 @@ export type LatePaymentChoice = (typeof LATE_PAYMENT_CHOICES)[number];
 export const LatePaymentDecisionSchema = z.object({
   orderId: id,
   choice: z.enum(LATE_PAYMENT_CHOICES),
+  /**
+   * The payment as the manager's screen showed it. The kept sale can be sent again with other contents: the api refuses
+   * the decision when the payment isn't this amount any more, and books it only while it still is.
+   */
+  amountCents: z.int().min(1),
   /** Why it isn't what the store does by itself (`latePaymentRule`): the api refuses the other choice without it. */
   reason: z.string().trim().min(2).max(300).optional(),
 });
