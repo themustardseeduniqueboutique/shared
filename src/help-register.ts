@@ -232,7 +232,7 @@ export const REGISTER_HELP: HelpTopic[] = [
     ],
     manager: [
       'Returns without a receipt.',
-      'Final-sale items.',
+      'Final-sale items, food and anything else marked No returns, and items bought on a layaway. If the store set its registers to refuse these, nobody can take them back here.',
       'Purchases older than the return window.',
       'Giving money back a different way than it was paid (Refund another way).',
     ],

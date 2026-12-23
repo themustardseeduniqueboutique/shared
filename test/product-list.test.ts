@@ -55,6 +55,7 @@ describe('product list filter', () => {
       status: 'all',
       finalSale: false,
       noPoints: true,
+      noReturns: true,
       noDiscounts: true,
       nonStock: false,
       onWebsite: true,

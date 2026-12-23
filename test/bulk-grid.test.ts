@@ -133,6 +133,7 @@ describe('describeGridSave', () => {
 
   it('gives the columns alone in words, for the preview before a save', () => {
     expect(gridColumnWords(['weightGrams', 'priceCents', 'finalSale', 'costCents', 'categoryId'])).toBe('price, cost, weight, category and final sale');
+    expect(gridColumnWords(['noReturns', 'noPoints'])).toBe('no points and no returns');
     expect(gridColumnWords(['barcode'])).toBe('barcode');
     expect(gridColumnWords([])).toBe('');
   });

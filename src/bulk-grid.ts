@@ -7,7 +7,7 @@ import { WeightGramsSchema } from './website-catalog.js';
  * Edit in a grid (X-49 step 3, owner D73): the products a filter or a selection gives, as a
  * spreadsheet with one row per item, saved as ONE bulk edit batch however many rows changed
  * (preview first; Activity; undo for 30 days, as any bulk edit). A product's columns (name, weight,
- * category, vendor, brand, tax class, website, final sale, points) are the same on every row of that
+ * category, vendor, brand, tax class, website, final sale, points, returns) are the same on every row of that
  * product; an item's columns (SKU, barcode, price, cost) are its own.
  *
  * The grid loads its rows a block at a time as they come into view, keeps every change until it is
@@ -43,11 +43,12 @@ export const GRID_COLUMNS = [
   'onWebsite',
   'finalSale',
   'noPoints',
+  'noReturns',
 ] as const;
 export type GridColumn = (typeof GRID_COLUMNS)[number];
 
 /** The product's columns: every item of a product shows (and changes) the same value. */
-export const GRID_PRODUCT_COLUMNS = ['name', 'weightGrams', 'categoryId', 'vendorId', 'brandId', 'taxClassId', 'onWebsite', 'finalSale', 'noPoints'] as const;
+export const GRID_PRODUCT_COLUMNS = ['name', 'weightGrams', 'categoryId', 'vendorId', 'brandId', 'taxClassId', 'onWebsite', 'finalSale', 'noPoints', 'noReturns'] as const;
 export type GridProductColumn = (typeof GRID_PRODUCT_COLUMNS)[number];
 /** The item's own columns. */
 export const GRID_ITEM_COLUMNS = ['sku', 'barcode', 'priceCents', 'costCents'] as const;
@@ -70,6 +71,7 @@ export const GRID_COLUMN_LABELS: Record<GridColumn, string> = {
   onWebsite: 'On website',
   finalSale: 'Final sale',
   noPoints: 'No points',
+  noReturns: 'No returns',
 };
 
 /** A product's values in the grid. */
@@ -83,6 +85,8 @@ export interface GridProductValues {
   onWebsite: boolean;
   finalSale: boolean;
   noPoints: boolean;
+  /** Not taken back (food, for one; return-policy.ts). */
+  noReturns: boolean;
 }
 
 /** An item's values in the grid. */
@@ -107,6 +111,7 @@ export const GridProductChangeSchema = z
     onWebsite: z.boolean(),
     finalSale: z.boolean(),
     noPoints: z.boolean(),
+    noReturns: z.boolean(),
   })
   .partial()
   .strict();
@@ -137,6 +142,7 @@ const GridProductShownSchema = z
     onWebsite: z.boolean(),
     finalSale: z.boolean(),
     noPoints: z.boolean(),
+    noReturns: z.boolean(),
   })
   .partial()
   .strict();

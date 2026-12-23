@@ -71,6 +71,9 @@ describe('request schemas', () => {
   });
 
   it('describes a change in words', () => {
+    expect(describeBulkChange(BulkEditChangeSchema.parse({ noReturns: true }))).toBe('No returns');
+    expect(describeBulkChange(BulkEditChangeSchema.parse({ noReturns: false }))).toBe('Returns allowed');
+    expect(bulkChangeFields(BulkEditChangeSchema.parse({ noReturns: true }))).toEqual(['noReturns']);
     expect(describeBulkChange(BulkEditChangeSchema.parse({ price: { mode: 'percent', basisPoints: -2500 }, rounding: 'end99', categoryId: 'c1', finalSale: true }), { category: 'Clearance' })).toBe(
       'Price −25 %, ending .99 · category Clearance · final sale',
     );
