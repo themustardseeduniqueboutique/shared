@@ -56,7 +56,7 @@ export interface ProductListPage {
 export const NONE_PARAM = 'none';
 
 const ID_FIELDS = ['categoryId', 'brandId', 'vendorId', 'taxClassId'] as const;
-const BOOL_FIELDS = ['includeSubcategories', 'finalSale', 'noPoints', 'noReturns', 'noDiscounts', 'nonStock', 'onWebsite', 'missingWeight', 'includeInactive'] as const;
+const BOOL_FIELDS = ['includeSubcategories', 'finalSale', 'onSalePriceList', 'noPoints', 'noReturns', 'noDiscounts', 'nonStock', 'onWebsite', 'missingWeight', 'includeInactive'] as const;
 /** Written to an address (includeInactive is read from old links, and written as status). */
 const WRITE_BOOL_FIELDS = BOOL_FIELDS.filter((k) => k !== 'includeInactive');
 const CENTS_FIELDS = ['priceMinCents', 'priceMaxCents', 'costMinCents', 'costMaxCents'] as const;
@@ -195,6 +195,16 @@ export const PRODUCT_BUILT_IN_VIEWS: readonly BuiltInProductView[] = [
   /** On the website with no shipping weight (the website needs one to charge shipping). */
   { key: 'needs-weight', name: 'Needs a weight', filter: { onWebsite: true, missingWeight: true } },
   { key: 'needs-attention', name: 'Needs attention', filter: { problems: [...PRODUCT_PROBLEMS] } },
+];
+
+/**
+ * Three lists to go through before clearance prices are ticked Final Sale: items whose price, Final sale mark and No
+ * points mark don't agree. Links to the Products list; nothing changes by looking.
+ */
+export const PRODUCT_CLEARANCE_CHECKS: readonly BuiltInProductView[] = [
+  { key: 'on-list-not-final', name: 'On a sale price list, not Final sale', filter: { onSalePriceList: true, finalSale: false } },
+  { key: 'final-not-on-list', name: 'Final sale, not on a sale price list', filter: { onSalePriceList: false, finalSale: true } },
+  { key: 'no-points-neither', name: 'No points, but neither of those', filter: { onSalePriceList: false, finalSale: false, noPoints: true } },
 ];
 
 /** A saved view: every manager sees the same ones. */

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isReturnedLine, loyaltyEligibleCents, pointsEarnedFor, pointsForValue, pointsToReverse, type LoyaltySettings } from './customers.js';
+import { earnsAsSold } from './return-policy.js';
 import type { SaleRecord } from './schemas.js';
 
 /**
@@ -68,6 +69,12 @@ export interface ReceiptPointsInput {
   settings: LoyaltySettings;
   /** Items on this sale that earn no points (the register's catalog flags). */
   noPointsVariantIds: ReadonlySet<string>;
+  /**
+   * Items on this sale marked final sale: they earn nothing either, unless the line itself says how it was sold
+   * (`finalSale`), which goes first: the same item can be on a sale at its clearance price and at its full price.
+   * Missing = none.
+   */
+  finalSaleVariantIds?: ReadonlySet<string>;
   /** Each receipt this sale returns items from: its points (null = it earned none; missing = not known). */
   originals: ReadonlyMap<string, OriginalPoints | null | undefined>;
   /** This register's returns from the same receipts that the API hasn't booked yet (they sync first). */
@@ -104,7 +111,10 @@ export function receiptPoints(input: ReceiptPointsInput): ReceiptPoints | null {
   if (!sale.customerId) return null;
   mine.add(sale.customerId);
 
-  const forPoints = { ...sale, lines: sale.lines.filter((l) => !input.noPointsVariantIds.has(l.variantId)) };
+  const forPoints = {
+    ...sale,
+    lines: sale.lines.filter((l) => earnsAsSold(l, { noPoints: input.noPointsVariantIds.has(l.variantId), finalSale: !!input.finalSaleVariantIds?.has(l.variantId) })),
+  };
   const earned = pointsEarnedFor(loyaltyEligibleCents(forPoints), settings);
 
   let takenBack = 0;

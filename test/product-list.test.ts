@@ -54,6 +54,7 @@ describe('product list filter', () => {
       stock: 'low',
       status: 'all',
       finalSale: false,
+      onSalePriceList: false,
       noPoints: true,
       noReturns: true,
       noDiscounts: true,

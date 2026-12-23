@@ -1,4 +1,5 @@
 import type { OrderType } from './orders.js';
+import type { Promotion } from './promotions.js';
 import type { SaleLine } from './schemas.js';
 
 /**
@@ -25,6 +26,20 @@ export const EXCLUDED_RETURN_WORDS: Record<ExcludedReturn, string> = {
 /** Was this line sold as final sale? What the sale recorded; when it recorded nothing, the product's mark now. */
 export function soldAsFinalSale(line: Pick<SaleLine, 'finalSale'>, productMark: boolean): boolean {
   return line.finalSale ?? productMark;
+}
+
+/** Is an item being sold final sale? Its product is marked so, or the promotion that set its price is a clearance price. */
+export function sellsAsFinalSale(productMark: boolean, pricedBy?: Pick<Promotion, 'finalSale'> | null): boolean {
+  return productMark || !!pricedBy?.finalSale;
+}
+
+/**
+ * Does this sold line's item earn points? Not when it was sold as final sale (what the line says; when it says nothing,
+ * the product's mark now), nor when the product is marked "No points". The register and the API both ask this, so the
+ * receipt's "Points earned" is what the server books.
+ */
+export function earnsAsSold(line: Pick<SaleLine, 'finalSale'>, product: { finalSale: boolean; noPoints: boolean }): boolean {
+  return !product.noPoints && !soldAsFinalSale(line, product.finalSale);
 }
 
 /**

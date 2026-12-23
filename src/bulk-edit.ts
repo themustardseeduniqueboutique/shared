@@ -55,6 +55,11 @@ export const BulkEditFilterSchema = z.object({
   priceMaxCents: cents.optional(),
   stock: z.enum(BULK_STOCK_FILTERS).default('any'),
   finalSale: z.boolean().optional(),
+  /**
+   * On the price list of a "Sale prices" promotion every customer gets, running today (true), or on none (false). With
+   * `finalSale` and `noPoints` it finds the items whose marks and prices don't agree (PRODUCT_CLEARANCE_CHECKS).
+   */
+  onSalePriceList: z.boolean().optional(),
   /** Items not for sale too (default: only items for sale). */
   includeInactive: z.boolean().default(false),
   /** Exactly these items (e.g. picked on the Stock page); the other criteria still apply. */

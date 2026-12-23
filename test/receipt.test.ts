@@ -271,6 +271,17 @@ describe('gift receipts', () => {
     expect(text).not.toMatch(/\$|TOTAL|Subtotal|^Cash\s|discount/im);
     expect(text).not.toMatch(/-{10}\n\s*\n?-{10}/); // no empty section where the totals were
     expect(lines.some((l) => l.kind === 'barcode')).toBe(true);
+    // Sold as final sale: said under the item, on the receipt and on the gift receipt, within the slip's width; never on a returned line.
+    const final = { ...sale, lines: sale.lines.map((l) => (l.lineId === 'l1' ? { ...l, finalSale: true } : { ...l, finalSale: false })) };
+    for (const gift of [false, true]) {
+      const printed = toText(build(final, { name: 'The Mustard Seed', addressLines: [] }, { width: 32, gift }), 32).split('\n');
+      expect(printed.filter((x) => x === '  Final sale')).toHaveLength(1);
+      expect(printed.indexOf('  Final sale')).toBeLessThan(printed.findIndex((x) => x.startsWith('Linen dress')));
+      expect(Math.max(...printed.map((x) => x.length))).toBeLessThanOrEqual(32);
+      expect(text).not.toContain('Final sale');
+    }
+    const back = { ...final, kind: 'return' as const, lines: final.lines.map((l) => ({ ...l, returned: true })) };
+    expect(toText(build(back, { name: 'The Mustard Seed', addressLines: [] }, { width: 32 }), 32)).not.toContain('Final sale');
     // The normal receipt still has its prices.
     expect(toText(build(sale, { name: 'The Mustard Seed', addressLines: [] }, { width: 42 }), 42)).toMatch(/\$/);
   });
