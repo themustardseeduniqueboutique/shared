@@ -201,6 +201,12 @@ describe('verifySaleRecord with cash rounding', () => {
     expect(verifySaleRecord(sale(13, 1002, [card(1000, 'ref-9'), rounding(2)]))).toEqual([expect.stringMatching(/right after the cash/)]);
   });
 
+  it('refuses a rounding under the id of the cash it rounds: each payment has its own', () => {
+    expect(verifySaleRecord(sale(17, 247, [cash(245), { ...rounding(2), id: 't17-0' }]))).toEqual(['tender t17-0: duplicate id']);
+    const back = sale(18, 247, [cash(245), rounding(2)]);
+    expect(verifySaleRecord(returnOf(19, back, [cash(-245), { ...rounding(-2), id: 'r19-0' }]))).toEqual(['tender r19-0: duplicate id']);
+  });
+
   it('refuses card, account or check details on a rounding tender', () => {
     expect(verifySaleRecord(sale(14, 247, [cash(245), { ...rounding(2), accountId: 'cust-1' }]))).toEqual([expect.stringMatching(/carries no card, account or check details/)]);
     expect(verifySaleRecord(sale(15, 247, [cash(245), { ...rounding(2), reference: '1001' }]))).toEqual([expect.stringMatching(/carries no card, account or check details/)]);
