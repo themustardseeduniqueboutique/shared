@@ -290,6 +290,8 @@ export interface PromotionDecision {
    * none of them, whichever saves more than the cashier's discounts on those lines together.
    */
   saleWide?: boolean;
+  /** It is a clearance price: the line is final sale when it applies (return-policy.ts `sellsAsFinalSale`). */
+  finalSale?: boolean;
 }
 
 export interface AppliedPromotion {
@@ -298,6 +300,8 @@ export interface AppliedPromotion {
   /** The promotion's name, printed on the receipt as the line discount's label. */
   name: string;
   discountCents: number;
+  /** It is a clearance price: what sells at it is final sale. */
+  finalSale?: boolean;
 }
 
 interface PromotionIndex {
@@ -502,7 +506,7 @@ export function decidePromotions(
     const manual = Math.max(0, line.manualDiscountCents ?? 0);
     const deal = dealWins.get(b.p.id);
     const wins = deal === undefined ? b.cents > manual : deal;
-    out.push({ lineId: line.lineId, promotionId: b.p.id, name: b.p.name, promotionCents: b.cents, manualCents: manual, applied: wins ? 'promotion' : 'manual', ...(deal === undefined ? {} : { saleWide: true }) });
+    out.push({ lineId: line.lineId, promotionId: b.p.id, name: b.p.name, promotionCents: b.cents, manualCents: manual, applied: wins ? 'promotion' : 'manual', ...(deal === undefined ? {} : { saleWide: true }), ...(b.p.finalSale ? { finalSale: true } : {}) });
   }
   return out;
 }
@@ -515,7 +519,7 @@ export function applyPromotions(
 ): AppliedPromotion[] {
   return decidePromotions(lines, promotions, opts)
     .filter((d) => d.applied === 'promotion')
-    .map((d) => ({ lineId: d.lineId, promotionId: d.promotionId, name: d.name, discountCents: d.promotionCents }));
+    .map((d) => ({ lineId: d.lineId, promotionId: d.promotionId, name: d.name, discountCents: d.promotionCents, ...(d.finalSale ? { finalSale: true } : {}) }));
 }
 
 /**
