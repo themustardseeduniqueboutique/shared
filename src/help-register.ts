@@ -87,7 +87,10 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'pin-trouble',
         title: 'Wrong or forgotten PIN',
         steps: [
-          'After 5 wrong PINs in a row your name is locked for a minute, and managers are told.',
+          "After 5 wrong PINs in a row your name is locked for a minute, and managers are told. While it is locked you can't sign in, approve or use the time clock.",
+          'Another lock within a day lasts longer: 5 minutes, then 15, then an hour. After your right PIN, the next lock is a minute again.',
+          'After 15 wrong PINs at one register in 10 minutes, whoever typed them, that register takes no PINs for 5 minutes.',
+          "An admin can lift your lockout early in the back office (To review, then Lift lockout) once they know it was you: it ends within a minute while the register is online. The register's 5 minutes end by themselves.",
           'Forgot it? An admin sets a new PIN in the back office (Staff, then PIN), and you choose your own at your next sign-in.',
         ],
       },
@@ -167,7 +170,7 @@ export const REGISTER_HELP: HelpTopic[] = [
       'More… has everything else: held sales, notes, Clear sale, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, Day so far and closing the day.',
       'The top bar says All sent when every sale has been sent, or "N refused: tell a manager" in red while the server has refused a sale. Selling works without internet: sales send by themselves when it is back. Tap Offline in the top bar to see what still works and what needs the server.',
     ],
-    manager: ['Discounts and price changes.', 'Opening the drawer without a sale.', 'Custom items over the store limit.', 'Tax-exempt sales on an expired certificate.'],
+    manager: ['Discounts and price changes.', 'Opening the drawer without a sale.', 'Custom items over the store limit.', 'Tax-exempt sales on an expired certificate, a certificate typed in for one sale, or one that differs from the one on file.'],
     related: ['returns', 'customers', 'gift-cards', 'layaways', 'more', 'training'],
   },
   {
@@ -288,6 +291,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'A smaller first deposit than the screen says, none at all, or a later Pay by date needs a manager: the register asks.',
           'The order slip prints with what is still owed.',
           "Layaways and special orders need the internet (Erply's offline mode can't do them either): with no internet, write it down and enter it when the internet is back.",
+          "Training mode can't start a layaway, as it would be a real one: start your first real one with a manager beside you.",
         ],
       },
       {
@@ -338,6 +342,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Search by name, phone or email, and tap the customer: they go on the sale and their details open.',
           "On a phone or tablet, Scan with camera reads the barcode on a customer's card into the search.",
           'Tap Done. The sale shows their name, points and store credit on one line.',
+          "Offline, the search finds no one: type the customer's phone number (all 10 digits) or scan their loyalty card, then tap Use … for this sale. The server finds them when the sale is sent, and they get its points.",
         ],
       },
       {
@@ -379,9 +384,10 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'tax-exempt',
         title: 'Tax-exempt sale',
         steps: [
-          'More…, then Tax-exempt sale.',
-          "Use the customer's certificate on file, or type the certificate number and issuing state.",
-          'An expired certificate needs a manager.',
+          'Add the customer: their certificate on file makes the sale tax exempt by itself while it is valid. Charge tax on this sale takes it off.',
+          'An expired certificate charges tax: tap Manager: exempt this sale anyway, and a manager approves it.',
+          "A buyer whose certificate isn't on a customer record: More…, then Tax-exempt sale. Choose the exemption, type the certificate number and issuing state, and a manager approves it.",
+          'If the back office changed or removed the certificate meanwhile, a manager approves the exemption when the sale is paid.',
         ],
       },
       { id: 'price-check', title: 'Price check and stock (F7)', steps: ['Scan or type the item: you see its price, how many you can sell now (Can sell) and how many are on order.', 'Items on a layaway, or held for a special order that has arrived, are in the store but not for sale. The lookup says so under the number, for example 3 in stock, 1 on layaway.', 'Add to sale puts it on the current sale.'] },
@@ -517,7 +523,8 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'different',
         title: 'What is different in training',
         steps: [
-          'Cards go to a test terminal that charges nobody, and the cash drawer never opens.',
+          'Cards go to a practice terminal that charges nobody and approves every card. To practise a declined card: More…, then Practise a declined card.',
+          'The cash drawer never opens.',
           'Customers, products, layaways, gift card moves, emailed receipts and register setup are turned off.',
           'Clock in / out still records your real hours.',
         ],
@@ -637,7 +644,7 @@ export const STAFF_QUICK_START: HelpGuide = {
   id: 'staff',
   title: 'Your first day at the register',
   intro:
-    'The everyday steps, in the order you need them. Before the store switches to the new register, everyone practises them in training mode (a manager starts it in Settings). On the register, Help (F1) explains the screen you are on.',
+    "The everyday steps, in the order you need them. Before the store switches to the new register, everyone practises them in training mode (a manager starts it in Settings). Training mode can't start a layaway, mark an order arrived or email a receipt, as they would change real records: do those with a manager beside you the first time. On the register, Help (F1) explains the screen you are on.",
   sections: [
     { heading: 'Sign in', topic: 'login', tasks: ['sign-in', 'clock'] },
     { heading: 'Open the day', topic: 'day', tasks: ['open'] },
@@ -645,7 +652,7 @@ export const STAFF_QUICK_START: HelpGuide = {
     { heading: 'Discounts', topic: 'sell', tasks: ['discount'] },
     { heading: "The customer's screen", topic: 'customer-display', tasks: ['shows'] },
     { heading: 'Gift cards', topic: 'gift-cards', tasks: ['sell', 'pay'] },
-    { heading: 'Layaways', topic: 'layaways', tasks: ['layaway', 'pay-pickup'] },
+    { heading: "Layaways (training mode can't start one)", topic: 'layaways', tasks: ['layaway', 'pay-pickup'] },
     { heading: 'Returns and exchanges', topic: 'returns', tasks: ['with-receipt', 'refund', 'exchange'] },
     { heading: 'Close the day', topic: 'day', tasks: ['close'] },
   ],

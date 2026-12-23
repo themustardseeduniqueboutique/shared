@@ -13,7 +13,7 @@ import type { TenderType } from './tender.js';
  *    matching is built (ACC-03, plan H-04);
  *  - a card payment on another card machine (G-01): only a manager's approval stands behind it;
  *  - a check: only its number, when the cashier typed one.
- * So a copy of a register's key could "sell" a gift card for any of these and spend it in the shop.
+ * So the server asks for more than the register's word when one of these pays for a gift card.
  * For a store register's sale that puts value on a gift card (sold or topped up):
  *  - the API lists it for review with each payment's reference, to match against the card batch, the
  *    other machine's batch or the bank deposit;

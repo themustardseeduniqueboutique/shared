@@ -180,7 +180,7 @@ export type GiftCardDetail = z.infer<typeof GiftCardDetailSchema>;
 
 // ---------- register endpoints ----------
 
-/** Codes this short (Erply's 6- and 8-digit cards) are guessable: registers limit how often they can be checked. */
+/** Codes this short (Erply's 6- and 8-digit cards): registers limit how often they can be checked. */
 export const GIFT_CARD_SHORT_CODE_MAX_LENGTH = 8;
 export function isShortGiftCardCode(code: string): boolean {
   return code.length <= GIFT_CARD_SHORT_CODE_MAX_LENGTH;

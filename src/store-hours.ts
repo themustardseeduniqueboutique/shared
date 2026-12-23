@@ -4,10 +4,8 @@ import { STORE_TIME_ZONE } from './promotions.js';
 /**
  * E-14 (owner D100, 2026-12-14): the store's opening hours, kept by the api (a manager or an
  * admin sets them in the back office, Settings → Opening hours). Day closings flags a register day
- * opened, used or closed outside them, or on a date the store is closed: a copy of a register's key can
- * send a whole made-up day (a Sunday the store was closed, "selling" gift cards for cash) that overlaps
- * none of the register's real days and shares no date with them. Until the hours are set, nothing is
- * flagged, and the back office says so.
+ * opened, used or closed outside them, or on a date the store is closed, so that someone looks at it.
+ * Until the hours are set, nothing is flagged, and the back office says so.
  *
  * Times are the store's own (wall clock, STORE_TIME_ZONE). A close at or before the open is past
  * midnight (a late night ends the next morning).
@@ -16,8 +14,8 @@ import { STORE_TIME_ZONE } from './promotions.js';
 /**
  * The margin either side of the hours, in minutes: a register day may be opened up to an hour before
  * opening (counting the float before the doors open) and used and closed up to an hour after closing
- * (the last customer, counting the drawer and the bank deposit). Wider would let a made-up day hide in
- * the evening or early morning; narrower would flag a normal late close.
+ * (the last customer, counting the drawer and the bank deposit). Narrower would
+ * flag a normal late close.
  */
 export const STORE_HOURS_MARGIN_MINUTES = 60;
 
