@@ -97,14 +97,16 @@ describe('the help says what the register does', () => {
     const marked = g.sections.filter((s) => /training mode/i.test(s.heading)).map((s) => s.heading);
     expect(marked).toEqual(["Layaways (training mode can't start one)"]);
     expect(steps('layaways', 'layaway')).toContain("Training mode can't start a layaway, as it would be a real one: start your first real one with a manager beside you.");
-    // The guide says everyone practises its steps in training mode: the mark is the exception.
+    // The guide says everyone practises its steps in training mode, and names the three steps in it that training
+    // mode refuses (pos service.ts: createOrder, markOrderArrived, emailReceipt).
     expect(g.intro).toMatch(/everyone practises them in training mode/);
+    expect(g.intro).toContain("Training mode can't start a layaway, mark an order arrived or email a receipt, as they would change real records");
   });
 
   it('a wrong PIN: locks of 1, then 5, 15 and 60 minutes, the register-wide pause, and an admin lifting it early (UN-179, D119)', () => {
     expect(steps('login', 'pin-trouble')).toEqual([
       "After 5 wrong PINs in a row your name is locked for a minute, and managers are told. While it is locked you can't sign in, approve or use the time clock.",
-      'Another lock within a day lasts longer: 5 minutes, then 15, then an hour. Once you sign in with your right PIN, the next lock is a minute again.',
+      'Another lock within a day lasts longer: 5 minutes, then 15, then an hour. After your right PIN, the next lock is a minute again.',
       'After 15 wrong PINs at one register in 10 minutes, whoever typed them, that register takes no PINs for 5 minutes.',
       "An admin can lift your lockout early in the back office (To review, then Lift lockout) once they know it was you: it ends within a minute while the register is online. The register's 5 minutes end by themselves.",
       'Forgot it? An admin sets a new PIN in the back office (Staff, then PIN), and you choose your own at your next sign-in.',
@@ -114,9 +116,9 @@ describe('the help says what the register does', () => {
   it('a tax-exempt sale: the certificate on file applies by itself; a manager approves an expired, typed-in or changed one (UN-180)', () => {
     expect(steps('more', 'tax-exempt')).toEqual([
       'Add the customer: their certificate on file makes the sale tax exempt by itself while it is valid. Charge tax on this sale takes it off.',
-      'An expired certificate charges tax: a manager can tap Manager: exempt this sale anyway.',
-      "A buyer whose certificate isn't on a customer record: More…, then Tax-exempt sale. Type the certificate number and issuing state, and a manager approves it.",
-      'If the certificate on file was changed or removed in the back office, a manager approves the exemption on the sale too.',
+      'An expired certificate charges tax: tap Manager: exempt this sale anyway, and a manager approves it.',
+      "A buyer whose certificate isn't on a customer record: More…, then Tax-exempt sale. Choose the exemption, type the certificate number and issuing state, and a manager approves it.",
+      'If the back office changed or removed the certificate meanwhile, a manager approves the exemption when the sale is paid.',
     ]);
     expect(REGISTER_HELP.find((t) => t.id === 'sell')!.manager).toContain(
       'Tax-exempt sales on an expired certificate, a certificate typed in for one sale, or one that differs from the one on file.',
