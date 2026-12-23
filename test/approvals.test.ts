@@ -47,7 +47,7 @@ function record(approvals: unknown[]) {
   };
 }
 
-describe('server-checked approvals (S1-03)', () => {
+describe('server-checked approvals', () => {
   it('a record keeps the proof on an approval, and an approval without one stays without one', () => {
     const parsed = SaleRecordSchema.parse(
       record([
@@ -66,7 +66,7 @@ describe('server-checked approvals (S1-03)', () => {
     expect(SERVER_CHECKED_APPROVALS).toEqual(['return_without_receipt', 'refund_tender_change']);
     // R-14: a customer added to a sale from an earlier day (customer-claim.test.ts).
     expect(SERVER_CHECKED_ACTIONS).toEqual(['return_without_receipt', 'refund_tender_change', 'cash_movement', 'close_day', 'card_other_machine', 'gift_card_unchecked_payment', 'order_cancel', 'add_customer_later']);
-    // S1-43: giving back a layaway's or special order's deposit (its subject is the order).
+    // Giving back a layaway's or special order's deposit (its subject is the order).
     expect(SERVER_CHECKED_ORDER_APPROVALS).toEqual(['order_cancel']);
     expect(APPROVAL_ACTION_TEXT.order_cancel).toBe('Give back a layaway or special order deposit');
     expect(ApprovalCheckRequestSchema.safeParse({ ...{ saleId: SALE, approverId: 'manager-1', pin: '48213' }, action: 'order_cancel', amountCents: 100_000 }).success).toBe(true);
@@ -84,10 +84,10 @@ describe('server-checked approvals (S1-03)', () => {
     }
     expect(ApprovalCheckResponseSchema.parse({ action: 'return_without_receipt', approvedBy: 'manager-1', proof: 'v1.1.x', checkedAt: '2026-12-08T15:00:00.000Z' }).proof).toBe('v1.1.x');
   });
-  it('S1-33: the request may say how much the approval covers, the answer what the proof covers and until when', () => {
+  it('the request may say how much the approval covers, the answer what the proof covers and until when', () => {
     const ok = { saleId: SALE, action: 'return_without_receipt', approverId: 'manager-1', pin: '48213', amountCents: 4330 };
     expect(ApprovalCheckRequestSchema.parse(ok)).toEqual(ok);
-    // Left out by a register from before S1-33: the server reads it as $0.00.
+    // Left out by a register from before it: the server reads it as $0.00.
     expect(ApprovalCheckRequestSchema.parse({ ...ok, amountCents: undefined }).amountCents).toBeUndefined();
     for (const amountCents of [-1, 1.5, 100_000_001, '4330']) expect(ApprovalCheckRequestSchema.safeParse({ ...ok, amountCents }).success).toBe(false);
     const answer = { action: 'return_without_receipt', approvedBy: 'manager-1', proof: 'v2.1.4330.x', checkedAt: '2026-12-08T15:00:00.000Z', amountCents: 4330, expiresAt: '2026-12-08T16:00:00.000Z' };
@@ -95,7 +95,7 @@ describe('server-checked approvals (S1-03)', () => {
     expect(APPROVAL_PROOF_MAX_AGE_MINUTES).toBe(60);
   });
 
-  it("S1-35: a cash movement's or a day close's approval can be checked by the server, and its proof rides on the day event", () => {
+  it("a cash movement's or a day close's approval can be checked by the server, and its proof rides on the day event", () => {
     expect(SERVER_CHECKED_CASH_APPROVALS).toEqual(['cash_movement', 'close_day']);
     const ask = { saleId: SALE, action: 'cash_movement', approverId: 'manager-1', pin: '48213', amountCents: 30000 };
     expect(ApprovalCheckRequestSchema.parse(ask)).toEqual(ask);
@@ -104,7 +104,7 @@ describe('server-checked approvals (S1-03)', () => {
     const base = { id: '00000000-0000-4000-8000-000000000002', shiftId: '00000000-0000-4000-8000-000000000003', registerId: 'reg-1', staffUserId: 'cashier-1', at: '2026-12-08T15:00:00.000Z' };
     const out = { ...base, type: 'movement', kind: 'out', amountCents: 30000, reason: 'Supplies', approvedBy: 'manager-1', approvalProof: 'v2.1765206000.30000.abc' };
     expect(ShiftEventSchema.parse(out)).toMatchObject({ approvalProof: 'v2.1765206000.30000.abc' });
-    // A register offline, or from before S1-35, sends none.
+    // A register offline, or from before the proof, sends none.
     const { approvalProof: _p, ...offline } = out;
     expect('approvalProof' in ShiftEventSchema.parse(offline)).toBe(false);
     expect(ShiftEventSchema.safeParse({ ...out, approvalProof: 'x'.repeat(201) }).success).toBe(false);
@@ -116,7 +116,7 @@ describe('server-checked approvals (S1-03)', () => {
     expect(CASH_APPROVAL_CHECK_TEXT.till).toBe('PIN checked at the register only');
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toMatch(/no manager's approval checked by the server \(a PIN checked at the register only, or none\)/);
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_close).toMatch(/approval checked by the server/);
-    // S1-39's carry-over: a manager's own cash out or drop needs the approval too, so the warning says so.
+    // A manager's own cash out or drop needs the approval too, so the warning says so.
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toMatch(/, or a manager's own cash out or drop to safe, has no manager's approval checked by the server/);
   });
 
@@ -168,7 +168,7 @@ describe('server-checked approvals (S1-03)', () => {
       expect(ApprovalListSchema.parse({ waiting: [], recent: [], serverTime: '2026-12-08T15:00:00.000Z' }).waiting).toEqual([]);
     });
 
-    it('S1-48: an order cancel says how the deposit goes back, and the manager sees the order as the server has it', () => {
+    it('an order cancel says how the deposit goes back, and the manager sees the order as the server has it', () => {
       expect(DEPOSIT_GIVE_BACK_WAYS).toEqual(['cash', 'gift_card', 'store_credit']);
       const cancel = { ...ask, action: 'order_cancel', amountCents: 50_000, givesBackAs: 'cash' };
       expect(ApprovalRequestCreateSchema.parse(cancel)).toEqual(cancel);
@@ -194,7 +194,7 @@ describe('server-checked approvals (S1-03)', () => {
       };
       const order = { number: 'L12', type: 'layaway', customerName: 'Bob Customer', depositHeldCents: 50_000, givesBackCents: 50_000, givesBackAs: 'cash' };
       expect(ApprovalRequestViewSchema.parse({ ...view, order })).toEqual({ ...view, order });
-      // A server from before S1-48 leaves it out; an order no longer there is null.
+      // A server from before it leaves it out; an order no longer there is null.
       expect(ApprovalRequestViewSchema.parse(view)).toEqual(view);
       expect(ApprovalRequestViewSchema.parse({ ...view, order: null }).order).toBeNull();
       expect(ApprovalOrderFactsSchema.safeParse({ ...order, givesBackAs: null }).success).toBe(true);
@@ -205,10 +205,10 @@ describe('server-checked approvals (S1-03)', () => {
       expect(ApprovalOrderFactsSchema.safeParse({ ...kept, status: 'lost' }).success).toBe(false);
     });
 
-    it("S1-78: adding a customer to an earlier day's sale names the customer, and the manager sees them as the server has them", () => {
+    it("adding a customer to an earlier day's sale names the customer, and the manager sees them as the server has them", () => {
       const add = { ...ask, action: 'add_customer_later', amountCents: 5208, customerId: 'cust-1' };
       expect(ApprovalRequestCreateSchema.parse(add)).toEqual(add);
-      // A register from before S1-78 names none: shared still reads it (the server refuses it).
+      // A register from before it names none: shared still reads it (the server refuses it).
       const { customerId: _none, ...older } = add;
       expect(ApprovalRequestCreateSchema.parse(older)).toEqual(older);
       for (const customerId of ['', 'x'.repeat(65), 42, null]) expect(ApprovalRequestCreateSchema.safeParse({ ...add, customerId }).success).toBe(false);
@@ -233,13 +233,13 @@ describe('server-checked approvals (S1-03)', () => {
       };
       const customer = { id: 'cust-1', name: 'Ann Customer' };
       expect(ApprovalRequestViewSchema.parse({ ...view, customer })).toEqual({ ...view, customer });
-      // A request that names none is null (its tap can't be used); a server from before S1-78 leaves it out.
+      // A request that names none is null (its tap can't be used); a server from before it leaves it out.
       expect(ApprovalRequestViewSchema.parse({ ...view, customer: null }).customer).toBeNull();
       expect(ApprovalRequestViewSchema.parse(view)).toEqual(view);
       expect(ApprovalCustomerFactsSchema.safeParse({ id: 'cust-1' }).success).toBe(false);
     });
 
-    it('S1-45: a refund another way than it was paid is one approval, named as such (cash for a card as well as store credit)', () => {
+    it('a refund another way than it was paid is one approval, named as such (cash for a card as well as store credit)', () => {
       expect(APPROVAL_ACTION_TEXT.refund_tender_change).toBe('Refund another way than it was paid');
     });
 

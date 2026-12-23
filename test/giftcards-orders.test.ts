@@ -154,7 +154,7 @@ describe('gift card lines and tenders in sale records', () => {
     expect(verifySaleRecord(record([line], [{ type: 'gift_card' }]))).toContain('tender t0: gift card tender needs the card code in accountId');
   });
 
-  it("E-14 S1-24: a receipt's last 4 only where the API fills in the card: a refund naming its payment, a card coming back with its receipt", () => {
+  it("E-14: a receipt's last 4 only where the API fills in the card: a refund naming its payment, a card coming back with its receipt", () => {
     const line = { lineId: 'l1', variantId: 'v1', quantity: 1, unitPriceCents: 1000, taxClassId: null };
     const masked = maskGiftCardCode(CODE);
     const refund = (t: Partial<SaleRecord['tenders'][number]>) => {
@@ -383,7 +383,7 @@ describe('gift cards online: who may use a card (owner rule, as the website plug
   });
 });
 
-describe('S1-02: cards the website issues wait for their order; refunds name the order', () => {
+describe('cards the website issues wait for their order; refunds name the order', () => {
   const order = '0b8f3c2e-5d1a-4c7e-9f2b-3a4d5e6f7a8b';
   const refund = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
 

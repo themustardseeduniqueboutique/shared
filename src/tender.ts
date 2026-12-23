@@ -3,7 +3,7 @@ import { assertCents, assertNonNegativeCents, type Cents } from './money.js';
 
 /**
  * 'online' = paid on the website (WooCommerce checkout: card, PayPal, etc.). Only the Online
- * Store register records it (S1-42: the API refuses it on a store register's sale, order payments
+ * Store register records it (the API refuses it on a store register's sale, order payments
  * included); a register can't refund it at the card terminal, so in-store returns of web orders go
  * to store credit, cash or a gift card (or are refunded on the website).
  *

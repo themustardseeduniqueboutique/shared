@@ -202,13 +202,13 @@ describe('summarizeShift', () => {
     expect(DAY_CLOSING_FLAG_TEXT.unapproved_movement).toContain('drop to safe');
   });
 
-  it('has words for every flag, an overlapping or late day included (S1-36)', () => {
+  it('has words for every flag, an overlapping or late day included', () => {
     expect(Object.keys(DAY_CLOSING_FLAG_TEXT).sort()).toEqual([...DAY_CLOSING_FLAGS].sort());
     expect(DAY_CLOSING_FLAG_TEXT.overlaps_another_day).toMatch(/another day open at the same time/);
     expect(DAY_CLOSING_FLAG_TEXT.overlaps_another_day).toMatch(/gift card sold for cash/);
   });
 
-  it('has words for S1-39: more receipts than the register counted, a cash record after the close, someone switched off', () => {
+  it('has words for more receipts than the register counted, a cash record after the close, someone switched off', () => {
     expect(DAY_CLOSING_FLAGS).toEqual(expect.arrayContaining(['more_receipts_than_counted', 'movement_after_close']));
     expect(DAY_CLOSING_FLAG_TEXT.more_receipts_than_counted).toMatch(/more receipts for this day than the register counted when it closed/);
     expect(DAY_CLOSING_FLAG_TEXT.movement_after_close).toMatch(/^A cash in, cash out or drop to safe reached the server after this day closed\./);
@@ -310,7 +310,7 @@ describe('summarizeShift', () => {
   });
 
   it("marks a manager's own request approved on their phone on the printed day closing, as Day closings does (QC Q166)", () => {
-    // Morgan's own pay-out, approved on Morgan's own phone (S1-39), and Casey's drop that Morgan approved.
+    // Morgan's own pay-out, approved on Morgan's own phone, and Casey's drop that Morgan approved.
     const own = ev({ ...base(20, '2026-11-30T19:00:00.000Z'), staffUserId: 'm1', type: 'movement', kind: 'out', amountCents: 2500, reason: 'Pay-out to a vendor', approvedBy: 'm1' });
     const drop = events[3]!;
     const z = summarizeShift({ type: 'z', shift, records: [s1], events: [events[0]!, own, drop], count: { closedAt: '2026-11-30T23:00:00.000Z', closedBy: 'm1', countedCents: 10000, leftInDrawerCents: 10000 } });

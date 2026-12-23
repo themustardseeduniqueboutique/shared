@@ -283,7 +283,7 @@ describe('where a refund goes', () => {
     expect(refundPartsOf({ funding: f, returnedBeforeCents: 0, returnedNowCents: 0 })).toEqual([]);
   });
 
-  it('E-14 S1-24: each gift card payment is its own share, named by its payment, so two cards ending the same way never merge', () => {
+  it('E-14: each gift card payment is its own share, named by its payment, so two cards ending the same way never merge', () => {
     // What a store register sees on another register's receipt: only each card's last 4.
     const gc = (amountCents: number, id: string, accountId: string) => ({ id, type: 'gift_card', amountCents, accountId });
     const s = sale(25, [{ lineId: 'a', variantId: 'dress', quantity: 1, unitPriceCents: 6000, taxClassId: null }], [gc(2500, 'gc-a', '****1234'), gc(3500, 'gc-b', '****1234')]);
@@ -310,7 +310,7 @@ describe('where a refund goes', () => {
     expect(shareKeyFor(SaleRecordSchema.shape.tenders.element.parse(points(100, 'c1')), s.id)).toEqual({ key: 'points:c1', type: 'points' });
   });
 
-  it('E-14 S1-24: a refund tender can name the payment it goes back to, and a masked number is never a card', () => {
+  it('E-14: a refund tender can name the payment it goes back to, and a masked number is never a card', () => {
     const t = SaleRecordSchema.shape.tenders.element.parse({ id: 'r1', type: 'gift_card', amountCents: -2500, accountId: '****1234', originalTender: { saleId: ID(25), tenderId: 'gc-a' } });
     expect(t.originalTender).toEqual({ saleId: ID(25), tenderId: 'gc-a' });
     expect(SaleRecordSchema.shape.tenders.element.parse({ id: 'r2', type: 'cash', amountCents: -100 }).originalTender).toBeUndefined();

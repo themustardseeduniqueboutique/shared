@@ -60,7 +60,7 @@ export function maskGiftCardCode(code: string): string {
 }
 
 /**
- * A number masked by `maskGiftCardCode` ("****1234"; E-14 S1-24: what a store register's receipt lookup
+ * A number masked by `maskGiftCardCode` ("****1234"; E-14: what a store register's receipt lookup
  * shows for a gift card), not a card: a real card's number never holds a `*`. Never load or create a
  * card from it. A record may carry one only where the API fills in the card from its own books (see
  * `verifyGiftCards`).
@@ -111,7 +111,7 @@ export function generateGiftCardCode(): string {
 
 /**
  * active = can pay and take value · disabled = turned off by a manager (lost, stolen, replaced) ·
- * pending = a digital card the website issued for an order that isn't in the books yet (S1-02): it
+ * pending = a digital card the website issued for an order that isn't in the books yet: it
  * holds nothing and can't pay or take value until that order arrives, then it is active.
  */
 export const GIFT_CARD_STATUSES = ['active', 'disabled', 'pending'] as const;
@@ -343,7 +343,7 @@ export const WebGiftCardIssueResponseSchema = z.object({
   /** false when this sale line had already been issued (a retry). */
   created: z.boolean(),
   /**
-   * S1-02: true until the order is in the books. The card can't pay yet; it becomes active when the
+   * True until the order is in the books. The card can't pay yet; it becomes active when the
    * pushed order's gift card line names it for this amount, so email the number after the push.
    */
   waitingForOrder: z.boolean().default(false),
@@ -367,7 +367,7 @@ export const WebGiftCardReleaseSchema = z.object({ saleId: z.uuid(), code: z.str
 export type WebGiftCardRelease = z.infer<typeof WebGiftCardReleaseSchema>;
 
 /**
- * A web order refunded onto the card it was paid with (saleId = the refund's return record). S1-02:
+ * A web order refunded onto the card it was paid with (saleId = the refund's return record).
  * `originalSaleId` is the order's sale (as on the return record): it must be in the books, and the
  * card gets back at most what it paid on that order, less what was refunded to it before.
  */
@@ -418,7 +418,7 @@ export const WebSavedGiftCardSchema = z.object({
   saved: z.boolean(),
   /** A transfer to someone else is waiting for them to accept. */
   transferPending: z.boolean(),
-  /** S1-02: issued for a web order that isn't in the books yet: it can't be used yet (show "Not ready yet", not a balance). */
+  /** Issued for a web order that isn't in the books yet: it can't be used yet (show "Not ready yet", not a balance). */
   waitingForOrder: z.boolean().default(false),
 });
 export const WebSavedGiftCardsResponseSchema = z.object({ cards: z.array(WebSavedGiftCardSchema) });
@@ -496,7 +496,7 @@ export function isGiftCardLine(line: Pick<SaleLine, 'variantId' | 'giftCardCode'
  * original sale line); the API takes the value back off the card and refuses the return if the
  * card no longer holds it. A card can't pay for, or receive a refund on, its own load.
  *
- * E-14 S1-24: a store register sees a gift card on a receipt it looked up by its last 4 only. Two
+ * E-14: a store register sees a gift card on a receipt it looked up by its last 4 only. Two
  * places may carry that masked number, because the API fills in the card from its own books before it
  * checks or stores the record (and checks it again then): a refund onto a gift card that names the
  * payment it goes back to (`originalTender`), and a gift card purchase coming back with its receipt

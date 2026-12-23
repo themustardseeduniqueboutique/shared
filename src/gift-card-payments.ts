@@ -5,7 +5,7 @@ import type { SaleRecord } from './schemas.js';
 import type { TenderType } from './tender.js';
 
 /**
- * Security fix S1-34: gift cards paid for with payments the server can't check.
+ * Gift cards paid for with payments the server can't check.
  *
  * The server sees cash (the day's count), gift cards, store credit, points and deposits in its own
  * books. It can't see:
@@ -23,7 +23,7 @@ import type { TenderType } from './tender.js';
  *    other machine whose own approval (`card_other_machine`) the server checked counts as approved.
  * The register works out the same before it saves the sale, and asks a manager then.
  *
- * S1-43: a layaway's or special order's deposit (a `deposit` payment at the pickup) may have been paid
+ * A layaway's or special order's deposit (a `deposit` payment at the pickup) may have been paid
  * by card or check too, and a sale can use it for more than its order's own items. What it pays beyond
  * them (depositBeyondOrderCents) counts toward the gift cards like those payments.
  */
@@ -43,7 +43,7 @@ export const GIFT_CARD_UNCHECKED_DAY_CAP_CENTS = 20_000;
 type GiftCardSale = Pick<SaleRecord, 'kind' | 'lines' | 'tenders'>;
 
 /**
- * S1-43: deposit money used on the sale (`deposit` payments, each naming its order) beyond that order's
+ * Deposit money used on the sale (`deposit` payments, each naming its order) beyond that order's
  * own items being picked up on it (with tax): what the deposits pay for besides those items, such as a
  * gift card. 0 when each deposit stays within its order's items. A deposit naming no order counts in
  * full (verifySaleRecord refuses one anyway).
@@ -82,7 +82,7 @@ export function otherMachineCents(sale: Pick<SaleRecord, 'tenders'>): number {
  * The gift card value on `sale` that payments the server can't check pay for. Those payments count
  * toward its gift cards first, as far as they go, so cash or other items on the same sale can't hide
  * a card's value. `otherMachineChecked`: the other machine's approval was checked by the server, so
- * what it took counts as approved and is left out. S1-43: so does deposit money beyond its order's
+ * what it took counts as approved and is left out. So does deposit money beyond its order's
  * items (depositBeyondOrderCents).
  */
 export function uncheckedGiftCardCents(sale: GiftCardSale, opts: { otherMachineChecked?: boolean } = {}): number {
