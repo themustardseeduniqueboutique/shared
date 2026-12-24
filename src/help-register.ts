@@ -600,7 +600,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         title: 'Card terminal',
         steps: [
           'Through the Register Helper on this computer takes real cards.',
-          'Practice card terminal (cards are not charged) approves every card and charges nobody. Choose it on the test site only: at the real store, a sale paid on it goes to Needs attention. Training mode uses it on its own.',
+          'Practice card terminal (cards are not charged) approves every card and charges nobody. Choose it on the test site only: at the real store, a sale paid on it goes to Needs attention. On the test site, an admin first ticks Book sales paid on the practice card terminal in the back office (Registers), or these sales go to Needs attention there too. Training mode uses it on its own.',
         ],
       },
       {

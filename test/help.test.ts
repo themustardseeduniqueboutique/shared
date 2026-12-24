@@ -140,10 +140,10 @@ describe('the help says what the register does', () => {
     ]);
   });
 
-  it('the card terminal setting names the practice card terminal as Settings shows it, and when to choose it (UN-456)', () => {
+  it('the card terminal setting names the practice card terminal as Settings shows it, when to choose it (UN-456), and the back office tick its sales need on the test site (Q414)', () => {
     expect(steps('settings', 'terminal')).toEqual([
       'Through the Register Helper on this computer takes real cards.',
-      'Practice card terminal (cards are not charged) approves every card and charges nobody. Choose it on the test site only: at the real store, a sale paid on it goes to Needs attention. Training mode uses it on its own.',
+      'Practice card terminal (cards are not charged) approves every card and charges nobody. Choose it on the test site only: at the real store, a sale paid on it goes to Needs attention. On the test site, an admin first ticks Book sales paid on the practice card terminal in the back office (Registers), or these sales go to Needs attention there too. Training mode uses it on its own.',
     ]);
   });
 
