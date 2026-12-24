@@ -310,6 +310,9 @@ export const REGISTER_HELP: HelpTopic[] = [
           'More…, then Layaway / Orders, and find the order (name, phone, email or order number).',
           'Take a payment puts a payment on the sale.',
           'Pick up when the customer collects: what they already paid counts toward the total.',
+          'With more than one item on it, choose what goes now. The rest stays on the order, with what is left of what they paid, and the slip lists it.',
+          'If they no longer want the rest, tap End the order with these items. What was paid for the rest then goes back from the order, and a manager approves it on their phone.',
+          'A layaway goes home once it is paid in full. If part of it should go before that, a manager decides.',
           "Past a layaway's Pay by date, a manager decides before a payment goes on, or a pick-up with something left to pay. One that is paid in full is picked up as usual.",
           'Mark arrived when a special order comes in.',
         ],
@@ -326,7 +329,7 @@ export const REGISTER_HELP: HelpTopic[] = [
         ],
       },
     ],
-    manager: ['Cancelling an order and giving back the deposit.', 'A payment on a layaway past its Pay by date, or its pick-up with something left to pay, and a layaway with a smaller first deposit or longer to pay than usual.'],
+    manager: ['Cancelling an order and giving back the deposit.', 'A payment on a layaway past its Pay by date, or its pick-up with something left to pay, a layaway with a smaller first deposit or longer to pay than usual, and part of a layaway going home before it is paid in full.'],
     related: ['sell', 'customers'],
   },
   {

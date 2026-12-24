@@ -187,6 +187,7 @@ export type OrderPayment = z.infer<typeof OrderPaymentSchema>;
  *  - `given_back` (UN-158): a manager gave back some of what a cancelled layaway kept (its fee goes down by it);
  *  - `late_pickup` (UN-338): a pickup reached the server after the cancel, so the order was picked up after all (the
  *    amount is the deposit it was paid with; the fee the cancel kept is let go).
+ *  - `pickup_short` (G-06): a pickup of an order still open used deposit that another pickup had used first.
  * A kind this package doesn't know (a newer api's) still reads: `orderFeeChangeWords` has words for it.
  */
 export const OrderFeeChangeSchema = z.object({
@@ -206,6 +207,7 @@ export function orderFeeChangeWords(c: Pick<OrderFeeChange, 'kind' | 'amountCent
   if (c.kind === 'late_given_back') return `${amount} came in after it was closed: it goes back to the customer`;
   if (c.kind === 'late_pickup') return `it was picked up, though it had been cancelled${c.amountCents > 0 ? `: ${amount} of the deposit went toward the sale` : ''}`;
   if (c.kind === 'given_back') return `${amount} of what the store kept goes back to the customer`;
+  if (c.kind === 'pickup_short') return `a pickup used ${amount} of deposit that wasn't there any more: the store is out that much`;
   return `${amount} changed after it was closed`;
 }
 
@@ -561,6 +563,18 @@ export function splitOrderItems(items: readonly OrderItem[], picks: OrderPicks):
     }
   }
   return { now, left };
+}
+
+/** A cent or so either way: tax is rounded once a sale, so an order picked up in parts can come to a little more or less than in one. */
+export const PART_ROUNDING_CENTS = 5;
+
+/**
+ * G-06: what the rest of an order comes to after a pickup of part of it: `restCents` is what its items come to at today's
+ * tax, `heldCents` what is held toward them. A layaway paid in full stays so: it isn't shown as owing (or being owed) the
+ * cent that rounding its tax twice makes; the last pickup's own sale settles that.
+ */
+export function restOfOrderCents(o: { type: OrderType; status: OrderStatus }, restCents: number, heldCents: number): number {
+  return o.type === 'layaway' && o.status === 'ready' && Math.abs(restCents - heldCents) <= PART_ROUNDING_CENTS ? heldCents : restCents;
 }
 
 const unitsIn = (items: readonly { quantity: number }[]) => items.reduce((a, i) => a + i.quantity, 0);
