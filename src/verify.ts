@@ -105,6 +105,12 @@ export function verifySaleRecord(sale: SaleRecord): string[] {
   const expected = signedTotalCents(sale);
   const tendered = sum(sale.tenders, (t) => t.amountCents);
   if (tendered !== expected) problems.push(`tenders (${tendered}) != total (${expected})`);
+  // Each payment has its own id, as each line has: the books keep a sale's payments by it (cash roundings too).
+  const tenderIds = new Set<string>();
+  for (const t of sale.tenders) {
+    if (tenderIds.has(t.id)) problems.push(`tender ${t.id}: duplicate id`);
+    tenderIds.add(t.id);
+  }
   // Cash rounding (PAY-11): each rounding tender rounds the cash tender right before it, and the
   // sign rules apply to the exact amounts (each rounding added back to its cash tender).
   problems.push(...cashRoundingProblems(sale.tenders));

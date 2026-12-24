@@ -56,6 +56,23 @@ describe('sale record', () => {
     expect(verifySaleRecord(s)).toContain('tender t1: card tender needs providerId and processorRef');
   });
 
+  it('refuses two payments under one id, as it refuses two lines under one id', () => {
+    const s = makeSale();
+    const paid = s.tenders[0]!;
+    // The cash paid in two parts, both under the first part's id.
+    s.tenders = [{ ...paid, amountCents: 1000 }, { ...paid, amountCents: paid.amountCents - 1000 }];
+    expect(verifySaleRecord(s)).toEqual(['tender t1: duplicate id']);
+    // Two more under it, after a payment of its own: each named.
+    s.tenders = [s.tenders[0]!, { ...paid, id: 't2', amountCents: 500 }, { ...paid, amountCents: paid.amountCents - 2000 }, { ...paid, amountCents: 500 }];
+    expect(verifySaleRecord(s)).toEqual(['tender t1: duplicate id', 'tender t1: duplicate id']);
+    // Each under its own id: nothing to say.
+    s.tenders = s.tenders.map((t, i) => ({ ...t, id: `t${i + 1}` }));
+    expect(verifySaleRecord(s)).toEqual([]);
+    const lines = makeSale();
+    lines.lines[1] = { ...lines.lines[1]!, lineId: 'l1' };
+    expect(verifySaleRecord(lines)).toContain('line l1: duplicate lineId');
+  });
+
   it('the receipt always shows total discounts', () => {
     const text = receiptToText(buildReceipt(makeSale(), { name: 'Test Store', addressLines: ['1 Main St'] }));
     expect(text).toMatch(/Total discounts\s+\$12\.00/);

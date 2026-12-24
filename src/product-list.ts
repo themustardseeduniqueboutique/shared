@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BulkEditFilterSchema, PRODUCT_PROBLEMS, type BulkEditFilter, type ProductStatus } from './bulk-edit.js';
+import { BulkEditFilterSchema, ITEM_GRADES, PRODUCT_PROBLEMS, type BulkEditFilter, type ProductStatus } from './bulk-edit.js';
 import type { Product, Variant } from './schemas.js';
 
 /**
@@ -64,7 +64,7 @@ const TEXT_FIELDS = ['q', 'addedFrom', 'addedTo'] as const;
 const ENUM_FIELDS = ['stock', 'status'] as const;
 
 /** The filter fields an address can carry (picked rows are never in an address). */
-export const PRODUCT_QUERY_FIELDS = [...TEXT_FIELDS, ...ID_FIELDS, ...BOOL_FIELDS, ...CENTS_FIELDS, ...ENUM_FIELDS, 'problems'] as const;
+export const PRODUCT_QUERY_FIELDS = [...TEXT_FIELDS, ...ID_FIELDS, ...BOOL_FIELDS, ...CENTS_FIELDS, ...ENUM_FIELDS, 'problems', 'grades'] as const;
 
 /** For sale, archived or both: `status` when given, else from `includeInactive` (default: for sale). */
 export function productStatusOf(filter: Pick<Partial<BulkEditFilter>, 'status' | 'includeInactive'>): ProductStatus {
@@ -100,6 +100,8 @@ export function productQueryParams(filter: Partial<BulkEditFilter>, sort?: Parti
   if (status !== 'active') p.set('status', status);
   const problems = PRODUCT_PROBLEMS.filter((k) => filter.problems?.includes(k));
   if (problems.length) p.set('problems', problems.join(','));
+  const grades = ITEM_GRADES.filter((k) => filter.grades?.includes(k));
+  if (grades.length) p.set('grades', grades.join(','));
   const by = sort?.by ?? DEFAULT_PRODUCT_SORT.by;
   const dir = sort?.dir ?? DEFAULT_PRODUCT_SORT.dir;
   if (by !== DEFAULT_PRODUCT_SORT.by || dir !== DEFAULT_PRODUCT_SORT.dir) {
@@ -155,8 +157,10 @@ export function parseProductQuery(q: QueryInput): { filter: BulkEditFilter; sort
     const v = read(q, k);
     if (v !== undefined && v !== '') take(k, v);
   }
-  const problems = read(q, 'problems');
-  if (problems !== undefined && problems !== '') take('problems', [...new Set(problems.split(',').map((s) => s.trim()).filter(Boolean))]);
+  for (const k of ['problems', 'grades'] as const) {
+    const v = read(q, k);
+    if (v !== undefined && v !== '') take(k, [...new Set(v.split(',').map((s) => s.trim()).filter(Boolean))]);
+  }
   const filter = BulkEditFilterSchema.parse(raw);
   const by = read(q, 'sort');
   const dir = read(q, 'dir');
