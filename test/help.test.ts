@@ -131,12 +131,23 @@ describe('the help says what the register does', () => {
     );
   });
 
-  it('training: every practice card is approved, and a declined card is practised on purpose (UN-421, UN-177)', () => {
+  it('training: every practice card is approved, and a declined card or one not confirmed is practised on purpose (UN-421, UN-177, UN-456)', () => {
     expect(steps('training', 'different')).toEqual([
-      'Cards go to a practice terminal that charges nobody and approves every card. To practise a declined card: More…, then Practise a declined card.',
+      'Cards go to the practice card terminal, which charges nobody and approves every card. To practise a declined card: More…, then Practise a declined card. To practise a card payment not confirmed: More…, then Practise a card payment not confirmed.',
       'The cash drawer never opens.',
       'Customers, products, layaways, gift card moves, emailed receipts and register setup are turned off.',
       'Clock in / out still records your real hours.',
     ]);
+  });
+
+  it('the card terminal setting names the practice card terminal as Settings shows it, and when to choose it (UN-456)', () => {
+    expect(steps('settings', 'terminal')).toEqual([
+      'Through the Register Helper on this computer takes real cards.',
+      'Practice card terminal (cards are not charged) approves every card and charges nobody. Choose it on the test site only: at the real store, a sale paid on it goes to Needs attention. Training mode uses it on its own.',
+    ]);
+  });
+
+  it('one name: no register help says "test terminal", the practice card terminal\'s name before UN-420 (UN-456)', () => {
+    expect(JSON.stringify(REGISTER_HELP)).not.toMatch(/test (card )?terminal/i);
   });
 });
