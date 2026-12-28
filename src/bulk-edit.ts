@@ -63,6 +63,11 @@ export const BulkEditFilterSchema = z.object({
   priceMaxCents: cents.optional(),
   stock: z.enum(BULK_STOCK_FILTERS).default('any'),
   finalSale: z.boolean().optional(),
+  /**
+   * On the price list of a "Sale prices" promotion every customer gets, running today (true), or on none (false). With
+   * `finalSale` and `noPoints` it finds the items whose marks and prices don't agree (PRODUCT_CLEARANCE_CHECKS).
+   */
+  onSalePriceList: z.boolean().optional(),
   /** Items not for sale too (default: only items for sale). */
   includeInactive: z.boolean().default(false),
   /** Exactly these items (e.g. picked on the Stock page); the other criteria still apply. */
@@ -81,6 +86,8 @@ export const BulkEditFilterSchema = z.object({
   costMaxCents: cents.optional(),
   /** Earns no loyalty points (true) or earns them (false). */
   noPoints: z.boolean().optional(),
+  /** Not taken back (true: food, for one; return-policy.ts) or ordinary returns (false). */
+  noReturns: z.boolean().optional(),
   /** No discounts (true) or discounts allowed (false). */
   noDiscounts: z.boolean().optional(),
   /** Doesn't track stock (true: services, fees) or tracks it (false). */
@@ -118,6 +125,8 @@ export const BulkEditChangeSchema = z
     vendorId: id.nullable().optional(),
     finalSale: z.boolean().optional(),
     noPoints: z.boolean().optional(),
+    /** The store doesn't take it back (food, for one; return-policy.ts). */
+    noReturns: z.boolean().optional(),
     nonStock: z.boolean().optional(),
     /** No discounts at the register (PRO-09). */
     noDiscounts: z.boolean().optional(),
@@ -153,6 +162,7 @@ export const BULK_PRODUCT_FIELDS = [
   'vendorId',
   'finalSale',
   'noPoints',
+  'noReturns',
   'nonStock',
   'noDiscounts',
   'active',
@@ -287,6 +297,7 @@ export type BulkProductValues = Partial<{
   vendorId: string | null;
   finalSale: boolean;
   noPoints: boolean;
+  noReturns: boolean;
   nonStock: boolean;
   noDiscounts: boolean;
   active: boolean;
@@ -368,6 +379,7 @@ export function describeBulkChange(c: BulkEditChange, names: { category?: string
   const flag = (v: boolean | undefined, on: string, off: string) => v !== undefined && parts.push(v ? on : off);
   flag(c.finalSale, 'final sale', 'not final sale');
   flag(c.noPoints, 'no points', 'earns points');
+  flag(c.noReturns, 'no returns', 'returns allowed');
   flag(c.nonStock, "doesn't track stock", 'tracks stock');
   flag(c.noDiscounts, 'no discounts', 'discounts allowed');
   flag(c.active, 'for sale', 'off sale');

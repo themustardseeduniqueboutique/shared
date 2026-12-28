@@ -89,6 +89,11 @@ export const ProductSchema = z.object({
   /** Earns no loyalty points (Erply `rewardPointsNotAllowed`). */
   noPoints: z.boolean().optional(),
   /**
+   * The store doesn't take it back (food, for one): a return needs a manager, as final sale does, but unlike
+   * final sale it earns points. See return-policy.ts.
+   */
+  noReturns: z.boolean().optional(),
+  /**
    * The cashier enters the price at the sale (alterations, gift wrap, Erply's "MISC ITEM" and
    * `cashierMustEnterPrice` items). See open-price.ts.
    */
@@ -192,6 +197,12 @@ export const SIGN_OUT_IDLE_MINUTES = { min: 1, max: 15 } as const;
 export const CatalogSettingsSchema = z.object({
   /** Days a receipt can be returned within; 0 = no limit. */
   returnWindowDays: z.int().min(0).max(999),
+  /** What the register does with a return the policy excludes (return-policy.ts): 0 = a manager can approve it (the default), 1 = it refuses. */
+  excludedReturns: z.int().min(0).max(1),
+  /** 1 = a payment or pickup on a layaway past its pay-by date needs a manager (the default); 0 = it doesn't. */
+  overdueLayawayApproval: z.int().min(0).max(1),
+  /** 1 = a layaway made with a smaller first deposit or a later pay-by date than the store's terms needs a manager (the default); 0 = it doesn't. */
+  layawayTermsApproval: z.int().min(0).max(1),
   /** PAY-11 (cash-rounding.ts): 0 = cash is exact (the default), 5 = cash rounds to the nearest 5¢. */
   cashRoundingCents: z.literal([0, 5]),
   /** 1 = the register records who sold each sale ("Sold by", SELL-21); 0 = off (the default). */
@@ -281,6 +292,12 @@ export const SaleLineSchema = z.object({
    * off as "Damaged (return)"). Missing or false = back to stock, as registers did before.
    */
   damaged: z.boolean().optional(),
+  /**
+   * Sold lines: whether the item was final sale when it was sold (its product's mark, or a clearance price,
+   * promotions.ts `finalSale`), whatever the product is marked later. Missing = the register didn't say (older
+   * registers, the website before this): read the product's mark as it is now. return-policy.ts `soldAsFinalSale`.
+   */
+  finalSale: z.boolean().optional(),
   /** The sales tax holiday that took this line's tax off (tax-holiday.ts); missing = none. */
   taxHolidayId: id.nullable().optional(),
   /**

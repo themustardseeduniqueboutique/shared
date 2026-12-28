@@ -144,6 +144,13 @@ const PromotionFields = z.object({
    * clients leave it out.
    */
   singleUseCodes: z.boolean().optional(),
+  /**
+   * Sale prices only: a clearance price. The items it lists are final sale (no returns, no points) while the promotion
+   * runs, whatever sets their price in the end (return-policy.ts `clearanceToday`); the products' own marks don't change,
+   * so they are ordinary items again when it ends.
+   * Optional: older clients leave it out.
+   */
+  finalSale: z.boolean().optional(),
   /** Switched off promotions never apply, whatever their dates. */
   active: z.boolean().default(true),
 });
@@ -184,6 +191,7 @@ function checkPromotion(p: PromotionFieldsOut, ctx: z.RefinementCtx): void {
   if (p.kind !== 'percent_off' && p.kind !== 'buy_get' && p.percentBasisPoints !== null) issue('percentBasisPoints', 'only percent-off and buy-N-get-M promotions have a percent');
   if (p.kind !== 'amount_off' && p.kind !== 'spend_get' && p.amountCents !== null) issue('amountCents', 'only amount-off and spend-and-get promotions have an amount');
   if (p.kind !== 'sale_price' && p.salePrices.length) issue('salePrices', 'only sale-price promotions list prices');
+  if (p.finalSale && p.kind !== 'sale_price') issue('finalSale', 'only sale-price promotions can be clearance (final sale)');
   if (p.code !== null && p.trigger !== 'cashier') issue('code', 'only cashier promotions have a code');
   if (p.singleUseCodes && p.trigger !== 'cashier') issue('singleUseCodes', 'only promotions the cashier adds can use single-use codes');
   if (p.singleUseCodes && p.code !== null) issue('code', 'a promotion used with single-use codes has no shared code');
@@ -340,6 +348,12 @@ export function promotionDiscountFor(p: Promotion, line: Omit<PromotionLine, 'el
   if (p.kind === 'percent_off') return Math.min(percentOf(gross, p.percentBasisPoints ?? 0), gross);
   if (p.kind === 'amount_off') return Math.min((p.amountCents ?? 0) * line.quantity, gross);
   return 0;
+}
+
+/** Whether a "Sale prices" promotion lists this item and doesn't leave it out, at any price. Ignores dates and the trigger. */
+export function hasSalePrice(p: Promotion, item: Pick<PromotionLine, 'variantId' | 'productId'>): boolean {
+  const ix = indexOf(p);
+  return ix.prices.has(item.variantId) && !ix.excludeVariants.has(item.variantId) && !(item.productId && ix.excludeProducts.has(item.productId));
 }
 
 /** Whether a line is one of the items `p` lists (or everything), and not excluded. Ignores sale prices. */

@@ -3,6 +3,7 @@ import { cashRoundingCents } from './cash-rounding.js';
 import { TAX_EXEMPTION_SHORT_LABELS, taxExemptionLabel } from './tax-exempt.js';
 import { formatUsd } from './money.js';
 import type { SaleRecord } from './schemas.js';
+import { isReturnedLine } from './customers.js';
 import { returnedLines, soldLines } from './exchange.js';
 import { IMAGE_DATA_URL_PATTERN, MAX_IMAGE_DATA_URL_CHARS } from './receipt-image.js';
 import { isVoidRecord } from './voids.js';
@@ -560,6 +561,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
           for (const l of sale.kind === 'exchange' ? soldLines(sale) : sale.lines) {
             text(l.quantity > 1 ? `${l.quantity} x ${l.description}` : l.description);
             if (block.showSku) text(`  ${l.sku}`);
+            // Who gets the gift may bring it back: say here that it can't be returned (default, owner may change).
+            if (l.finalSale && !isReturnedLine(sale, l)) text('  Final sale');
           }
           break;
         }
@@ -570,6 +573,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
           // A promotion's name (or another label) says why; long labels are cut to fit the line.
           if (block.showLineDiscounts && l.lineDiscountCents > 0) text(twoCol(`  ${l.discountLabel?.trim() || 'Discount'}`, m(-l.lineDiscountCents), width));
           if (block.showSku) text(`  ${l.sku}`);
+          // Sold as final sale (return-policy.ts): always printed, whatever the design, so the customer has it in writing.
+          if (l.finalSale && !isReturnedLine(sale, l)) text('  Final sale');
           if (s < 0 && l.returnReason) for (const r of wrap(`  Reason: ${l.returnReason}`, width)) text(r);
         };
         if (sale.kind === 'exchange') {

@@ -97,6 +97,27 @@ describe('points on the receipt (same rules as the API books them)', () => {
     expect(receiptPoints({ ...base, noPointsVariantIds: new Set(['clear']), sale: s })!.earned).toBe(48);
   });
 
+  it('a line sold as final sale earns nothing, whatever the product is marked: the same item at its clearance price and at full price', () => {
+    const s = sale(30, [dress(1), { ...clearance, lineId: 'l-clear' }, { ...clearance, lineId: 'l-full', unitPriceCents: 3000 }], (t) => [tender('cash', t)]);
+    const said = (clear: boolean | undefined, full: boolean | undefined) => ({
+      ...s,
+      lines: s.lines.map((l) => (l.lineId === 'l-clear' && clear !== undefined ? { ...l, finalSale: clear } : l.lineId === 'l-full' && full !== undefined ? { ...l, finalSale: full } : l)),
+    });
+    const marked = new Set(['clear']);
+    expect(receiptPoints({ ...base, sale: said(true, false) })!.earned).toBe(48 + 30); // a clearance price on an unmarked item
+    expect(receiptPoints({ ...base, finalSaleVariantIds: marked, sale: said(true, false) })!.earned).toBe(48 + 30); // the line's word goes first
+    expect(receiptPoints({ ...base, finalSaleVariantIds: marked, sale: said(undefined, undefined) })!.earned).toBe(48); // nothing said: the mark
+    expect(receiptPoints({ ...base, noPointsVariantIds: marked, sale: said(false, false) })!.earned).toBe(48); // No points stands on its own
+  });
+
+  it('a return takes back what a sale with a clearance line earned: the lines that earned', () => {
+    const s = sale(31, [{ ...clearance, lineId: 'l-clear' }, { ...clearance, lineId: 'l-full', unitPriceCents: 3000 }], (t) => [tender('cash', t)]);
+    const orig = pointsOf(s, 30, { lines: ['l-full'], soldNetCents: 3000 });
+    const back = (n: number, id: string) => receiptPoints({ ...base, sale: returning(n, s, [{ originalLineId: id, quantity: 1 }]), originals: new Map([[s.id, orig]]) })!;
+    expect(back(32, 'l-clear').takenBack).toBe(0);
+    expect(back(33, 'l-full').takenBack).toBe(30);
+  });
+
   it('a return takes back exactly what those items earned, cumulatively over several returns', () => {
     const s = sale(4, [dress(3)], (t) => [tender('cash', t)]); // $144 net, earned 144
     const orig = pointsOf(s, 144);

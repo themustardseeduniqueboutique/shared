@@ -128,6 +128,8 @@ export const StockLevelSchema = z.object({
   brandId: z.string().nullable(),
   /** Product is final sale (no returns). */
   finalSale: z.boolean(),
+  /** The store doesn't take it back (return-policy.ts). Optional: older APIs don't send it. */
+  noReturns: z.boolean().optional(),
   /** Product and variant both for sale. */
   active: z.boolean(),
   onHand: units,
@@ -580,6 +582,8 @@ export const StockLookupItemSchema = z.object({
   matched: z.boolean(),
   /** Final sale (no returns). Optional: older APIs don't send it. */
   finalSale: z.boolean().optional(),
+  /** The store doesn't take it back (return-policy.ts). Optional: older APIs don't send it. */
+  noReturns: z.boolean().optional(),
   /** Doesn't track stock (a service or fee): show "not tracked" instead of on hand. */
   nonStock: z.boolean().optional(),
   /** Units set aside for customers (X-02): show `setAsideWords`, and `availableUnits` as what can be sold. Sent only when there are some (older APIs never send it). */
