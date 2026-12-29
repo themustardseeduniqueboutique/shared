@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { allocate, percentOf } from './money.js';
 import { categoryCovers } from './category-scope.js';
+import { formatDisplayDate, formatDisplayTime } from './display-format.js';
 
 /**
  * Promotions: automatic discounts the store sets up once in the back office, which every
@@ -28,6 +29,10 @@ import { categoryCovers } from './category-scope.js';
  *
  * Matching items: everything in the store, or the selected products / variants / categories /
  * brands, minus excluded products / variants. Dates are store-local calendar days (inclusive).
+ *
+ * BT-91: the first day can have an hour to start at and the last day an hour to end at (`startTime`, `endTime`, store
+ * time). Without them it runs from the first midnight to the last, as before. Whoever prices something passes the
+ * moment (a Date) as `today`; a plain day (YYYY-MM-DD) asks "at some time that day?", for checks made afterwards.
  *
  * Trigger: 'automatic' promotions apply on their own during their dates; 'cashier' promotions
  * apply only when the cashier adds them to the sale (Erply's POS-triggered "coupons"), by
@@ -81,6 +86,9 @@ const day = z
     return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
   }, 'is not a real date');
 
+/** An hour of the day, 24 hours: 00:00 to 23:59. */
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be a time like 17:00');
+
 const PromotionFields = z.object({
   /** Shown to cashiers and printed on receipts next to the saving, e.g. "Holiday 25% off". */
   name: z.string().trim().min(1, 'needs a name').max(60),
@@ -111,6 +119,13 @@ const PromotionFields = z.object({
   /** First and last day it runs (store time, inclusive). null = no limit. */
   startDate: day.nullable().default(null),
   endDate: day.nullable().default(null),
+  /**
+   * BT-91: the hour it starts on its first day, and ends on its last (HH:MM, 24 hours, store time). It is off from the
+   * end time on: "until 9 PM" is over at 9:00. null or absent = from midnight, until midnight. Optional: older clients
+   * leave them out (and are sent such a promotion switched off, PROMOTION_HOURS_FEATURE).
+   */
+  startTime: clockTime.nullable().optional(),
+  endTime: clockTime.nullable().optional(),
   /** 'everything' = every item in the store; 'selected' = the listed products/variants/categories/brands. */
   appliesTo: z.enum(PROMOTION_SCOPES).default('selected'),
   productIds: ids(),
@@ -196,6 +211,10 @@ function checkPromotion(p: PromotionFieldsOut, ctx: z.RefinementCtx): void {
   if (p.singleUseCodes && p.trigger !== 'cashier') issue('singleUseCodes', 'only promotions the cashier adds can use single-use codes');
   if (p.singleUseCodes && p.code !== null) issue('code', 'a promotion used with single-use codes has no shared code');
   if (p.startDate && p.endDate && p.endDate < p.startDate) issue('endDate', 'the last day is before the first day');
+  if (p.startTime && !p.startDate) issue('startTime', 'a start time needs a first day');
+  if (p.endTime && !p.endDate) issue('endTime', 'an end time needs a last day');
+  if (p.endTime === '00:00') issue('endTime', 'leave the end time empty to run until midnight');
+  else if (p.startDate && p.startDate === p.endDate && p.endTime && p.endTime <= (p.startTime ?? '00:00')) issue('endTime', 'the end time is not after the start time');
 }
 
 /** What the back office sends to create or replace a promotion. */
@@ -211,16 +230,61 @@ export type Promotion = z.infer<typeof PromotionSchema>;
 
 export type PromotionStatus = 'running' | 'scheduled' | 'ended' | 'off';
 
-/** Whether a promotion runs on `today` (YYYY-MM-DD, store time). */
-export function promotionRunsOn(p: Pick<Promotion, 'active' | 'startDate' | 'endDate'>, today: string): boolean {
-  return p.active && (p.startDate === null || p.startDate <= today) && (p.endDate === null || today <= p.endDate);
+/**
+ * When something is priced: the moment (a Date), or a store day (YYYY-MM-DD) for "at some time that day" (BT-91). The two
+ * differ only for a promotion with hours, on its first and last day.
+ */
+export type PromotionMoment = string | Date;
+
+type PromotionDays = Pick<Promotion, 'active' | 'startDate' | 'endDate'> & Partial<Pick<Promotion, 'startTime' | 'endTime'>>;
+
+/** Whether it starts or ends at an hour instead of at midnight (BT-91). */
+export const hasPromotionHours = (p: Partial<Pick<Promotion, 'startTime' | 'endTime'>>): boolean => !!p.startTime || !!p.endTime;
+
+/** The moment it starts: its first day's start time, or that day's midnight. null = no first day. */
+export function promotionStartsAt(p: Pick<Promotion, 'startDate'> & Partial<Pick<Promotion, 'startTime'>>): Date | null {
+  return !p.startDate ? null : storeMoment(p.startDate, p.startTime ?? '00:00');
 }
 
-export function promotionStatus(p: Pick<Promotion, 'active' | 'startDate' | 'endDate'>, today: string): PromotionStatus {
+/** The first moment it is over: its last day's end time, or the midnight after that day. null = no last day. */
+export function promotionEndsAt(p: Pick<Promotion, 'endDate'> & Partial<Pick<Promotion, 'endTime'>>): Date | null {
+  if (!p.endDate) return null;
+  return p.endTime ? storeMoment(p.endDate, p.endTime) : storeMoment(dayAfter(p.endDate), '00:00');
+}
+
+/** Its first and last day in words, each with its hour when it has one ("Jan 8, 2027, 5:00 PM"); null = open-ended. */
+export function promotionWhen(p: Pick<Promotion, 'startDate' | 'endDate'> & Partial<Pick<Promotion, 'startTime' | 'endTime'>>): { starts: string | null; ends: string | null } {
+  const words = (day: string | null, time: string | null | undefined) => (day === null ? null : time ? `${formatDisplayDate(day)}, ${formatDisplayTime(storeMoment(day, time))}` : formatDisplayDate(day));
+  return { starts: words(p.startDate, p.startTime), ends: words(p.endDate, p.endTime) };
+}
+
+/** Whether a promotion runs at a moment (a Date), or at some time on a store day (YYYY-MM-DD). */
+export function promotionRunsOn(p: PromotionDays, at: PromotionMoment): boolean {
+  return promotionStatus(p, at) === 'running';
+}
+
+export function promotionStatus(p: PromotionDays, at: PromotionMoment): PromotionStatus {
   if (!p.active) return 'off';
+  const today = typeof at === 'string' ? at : localDate(at);
   if (p.startDate !== null && today < p.startDate) return 'scheduled';
   if (p.endDate !== null && today > p.endDate) return 'ended';
+  if (typeof at === 'string') return 'running';
+  if (p.startTime && at < promotionStartsAt(p)!) return 'scheduled';
+  if (p.endTime && at >= promotionEndsAt(p)!) return 'ended';
   return 'running';
+}
+
+/**
+ * The next moment after `after` that one of these promotions starts or ends by itself, or null when none will: for whoever
+ * keeps prices ready (the website) or has to look again (a register's open sale). Switched off ones never count.
+ */
+export function nextPromotionChange(promotions: readonly PromotionDays[], after: Date): Date | null {
+  let next: Date | null = null;
+  for (const p of promotions) {
+    if (!p.active) continue;
+    for (const at of [promotionStartsAt(p), promotionEndsAt(p)]) if (at && at > after && (!next || at < next)) next = at;
+  }
+  return next;
 }
 
 /** A device's local calendar date (registers are in the store, so this is store time). */
@@ -239,6 +303,44 @@ export function localDate(at: Date = new Date(), timeZone: string = STORE_TIME_Z
   const parts = f.formatToParts(at);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
   return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+const dayAfter = (day: string): string => {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+};
+
+const storeClock = new Intl.DateTimeFormat('en-CA', { timeZone: STORE_TIME_ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+/**
+ * The moment the store's clock shows `time` (HH:MM) on `day` (YYYY-MM-DD). When the clocks go back an hour comes twice: the
+ * first one counts. When they go forward an hour is skipped: a time in it is the moment they change (2:30 AM is 3:00 AM).
+ */
+export function storeMoment(day: string, time: string): Date {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number];
+  const [hh, mm] = time.split(':').map(Number) as [number, number];
+  const asked = Date.UTC(y, m - 1, d, hh, mm);
+  /** What the store's clock shows at an instant, as if it were UTC. */
+  const shown = (at: number) => {
+    const parts = storeClock.formatToParts(at);
+    const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+    return Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'));
+  };
+  // The clock's distance from UTC a day before and a day after: they differ only around a change.
+  const before = asked - (shown(asked - 86_400_000) - (asked - 86_400_000));
+  const after = asked - (shown(asked + 86_400_000) - (asked + 86_400_000));
+  // The earlier of the instants that show that time.
+  const [first, second] = before <= after ? [before, after] : [after, before];
+  if (shown(first) === asked) return new Date(first);
+  if (shown(second) === asked) return new Date(second);
+  // Skipped: the moment the clocks change is the last whole minute step between the two.
+  let [lo, hi] = [first, second];
+  while (hi - lo > 60_000) {
+    const mid = lo + Math.floor((hi - lo) / 120_000) * 60_000;
+    if (shown(mid) < asked) lo = mid;
+    else hi = mid;
+  }
+  return new Date(hi);
 }
 
 /** A cart line as the promotion engine sees it. */
@@ -419,8 +521,8 @@ export function salePromotionShares(p: Promotion, lines: readonly Omit<Promotion
   return out;
 }
 
-/** The promotions in play on `today`: automatic ones running, plus the cashier ones added to this sale. */
-export function promotionsInPlay(promotions: readonly Promotion[], today: string, cashierPromotionIds: readonly string[] = [], customerTags: readonly string[] = []): Promotion[] {
+/** The promotions in play at a moment (or on a store day): automatic ones running, plus the cashier ones added to this sale. */
+export function promotionsInPlay(promotions: readonly Promotion[], today: PromotionMoment, cashierPromotionIds: readonly string[] = [], customerTags: readonly string[] = []): Promotion[] {
   const chosen = new Set(cashierPromotionIds);
   return promotions.filter((p) => promotionRunsOn(p, today) && (p.trigger === 'automatic' || chosen.has(p.id)) && promotionForCustomer(p, customerTags));
 }
@@ -441,6 +543,12 @@ export const CUSTOMER_TAGS_FEATURE = 'customer_tags';
  */
 export const SALE_PROMOTIONS_FEATURE = 'sale_promotions';
 
+/**
+ * Catalog pull feature: the client starts and ends a promotion at its hours (`startTime`, `endTime`; BT-91). A client that
+ * does not say so gets one with hours switched off: it would run it from midnight, and past its end.
+ */
+export const PROMOTION_HOURS_FEATURE = 'promotion_hours';
+
 /** Whether a promotion limited to tagged customers (customerTags) applies to a customer with these tags. */
 export function promotionForCustomer(p: Pick<Promotion, 'customerTags'>, customerTags: readonly string[]): boolean {
   const wanted = p.customerTags ?? [];
@@ -459,7 +567,7 @@ export function promotionForCustomer(p: Pick<Promotion, 'customerTags'>, custome
 export function decidePromotions(
   lines: readonly PromotionLine[],
   promotions: readonly Promotion[],
-  opts: { today: string; cashierPromotionIds?: readonly string[]; customerTags?: readonly string[] },
+  opts: { today: PromotionMoment; cashierPromotionIds?: readonly string[]; customerTags?: readonly string[] },
 ): PromotionDecision[] {
   const inPlay = promotionsInPlay(promotions, opts.today, opts.cashierPromotionIds, opts.customerTags).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (!inPlay.length) return [];
@@ -518,7 +626,7 @@ export function decidePromotions(
 export function applyPromotions(
   lines: readonly PromotionLine[],
   promotions: readonly Promotion[],
-  opts: { today: string; cashierPromotionIds?: readonly string[]; customerTags?: readonly string[] },
+  opts: { today: PromotionMoment; cashierPromotionIds?: readonly string[]; customerTags?: readonly string[] },
 ): AppliedPromotion[] {
   return decidePromotions(lines, promotions, opts)
     .filter((d) => d.applied === 'promotion')

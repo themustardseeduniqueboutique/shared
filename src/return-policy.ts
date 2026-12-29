@@ -1,5 +1,5 @@
 import type { OrderType } from './orders.js';
-import { hasSalePrice, promotionsInPlay, type Promotion, type PromotionLine } from './promotions.js';
+import { hasSalePrice, promotionsInPlay, type Promotion, type PromotionLine, type PromotionMoment } from './promotions.js';
 import type { SaleLine } from './schemas.js';
 
 /**
@@ -29,7 +29,7 @@ export function soldAsFinalSale(line: Pick<SaleLine, 'finalSale'>, productMark: 
 }
 
 /**
- * Is an item on clearance on `today` (a store day)? One rule for the register, the website's cart and its sale prices: a
+ * Is an item on clearance at `today` (the moment, or a store day)? One rule for the register, the website's cart and its sale prices: a
  * promotion ticked Clearance lists it and is in play (running that day, and applying by itself or added to this sale, for a
  * customer with these tags). It counts whatever set the price in the end: a storewide sale or a cashier's discount that
  * takes more off, or a tag already at the clearance price or below it. The policy takes no clearance back, so a bigger
@@ -37,7 +37,7 @@ export function soldAsFinalSale(line: Pick<SaleLine, 'finalSale'>, productMark: 
  */
 export function clearanceToday(
   promotions: readonly Promotion[],
-  opts: { today: string; cashierPromotionIds?: readonly string[]; customerTags?: readonly string[] },
+  opts: { today: PromotionMoment; cashierPromotionIds?: readonly string[]; customerTags?: readonly string[] },
 ): (item: Pick<PromotionLine, 'variantId' | 'productId'>) => boolean {
   const lists = promotionsInPlay(promotions, opts.today, opts.cashierPromotionIds, opts.customerTags).filter((p) => p.finalSale);
   return (item) => lists.some((p) => hasSalePrice(p, item));
