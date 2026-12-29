@@ -74,6 +74,8 @@ export const BulkEditFilterSchema = z.object({
   variantIds: z.array(id).max(BULK_MAX_ITEMS).optional(),
   /** On the website (true) or not (false) (K3, website-catalog.ts). */
   onWebsite: z.boolean().optional(),
+  /** Not shipped to California or New York (true), or shipped everywhere (false) (BT-254). */
+  shipRestricted: z.boolean().optional(),
   /** Only products with no shipping weight entered (to fill them in before the website opens, C-17). */
   missingWeight: z.boolean().optional(),
   // X-49 (the Products page's filters). All optional: a filter without them means what it meant before.
@@ -134,6 +136,8 @@ export const BulkEditChangeSchema = z
     active: z.boolean().optional(),
     /** On the website (true) or off it (false) (K3). */
     onWebsite: z.boolean().optional(),
+    /** Not shipped to California or New York (true), or shipped everywhere (false) (BT-254). */
+    shipRestricted: z.boolean().optional(),
     /** Shipping weight of one item, whole grams; null clears it. */
     weightGrams: WeightGramsSchema.nullable().optional(),
     /** Packed size, whole millimetres: all three together, or all three null to clear. */
@@ -176,11 +180,11 @@ export type BulkProductField = (typeof BULK_PRODUCT_FIELDS)[number];
 
 /**
  * Product fields a change can set that are listed apart from BULK_PRODUCT_FIELDS (X-49 step 2: the
- * tax class). Adding one there would widen BulkProductField, which the api maps exhaustively (a
+ * tax class; BT-254: not shipped to California or New York). Adding one there would widen BulkProductField, which the api maps exhaustively (a
  * Record of columns), and stop api main building on its next pin move; listed here, a consumer that
  * doesn't know the field yet still builds. bulkChangeFields names them with the others.
  */
-export const BULK_EXTRA_PRODUCT_FIELDS = ['taxClassId'] as const;
+export const BULK_EXTRA_PRODUCT_FIELDS = ['taxClassId', 'shipRestricted'] as const;
 export type BulkExtraProductField = (typeof BULK_EXTRA_PRODUCT_FIELDS)[number];
 
 /** The fields a change touches ('price' and/or product fields). */
@@ -309,7 +313,7 @@ export type BulkProductValues = Partial<{
 }>;
 
 /** A product's values in a preview row: BulkProductValues and the extra fields (the tax class, X-49). */
-export type BulkProductRowValues = BulkProductValues & Partial<{ taxClassId: string | null }>;
+export type BulkProductRowValues = BulkProductValues & Partial<{ taxClassId: string | null; shipRestricted: boolean }>;
 
 /** One product whose category, brand, vendor, tax class or flags would change. */
 export interface BulkProductRow {
@@ -384,6 +388,7 @@ export function describeBulkChange(c: BulkEditChange, names: { category?: string
   flag(c.noDiscounts, 'no discounts', 'discounts allowed');
   flag(c.active, 'for sale', 'off sale');
   flag(c.onWebsite, 'on the website', 'off the website');
+  flag(c.shipRestricted, 'not shipped to California or New York', 'ships to every state');
   if (c.weightGrams !== undefined) parts.push(c.weightGrams === null ? 'no weight' : `weight ${formatWeight(c.weightGrams)}`);
   if (c.lengthMm !== undefined) parts.push(c.lengthMm === null ? 'no size' : `size ${formatDimensions(c)}`);
   const text = parts.join(' · ');

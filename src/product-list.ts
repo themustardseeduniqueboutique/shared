@@ -56,7 +56,7 @@ export interface ProductListPage {
 export const NONE_PARAM = 'none';
 
 const ID_FIELDS = ['categoryId', 'brandId', 'vendorId', 'taxClassId'] as const;
-const BOOL_FIELDS = ['includeSubcategories', 'finalSale', 'onSalePriceList', 'noPoints', 'noReturns', 'noDiscounts', 'nonStock', 'onWebsite', 'missingWeight', 'includeInactive'] as const;
+const BOOL_FIELDS = ['includeSubcategories', 'finalSale', 'onSalePriceList', 'noPoints', 'noReturns', 'noDiscounts', 'nonStock', 'onWebsite', 'shipRestricted', 'missingWeight', 'includeInactive'] as const;
 /** Written to an address (includeInactive is read from old links, and written as status). */
 const WRITE_BOOL_FIELDS = BOOL_FIELDS.filter((k) => k !== 'includeInactive');
 const CENTS_FIELDS = ['priceMinCents', 'priceMaxCents', 'costMinCents', 'costMaxCents'] as const;

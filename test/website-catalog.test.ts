@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BULK_EXTRA_PRODUCT_FIELDS,
   BULK_PRODUCT_FIELDS,
   BulkEditChangeSchema,
   BulkEditFilterSchema,
   ProductSchema,
+  bulkChangeFields,
   describeBulkChange,
   dimensionsInputInches,
   formatDimensions,
@@ -175,6 +177,12 @@ describe('products and bulk edit (K3)', () => {
   it('bulk edit takes the website fields, size all together', () => {
     for (const f of ['onWebsite', 'weightGrams', 'lengthMm', 'widthMm', 'heightMm']) expect(BULK_PRODUCT_FIELDS).toContain(f);
     expect(BulkEditChangeSchema.safeParse({ onWebsite: true }).success).toBe(true);
+    // BT-254: not shipped to California or New York, for many at once.
+    expect(BULK_EXTRA_PRODUCT_FIELDS).toContain('shipRestricted');
+    expect(bulkChangeFields(BulkEditChangeSchema.parse({ shipRestricted: true }))).toEqual(['shipRestricted']);
+    expect(describeBulkChange(BulkEditChangeSchema.parse({ shipRestricted: true }))).toBe('Not shipped to California or New York');
+    expect(describeBulkChange(BulkEditChangeSchema.parse({ shipRestricted: false }))).toBe('Ships to every state');
+    expect(BulkEditFilterSchema.parse({ shipRestricted: false })).toMatchObject({ shipRestricted: false });
     expect(BulkEditChangeSchema.safeParse({ weightGrams: 340 }).success).toBe(true);
     expect(BulkEditChangeSchema.safeParse({ weightGrams: null }).success).toBe(true);
     expect(BulkEditChangeSchema.safeParse({ lengthMm: 254, widthMm: 203, heightMm: 102 }).success).toBe(true);

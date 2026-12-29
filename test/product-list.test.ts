@@ -63,6 +63,7 @@ describe('product list filter', () => {
       noDiscounts: true,
       nonStock: false,
       onWebsite: true,
+      shipRestricted: false,
       missingWeight: true,
       includeInactive: false,
       problems: [...PRODUCT_PROBLEMS],
