@@ -55,6 +55,8 @@ describe('G-06: some units of an order’s item', () => {
   it('refuses a choice the item can’t give', () => {
     for (const n of [0, 4, 1.5, -1]) expect(() => takeFromOrderItem(item(), n)).toThrow('between 1 and 3');
     expect(() => splitOrderItems([item()], { i1: 4 })).toThrow('between 1 and 3');
+    // UN-872: an item whose id is a name every object has is left out unless it was chosen.
+    for (const lineId of ['constructor', 'toString', '__proto__']) expect(splitOrderItems([{ ...item(), lineId }], {}), lineId).toEqual({ now: [], left: [{ ...item(), lineId }] });
   });
 });
 

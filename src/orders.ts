@@ -569,7 +569,8 @@ export function splitOrderItems(items: readonly OrderItem[], picks: OrderPicks):
   const now: OrderItem[] = [];
   const left: OrderItem[] = [];
   for (const i of items) {
-    const n = picks[i.lineId] ?? 0;
+    // UN-872: its own entry only: a line's id is any text here, and a plain object answers for "constructor" too.
+    const n = Object.hasOwn(picks, i.lineId) ? (picks[i.lineId] ?? 0) : 0;
     if (n === 0) left.push(i);
     else {
       const s = takeFromOrderItem(i, n);
