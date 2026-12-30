@@ -11,8 +11,10 @@ import {
   GiftCardBlockSchema,
   OrderBlockSchema,
   RECEIPT_DOCUMENTS,
+  ReceiptTemplateSchema,
   SaleRecordSchema,
   buildReceipt,
+  fillPlaceholders,
   readDocumentTemplate,
   receiptToHtml,
   receiptToText,
@@ -255,5 +257,70 @@ describe('sales receipt: gift card balance left', () => {
     expect(receiptToText(buildReceipt(sale, store, { template: off }), 42)).not.toContain('Balance left');
     const unknown = { ...sale, tenders: sale.tenders.map((x) => ({ ...x, balanceAfterCents: null })) };
     expect(receiptToText(buildReceipt(unknown, store, { template: DEFAULT_RECEIPT_TEMPLATE }), 42)).not.toContain('left');
+  });
+});
+
+describe('placeholders are what the document has, never a name every object has (UN-882)', () => {
+  // Staff type the designs: {{constructor}} or {{__proto__}} is an unknown name like any typo. It prints nothing, and a
+  // line of nothing else is left out. Never "function Object() { [native code] }" or "[object Object]", and never a slip
+  // or a receipt that doesn't print.
+  const names = ['constructor', 'toString', '__proto__', 'valueOf', 'hasOwnProperty', 'isPrototypeOf', 'toLocaleString'];
+  const only = names.map((n) => `{{${n}}}`).join('');
+  const odd = /native code|\[object|function/;
+  const lines = (t: string) => t.split('\n').map((l) => l.trim());
+
+  it('fills them with nothing', () => {
+    expect(fillPlaceholders(`a${only}b`, {})).toBe('ab');
+    expect(fillPlaceholders('{{ constructor }}{{cashier}}', { cashier: 'Casey' })).toBe('Casey');
+  });
+
+  it('a gift card slip and an order slip print, without those names or a line of only them', () => {
+    const columns = [{ width: 0 }, { width: 0 }];
+    const gift = GiftCardTemplateSchema.parse({
+      blocks: [
+        { type: 'text', text: `${only}\nCard {{toString}}{{card.number}}` },
+        { type: 'table', columns, rows: [['Kind', '{{valueOf}}'], ['Card', '{{__proto__}}{{card.number}}']] },
+      ],
+    });
+    const g = text(renderGiftCardSlip(gift, card(), store));
+    expect(g).not.toMatch(odd);
+    expect(lines(g)).toEqual(['Card ****1234', expect.stringMatching(/^Card\s+\*{4}1234$/)]);
+    const slip = OrderTemplateSchema.parse({ blocks: [{ type: 'text', text: `${only}\nOrder {{__proto__}}{{order.number}}` }, { type: 'table', columns, rows: [['Kind', '{{constructor}}']] }] });
+    expect(lines(receiptToText(renderOrderSlip(slip, order(), store), 42))).toEqual(['Order L1001']);
+  });
+
+  it("a receipt's text, its table cells and its coupon block print, without those names or a line of only them", () => {
+    const sale = SaleRecordSchema.parse({
+      id: '00000000-0000-4000-8000-000000000010',
+      kind: 'sale',
+      registerId: 'r1',
+      receiptNumber: 'R1-000051',
+      staffUserId: 's1',
+      completedAt: '2026-11-30T20:15:00Z',
+      lines: [{ lineId: 'l1', variantId: 'v1', sku: 'X', description: 'Scarf', quantity: 1, unitPriceCents: 3500, taxClassId: null, grossCents: 3500, lineDiscountCents: 0, cartDiscountCents: 0, netCents: 3500, taxCents: 0, totalCents: 3500 }],
+      taxes: [],
+      subtotalCents: 3500,
+      discountTotalCents: 0,
+      taxTotalCents: 0,
+      totalCents: 3500,
+      tenders: [{ id: 't1', type: 'cash', amountCents: 3500 }],
+      changeDueCents: 0,
+    });
+    const template = ReceiptTemplateSchema.parse({
+      blocks: [
+        { type: 'text', text: `Thanks{{constructor}}{{__proto__}}!` },
+        { type: 'text', text: only },
+        { type: 'table', columns: [{ width: 0 }, { width: 0 }], rows: [['Kind', '{{toString}}']] },
+        ...DEFAULT_RECEIPT_TEMPLATE.blocks,
+        { type: 'coupon', promotionId: 'p-next', text: `${only}\n{{valueOf}}Back for {{coupon.offer}}` },
+      ],
+    });
+    const coupons = [{ promotionId: 'p-next', code: 'K7QXM3PA', expiresOn: null, offer: '10% off your next visit' }];
+    const r = receiptToText(buildReceipt(sale, store, { template, coupons }), 42);
+    expect(r).not.toMatch(odd);
+    const at = lines(r);
+    expect(at.slice(0, 2)).toEqual(['Thanks!', 'Kind']);
+    expect(at).toContain('Back for 10% off your next visit');
+    expect(at[at.indexOf('Back for 10% off your next visit') + 1]).toBe('K7QX-M3PA');
   });
 });

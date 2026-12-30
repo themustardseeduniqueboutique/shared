@@ -324,10 +324,10 @@ function commonValues(store: StoreInfo, d: { at: string; staffName: string | nul
 }
 
 const PLACEHOLDER = /\{\{\s*([\w.]+)\s*\}\}/g;
-/** True when the text has placeholders and every one of them is empty (such a line is left out). */
+/** True when the text has placeholders and every one of them is empty (such a line is left out); as fillPlaceholders, only own names. */
 function allPlaceholdersEmpty(text: string, values: Record<string, string>): boolean {
   const keys = [...text.matchAll(PLACEHOLDER)].map((m) => m[1]!);
-  return keys.length > 0 && keys.every((k) => !(values[k] ?? '').trim());
+  return keys.length > 0 && keys.every((k) => !Object.hasOwn(values, k) || !(values[k] ?? '').trim());
 }
 
 type CommonBlock = Extract<GiftCardBlock | OrderBlock, { type: 'text' | 'image' | 'rule' | 'feed' | 'table' | 'barcode' | 'qr' }>;

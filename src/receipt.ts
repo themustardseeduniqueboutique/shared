@@ -440,9 +440,12 @@ function tenderTypeLabel(type: string): string {
   return words ? words[0]!.toUpperCase() + words.slice(1) : 'Payment';
 }
 
-/** Replaces {{placeholders}}; unknown ones become empty so a typo never breaks printing. */
+/**
+ * Replaces {{placeholders}}; unknown ones become empty so a typo never breaks printing. Only the table's own names are
+ * values: {{constructor}}, {{toString}} or {{__proto__}} is unknown too, not something every object has.
+ */
 export function fillPlaceholders(text: string, values: Record<string, string>): string {
-  return text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_m, key: string) => values[key] ?? '');
+  return text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_m, key: string) => (Object.hasOwn(values, key) ? values[key] : undefined) ?? '');
 }
 
 function visible(block: ReceiptBlock, sale: SaleRecord, reprint: boolean): boolean {
@@ -482,10 +485,10 @@ export function receiptCouponBlocks(template: ReceiptTemplate, sale: SaleRecord,
 }
 
 const PLACEHOLDER = /\{\{\s*([\w.]+)\s*\}\}/g;
-/** True when the text has placeholders and every one of them is empty (such a line is left out). */
+/** True when the text has placeholders and every one of them is empty (such a line is left out); as fillPlaceholders, only own names. */
 function placeholdersAllEmpty(text: string, values: Record<string, string>): boolean {
   const keys = [...text.matchAll(PLACEHOLDER)].map((m) => m[1]!);
-  return keys.length > 0 && keys.every((k) => !(values[k] ?? '').trim());
+  return keys.length > 0 && keys.every((k) => !Object.hasOwn(values, k) || !(values[k] ?? '').trim());
 }
 
 /** "2027-01-31" -> "1/31/27" (like {{date}}). */
