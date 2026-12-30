@@ -182,6 +182,58 @@ describe('X-50 (QC Q151): a sale someone else started', () => {
   });
 });
 
+describe('a long item name', () => {
+  const LONG = 'Wildflower Embroidered Linen Blend Maxi Dress with Pockets (Dusty Rose / 2XL)';
+  const named = (description: string, quantity = 1): SaleRecord => {
+    const s = sale();
+    return { ...s, lines: s.lines.map((l) => ({ ...l, description, quantity })) };
+  };
+  const itemsOnly: ReceiptTemplate = { version: 1, blocks: [{ type: 'items', showQuantityLine: true, showLineDiscounts: true, showSku: true }, { type: 'discountTotal', label: 'Total discounts', returnLabel: 'Discounts taken back', hideWhenZero: false, bold: false }] } as unknown as ReceiptTemplate;
+  const linesAt = (s: SaleRecord, width: number, opts = {}) => renderReceipt(itemsOnly, s, store, { width, ...opts }).map((l) => (l.kind === 'text' ? l.text : ''));
+
+  it('goes on under the first line, so its size prints; the amount stays at the right of the first', () => {
+    expect(linesAt(named(LONG), 42).slice(0, 3)).toEqual([
+      'Wildflower Embroidered Linen Blend  $48.00',
+      '  Maxi Dress with Pockets (Dusty Rose /',
+      '  2XL)',
+    ]);
+    expect(linesAt(named(LONG), 32).slice(0, 4)).toEqual(['Wildflower Embroidered    $48.00', '  Linen Blend Maxi Dress with', '  Pockets (Dusty Rose / 2XL)', '  Discount               -$12.00']);
+    // One that needs exactly one more.
+    expect(linesAt(named('Embroidered Linen Blend Maxi Dress (2XL)'), 42).slice(0, 2)).toEqual(['Embroidered Linen Blend Maxi Dress  $48.00', '  (2XL)']);
+  });
+
+  it.each([32, 42, 48, 56])('at %i columns nothing is wider than the paper and no word is lost', (width) => {
+    for (const name of [LONG, 'Linen Dress (S)', 'X'.repeat(90), 'Tee '.repeat(20).trim(), `${'A'.repeat(width - 7)}`]) {
+      const lines = linesAt(named(name), width);
+      for (const l of lines) expect(l.length, l).toBeLessThanOrEqual(width);
+      const item = lines.slice(0, lines.indexOf('  LD-S'));
+      expect(item[0]).toMatch(/\$48\.00$/);
+      expect(item.map((l) => l.replace(/ +\$48\.00$/, '').trim()).join('').replace(/-\$.*|\s|Discount/g, '')).toBe(name.replace(/\s/g, ''));
+    }
+  });
+
+  it('a name that fits is one line, as before', () => {
+    expect(linesAt(named('Linen Dress (S)'), 42)[0]).toBe('Linen Dress (S)                     $48.00');
+    expect(linesAt(named('Linen Dress (S)'), 42)[1]).toMatch(/Discount/);
+  });
+
+  it('a return, an exchange and a gift receipt go on the same way', () => {
+    const back = { ...sale('return'), lines: sale('return').lines.map((l) => ({ ...l, description: LONG })) };
+    expect(linesAt(back, 32).slice(0, 3)).toEqual(['Wildflower Embroidered   -$48.00', '  Linen Blend Maxi Dress with', '  Pockets (Dusty Rose / 2XL)']);
+    expect(linesAt(named(LONG, 2), 32, { gift: true }).slice(1, 5)).toEqual(['2 x Wildflower Embroidered Linen', '  Blend Maxi Dress with Pockets', '  (Dusty Rose / 2XL)', '  LD-S']);
+  });
+
+  it('the printer, the browser and an emailed receipt get the same lines', () => {
+    const lines = renderReceipt(itemsOnly, named(LONG), store, { width: 32 });
+    const text = receiptToText(lines, 32).split('\n').map((l) => l.trimEnd());
+    const html = [...receiptToHtml(lines, 32).matchAll(/<div class="r-line"[^>]*>([^<]*)<\/div>/g)].map((m) => m[1]!.replace(/&#x27;|&#39;/g, "'").trimEnd());
+    for (const l of lines) if (l.kind === 'text') {
+      expect(text).toContain(l.text.trimEnd());
+      expect(html).toContain(l.text.trimEnd());
+    }
+  });
+});
+
 describe('layout helpers', () => {
   it('wraps long lines at word boundaries', () => {
     expect(wrap('Returns accepted within thirty days with receipt', 20)).toEqual(['Returns accepted', 'within thirty days', 'with receipt']);

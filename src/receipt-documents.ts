@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { formatUsd } from './money.js';
 import { ORDER_TYPES, ORDER_TYPE_LABELS } from './orders.js';
-import { RasterImageSchema, charsFor, fillPlaceholders, layoutTable, wrap, type Align, type ReceiptLine, type StoreInfo } from './receipt.js';
+import { RasterImageSchema, charsFor, fillPlaceholders, itemLines, layoutTable, wrap, type Align, type ReceiptLine, type StoreInfo } from './receipt.js';
 import { IMAGE_DATA_URL_PATTERN, MAX_IMAGE_DATA_URL_CHARS } from './receipt-image.js';
 
 /**
@@ -252,7 +252,7 @@ const COMMON_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'store.name', description: 'Store name' },
   { key: 'store.address', description: 'Store address (several lines)' },
   { key: 'store.phone', description: 'Store phone' },
-  { key: 'store.footer', description: 'Footer text from register settings' },
+  { key: 'store.footer', description: 'The last lines of every receipt (Registers in the back office)' },
   { key: 'store.returnPolicy', description: 'Return policy (from Store details in the back office; empty until set)' },
   { key: 'action', description: 'What happened, e.g. "Card sold"' },
   { key: 'date', description: 'Date, e.g. 11/30/26' },
@@ -451,17 +451,13 @@ export function renderOrderSlip(template: OrderTemplate, input: OrderSlipData, s
     'order.policy': d.policy ?? '',
   };
   const out: ReceiptLine[] = [];
-  const twoCol = (left: string, right: string) => {
-    const space = width - right.length;
-    const l = left.length > space - 1 ? left.slice(0, Math.max(0, space - 1)) : left;
-    return l + ' '.repeat(Math.max(1, width - l.length - right.length)) + right;
-  };
   for (const block of template.blocks) {
     if (block.hidden || !orderVisible(block.showOn, d)) continue;
     if (block.type === 'orderItems') {
       for (const item of d.items) {
         const label = item.quantity > 1 ? `${item.quantity} x ${item.description}` : item.description;
-        if (block.showPrices) out.push({ kind: 'text', text: twoCol(label, formatUsd(item.totalCents)) });
+        // UN-385: a long name goes on under its first line, as on a receipt, so the size at its end prints.
+        if (block.showPrices) for (const l of itemLines(label, formatUsd(item.totalCents), width)) out.push({ kind: 'text', text: l });
         else for (const l of wrap(label, width)) out.push({ kind: 'text', text: l });
         if (block.showSku && item.sku) out.push({ kind: 'text', text: `  ${item.sku}` });
       }

@@ -216,7 +216,7 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'store.name', description: 'Store name' },
   { key: 'store.address', description: 'Store address (several lines)' },
   { key: 'store.phone', description: 'Store phone' },
-  { key: 'store.footer', description: 'Footer text from register settings' },
+  { key: 'store.footer', description: 'The last lines of every receipt (Registers in the back office)' },
   { key: 'store.returnPolicy', description: 'Return policy (from Store details in the back office; empty until set)' },
   { key: 'receipt.number', description: 'Receipt number, e.g. R1-000042' },
   { key: 'receipt.type', description: '"Sale", "Return" or "Exchange"' },
@@ -362,6 +362,29 @@ export function wrap(line: string, width: number): string[] {
   }
   if (cur.trim()) out.push(cur.trimEnd());
   return out.length ? out : [''];
+}
+
+/**
+ * An item's name with its amount at the right end of the first line. A name too long for that goes on under it, set in
+ * two spaces, for as many lines as it needs: cut off, it lost its end, where a size or color often is.
+ */
+export function itemLines(name: string, amount: string, width: number): string[] {
+  const words = name.trim();
+  const room = width - amount.length - 1;
+  if (words.length <= room || room < 8) return [twoCol(words, amount, width)];
+  const first = wrap(words, room)[0]!;
+  return [twoCol(first, amount, width), ...indented(words.slice(first.length).trim(), width)];
+}
+
+/** Text on lines of its own, set in two spaces. */
+const indented = (text: string, width: number): string[] => wrap(text, width - 2).map((l) => `  ${l}`);
+
+/** An item's name on its own (a gift receipt), continued as itemLines does. */
+function nameLines(name: string, width: number): string[] {
+  const words = name.trim();
+  if (words.length <= width) return [words];
+  const first = wrap(words, width)[0]!;
+  return [first, ...indented(words.slice(first.length).trim(), width)];
 }
 
 function padCell(text: string, width: number, a: Align): string {
@@ -559,7 +582,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         if (gift) {
           // What the gift is, never what it cost. (An exchange's returned items aren't part of the gift.)
           for (const l of sale.kind === 'exchange' ? soldLines(sale) : sale.lines) {
-            text(l.quantity > 1 ? `${l.quantity} x ${l.description}` : l.description);
+            for (const t of nameLines(l.quantity > 1 ? `${l.quantity} x ${l.description}` : l.description, width)) text(t);
             if (block.showSku) text(`  ${l.sku}`);
             // Who gets the gift may bring it back: say here that it can't be returned (default, owner may change).
             if (l.finalSale && !isReturnedLine(sale, l)) text('  Final sale');
@@ -568,7 +591,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         }
         const item = (l: SaleRecord['lines'][number], s: 1 | -1) => {
           const m = (c: number) => formatUsd(c * s);
-          text(twoCol(l.description, m(l.grossCents), width));
+          for (const t of itemLines(l.description, m(l.grossCents), width)) text(t);
           if (block.showQuantityLine && l.quantity > 1) text(`  ${l.quantity} @ ${formatUsd(l.unitPriceCents)}`);
           // A promotion's name (or another label) says why; long labels are cut to fit the line.
           if (block.showLineDiscounts && l.lineDiscountCents > 0) text(twoCol(`  ${l.discountLabel?.trim() || 'Discount'}`, m(-l.lineDiscountCents), width));
