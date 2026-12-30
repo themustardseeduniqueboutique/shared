@@ -235,7 +235,7 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'customer.name', description: 'Customer name (empty when no customer is attached)' },
   { key: 'customer.points', description: 'Points earned on this sale (when loyalty is on)' },
   { key: 'customer.balance', description: 'Points balance after this sale (when loyalty is on)' },
-  { key: 'customer.credit', description: 'Store credit left (when store credit was used; empty when they owe the store)' },
+  { key: 'customer.credit', description: 'Store credit left (when store credit was used), or "You owe $12.00"' },
   { key: 'taxExempt.certificate', description: 'Tax exemption certificate number (empty when tax was charged)' },
   { key: 'taxExempt.type', description: 'Tax exemption type, e.g. "Resale" (empty when tax was charged)' },
 ];
@@ -428,7 +428,7 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'customer.name': opts.customer?.name ?? '',
     'customer.points': opts.customer?.pointsEarned != null ? opts.customer.pointsEarned.toLocaleString('en-US') : '',
     'customer.balance': opts.customer?.pointsBalance != null ? opts.customer.pointsBalance.toLocaleString('en-US') : '',
-    'customer.credit': opts.customer?.storeCreditCents != null && opts.customer.storeCreditCents >= 0 ? formatUsd(opts.customer.storeCreditCents) : '',
+    'customer.credit': opts.customer?.storeCreditCents != null ? (opts.customer.storeCreditCents < 0 ? `You owe ${formatUsd(-opts.customer.storeCreditCents)}` : formatUsd(opts.customer.storeCreditCents)) : '',
     'taxExempt.certificate': sale.taxExemption?.certificateNumber ?? '',
     'taxExempt.type': sale.taxExemption ? TAX_EXEMPTION_SHORT_LABELS[sale.taxExemption.type] : '',
   };

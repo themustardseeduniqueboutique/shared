@@ -36,9 +36,9 @@ describe('customer on the sales receipt', () => {
     expect(t).toMatch(/You owe now\s+\$12\.00/);
     expect(t).not.toMatch(/Store credit left|-\$/);
     expect(print({ ...jordan, storeCreditCents: 0 })).toMatch(/Store credit left\s+\$0\.00/);
-    // A design of the store's own: its line about store credit left isn't printed.
+    // A design of the store's own: the words come where the amount would.
     const own = ReceiptTemplateSchema.parse({ blocks: [{ type: 'text', text: 'Credit left: {{customer.credit}}' }, { type: 'text', text: 'Thank you' }, { type: 'discountTotal' }] });
-    expect(print({ ...jordan, storeCreditCents: -1200 }, {}, own).trim()).toBe('Thank you');
+    expect(print({ ...jordan, storeCreditCents: -1200 }, {}, own)).toContain('Credit left: You owe $12.00');
     expect(print(jordan, {}, own)).toContain('Credit left: $12.00');
   });
 
