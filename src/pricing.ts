@@ -22,9 +22,9 @@ import { pointsDiscountRoomCents, pointsDiscountShares } from './points-discount
  *      steps 2-3; never on gift card or deposit lines (points-discount.ts)
  *   5. tax per rate on the summed taxable base, then spread back onto lines
  *
- * TAX ROUNDING IS UNVERIFIED for Oklahoma. This computes tax once per rate on the
- * summed taxable amount (invoice-level rounding), not per line. Confirm with the
- * store's accountant before go-live. Rates are always data, never hardcoded.
+ * Tax is worked out once per rate on the summed taxable amount, not per line, and half a cent
+ * or more rounds up. Oklahoma allows either (OAC 710:65-1-3: the third decimal over 4 rounds
+ * up, per item or per invoice; looked up Dec 30, 2026). Rates are always data, never hardcoded.
  */
 
 export type Discount =

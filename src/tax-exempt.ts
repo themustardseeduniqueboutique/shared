@@ -21,10 +21,15 @@ import { z } from 'zod';
  *
  * Items coming back on a receipt always refund exactly the tax that was charged on it (an exempt
  * purchase refunds no tax); items coming back without a receipt are refunded untaxed while the
- * exemption is applied. The accountant confirms which exemptions apply in Oklahoma.
+ * exemption is applied.
+ *
+ * TX-5 (Oklahoma, looked up Dec 30, 2026: OAC 710:65-7-6, 7-8, 7-15, 7-17; OTC Packet E): each exempt sale keeps the
+ * buyer's name and address beside the certificate (`buyer`, for one typed in at the sale; a customer's are on the
+ * customer). A resale buyer signs; a church, a school or a tribe signs that it buys with its own money. A tribe's
+ * exemption is the tribe's own, not a citizen's shopping. A veteran with a 100% disability gets it on their card.
  */
 
-/** Kinds of exemption the store sees most (the accountant confirms; "other" covers the rest). */
+/** Kinds of exemption the store sees most ("other" covers the rest). */
 export const TAX_EXEMPTION_TYPES = ['resale', 'nonprofit', 'government', 'tribal', 'disabled_veteran', 'other'] as const;
 export type TaxExemptionType = (typeof TAX_EXEMPTION_TYPES)[number];
 
@@ -32,10 +37,26 @@ export const TAX_EXEMPTION_TYPE_LABELS: Record<TaxExemptionType, string> = {
   resale: 'Resale (sales tax permit)',
   nonprofit: 'Nonprofit or church',
   government: 'Government or school',
-  tribal: 'Tribal',
-  disabled_veteran: 'Disabled veteran',
+  tribal: 'Tribe or tribal office, with its own money',
+  disabled_veteran: 'Disabled veteran (100%)',
   other: 'Other',
 };
+
+/** TX-5: what the person at the register looks at before the sale goes without tax. Null: nothing more to say. */
+export const TAX_EXEMPTION_LOOK_AT: Record<TaxExemptionType, string | null> = {
+  resale: "Look at their sales tax permit. It covers things they'll sell in their own shop, not gifts or their own use.",
+  nonprofit: "Look at the group's letter or card from the Oklahoma Tax Commission. The group pays with its own money.",
+  government: "Look at the office's or school's letter or card. It pays with its own money, not an employee's.",
+  tribal: "Look at the tribe's letter or card. This is for the tribe buying for itself. A citizen's own shopping is taxed as usual.",
+  disabled_veteran: "Look at their exemption card from the Oklahoma Tax Commission (100% disability, or a surviving spouse). Don't turn it down: the state can fine a store for that.",
+  other: null,
+};
+
+/**
+ * TX-5: the buyer signs the store's copy: that what they buy is for their shop, or that the group, office or tribe pays
+ * with its own money. A veteran shows their card instead.
+ */
+export const exemptionIsSigned = (type: TaxExemptionType): boolean => type !== 'disabled_veteran';
 
 /** Short labels for receipts ("Tax exempt: Resale #12345"). */
 export const TAX_EXEMPTION_SHORT_LABELS: Record<TaxExemptionType, string> = {
@@ -94,6 +115,15 @@ export const TaxExemptionInputSchema = z.object({
 });
 export type TaxExemptionInput = z.infer<typeof TaxExemptionInputSchema>;
 
+export const EXEMPT_BUYER_NAME_MAX = 120;
+export const EXEMPT_BUYER_ADDRESS_MAX = 200;
+/** TX-5: who bought without tax on a certificate typed in at the sale: the name (a group's or a person's) and the address on it. */
+export const ExemptBuyerSchema = z.object({
+  name: z.string().trim().min(1, 'is required').max(EXEMPT_BUYER_NAME_MAX),
+  address: z.string().trim().min(1, 'is required').max(EXEMPT_BUYER_ADDRESS_MAX),
+});
+export type ExemptBuyer = z.infer<typeof ExemptBuyerSchema>;
+
 /**
  * The exemption a sale was rung up with (on the sale record and the register's draft). The
  * note stays on the customer. `customerId` null = a one-off exemption typed in by a manager.
@@ -104,6 +134,8 @@ export const SaleTaxExemptionSchema = z.object({
   certificateNumber: certificate,
   state: stateCode.nullable(),
   expiresOn: dateOnly.nullable(),
+  /** TX-5: only on a one-off exemption, from registers that ask for it. */
+  buyer: ExemptBuyerSchema.nullable().optional(),
 });
 export type SaleTaxExemption = z.infer<typeof SaleTaxExemptionSchema>;
 

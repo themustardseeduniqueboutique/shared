@@ -653,6 +653,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         if (block.showTaxLines) for (const t of sale.taxes) if (t.taxCents !== 0 || t.taxableCents !== 0) text(twoCol(`${t.name} ${formatPpm(t.ratePpm)}`, money(t.taxCents), width));
         // Always printed: the certificate is the store's record of why no tax was charged.
         if (sale.taxExemption) text(`Tax exempt: ${taxExemptionLabel(sale.taxExemption)}`);
+        // TX-5: an exempt sale names its buyer (not on a gift receipt, which has no totals).
+        if (sale.taxExemption?.buyer) for (const words of [`Bought by: ${sale.taxExemption.buyer.name}`, sale.taxExemption.buyer.address]) for (const l of wrap(words, width)) text(l);
         // Items that carried no tax because of a sales tax holiday (tax-holiday.ts).
         const holidayItems = sale.lines.filter((l) => l.taxHolidayId).reduce((a, l) => a + l.quantity, 0);
         if (holidayItems) text(`Tax-free (sales tax holiday): ${holidayItems} item${holidayItems === 1 ? '' : 's'}`);
