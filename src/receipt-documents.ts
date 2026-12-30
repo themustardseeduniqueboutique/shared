@@ -61,13 +61,13 @@ export const GiftCardSlipSchema = z.object({
 }).refine((d) => d.code === undefined || d.code.toUpperCase().endsWith(d.last4.toUpperCase()), { message: 'The whole number must end with last4.', path: ['code'] });
 export type GiftCardSlipData = z.input<typeof GiftCardSlipSchema>;
 
-export const ORDER_SLIP_ACTIONS = ['deposit', 'payment', 'completed', 'cancelled'] as const;
+export const ORDER_SLIP_ACTIONS = ['deposit', 'payment', 'completed', 'cancelled', 'part_pickup'] as const;
 export type OrderSlipAction = (typeof ORDER_SLIP_ACTIONS)[number];
 
 /** What the register passes to print a layaway / special order slip. */
 export const OrderSlipSchema = z.object({
   kind: z.enum(ORDER_TYPES),
-  /** deposit = order opened with a deposit; payment = money added; completed = picked up; cancelled = cancelled (and refunded). */
+  /** deposit = order opened with a deposit; payment = money added; completed = picked up; cancelled = cancelled (and refunded); part_pickup = some items picked up, the rest stays (G-06). */
   action: z.enum(ORDER_SLIP_ACTIONS),
   orderNumber: z.string().min(1).max(40),
   customerName: z.string().max(200).nullable().default(null),
@@ -82,6 +82,8 @@ export const OrderSlipSchema = z.object({
       }),
     )
     .max(200),
+  /** G-06, part_pickup only: what was taken now. `items`, the total, what is paid and the balance are then about what is left. */
+  pickedUp: z.array(z.object({ description: z.string().max(300), quantity: z.int().min(1).max(999) })).max(200).default([]),
   /** Order total including tax. */
   totalCents: cents,
   /** Paid so far, including this transaction, minus refunds. */
@@ -292,7 +294,7 @@ export const ORDER_PLACEHOLDERS: { key: string; description: string }[] = [
 ];
 
 export const GIFT_CARD_ACTION_LABELS: Record<GiftCardSlipAction, string> = { sold: 'Card sold', reloaded: 'Card reloaded', balance: 'Balance check' };
-export const ORDER_ACTION_LABELS: Record<OrderSlipAction, string> = { deposit: 'Deposit', payment: 'Payment', completed: 'Picked up', cancelled: 'Cancelled' };
+export const ORDER_ACTION_LABELS: Record<OrderSlipAction, string> = { deposit: 'Deposit', payment: 'Payment', completed: 'Picked up', cancelled: 'Cancelled', part_pickup: 'Part picked up' };
 
 // ---------------------------------------------------------------- rendering
 
@@ -414,7 +416,8 @@ function orderVisible(showOn: (typeof ORDER_SHOW_ON)[number], d: z.infer<typeof 
     case 'always':
       return true;
     case 'payments':
-      return d.action === 'deposit' || d.action === 'payment';
+      // G-06: the balance still to pay prints after a part pickup too.
+      return d.action === 'deposit' || d.action === 'payment' || d.action === 'part_pickup';
     case 'layaway':
       return d.kind === 'layaway';
     case 'specialOrder':
@@ -459,6 +462,12 @@ export function renderOrderSlip(template: OrderTemplate, input: OrderSlipData, s
   for (const block of template.blocks) {
     if (block.hidden || !orderVisible(block.showOn, d)) continue;
     if (block.type === 'orderItems') {
+      if (d.action === 'part_pickup') {
+        // Said by the items themselves, so every store's own design says it.
+        out.push({ kind: 'text', text: 'Picked up now:', bold: true });
+        for (const p of d.pickedUp) for (const l of wrap(p.quantity > 1 ? `${p.quantity} x ${p.description}` : p.description, width)) out.push({ kind: 'text', text: l });
+        out.push({ kind: 'text', text: 'Still on the order:', bold: true });
+      }
       for (const item of d.items) {
         const label = item.quantity > 1 ? `${item.quantity} x ${item.description}` : item.description;
         if (block.showPrices) out.push({ kind: 'text', text: twoCol(label, formatUsd(item.totalCents)) });
