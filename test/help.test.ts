@@ -117,11 +117,12 @@ describe('the help says what the register does', () => {
     expect(steps('more', 'tax-exempt')).toEqual([
       'Add the customer: their certificate on file makes the sale tax exempt by itself while it is valid. Charge tax on this sale takes it off.',
       'An expired certificate charges tax: tap Manager: exempt this sale anyway, and a manager approves it.',
-      "A buyer whose certificate isn't on a customer record: More…, then Tax-exempt sale. Choose the exemption, type the certificate number and issuing state, and a manager approves it.",
+      "A buyer whose certificate isn't on a customer record: More…, then Tax-exempt sale. Choose the exemption, look at the paper or card it names, then type the certificate number, the issuing state, and the buyer's name and address. A manager approves it. A disabled veteran's card needs no manager, unless your store asks for one.",
+      'The receipt names the buyer. A store copy prints too, for the buyer to sign (not for a disabled veteran): keep it with a copy of the certificate.',
       'If the back office changed or removed the certificate meanwhile, a manager approves the exemption when the sale is paid.',
     ]);
     expect(REGISTER_HELP.find((t) => t.id === 'sell')!.manager).toContain(
-      'Tax-exempt sales on an expired certificate, a certificate typed in for one sale, or one that differs from the one on file.',
+      "Tax-exempt sales on an expired certificate, a certificate typed in for one sale (a disabled veteran's card only if your store asks for it), or one that differs from the one on file.",
     );
   });
 
