@@ -270,12 +270,24 @@ export const OrderDetailSchema = OrderSchema.extend({
   erplyNumber: z.string().nullable().optional(),
   payments: z.array(OrderPaymentSchema),
   /**
+   * BT-316: how much of the money still held for it was paid with a gift card. When money goes back, that part goes back
+   * onto a gift card, and first (`giftCardPart`). Left out when there is none, and by an api from before it.
+   */
+  giftCardHeldCents: cents.optional(),
+  /**
    * UN-156: what a manager decided about its money after it was closed, oldest first; `feeCents` has them in it. Left
    * out when there is none, and by an api from before UN-156.
    */
   feeChanges: z.array(OrderFeeChangeSchema).optional(),
 });
 export type OrderDetail = z.infer<typeof OrderDetailSchema>;
+
+/**
+ * BT-316 (the website: "Gift-card value is re-issued to a gift card, not paid out as cash"): of `goesBackCents` of an order's
+ * money, the part that goes back onto a gift card because one paid it. It goes first, so a fee the store keeps comes out of
+ * the rest, and no gift card value leaves as cash or store credit.
+ */
+export const giftCardPart = (o: { giftCardHeldCents?: number }, goesBackCents: number): number => Math.max(0, Math.min(goesBackCents, o.giftCardHeldCents ?? 0));
 
 /**
  * An open order brought over at cutover (Erply layaways and special orders still open), entered
