@@ -17,6 +17,8 @@ describe('states', () => {
     expect(new Set(US_STATE_CODES).size).toBe(51);
     expect(stateName('TX')).toBe('Texas');
     expect(stateName('ZZ')).toBe('ZZ');
+    // UN-876: a code named like an object's own is unknown too (a plain table gave Object's function, or its prototype).
+    for (const code of ['constructor', 'toString', 'valueOf', '__proto__', 'hasOwnProperty']) expect(stateName(code), code).toBe(code);
   });
 });
 
