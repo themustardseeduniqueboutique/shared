@@ -201,6 +201,9 @@ export function orderFeeChangeWords(c: Pick<OrderFeeChange, 'kind' | 'amountCent
   if (c.kind === 'late_kept') return `${amount} came in after it was closed: the store keeps it`;
   if (c.kind === 'late_given_back') return `${amount} came in after it was closed: it goes back to the customer`;
   if (c.kind === 'late_pickup') return `it was picked up, though it had been cancelled${c.amountCents > 0 ? `: ${amount} of the deposit went toward the sale` : ''}`;
+  // WP-6: a layaway's last payment made in time.
+  if (c.kind === 'late_put_back') return `${amount} paid in time came in after it was cancelled: the layaway was put back with everything paid`;
+  if (c.kind === 'late_all_back') return `${amount} paid in time came in after it was cancelled: everything the customer paid goes back`;
   if (c.kind === 'given_back') return `${amount} of what the store kept goes back to the customer`;
   return `${amount} changed after it was closed`;
 }
