@@ -428,8 +428,8 @@ export const REGISTER_HELP: HelpTopic[] = [
   },
   {
     id: 'pickups',
-    title: 'Online orders picked up in store',
-    purpose: 'Orders placed on the website for pick-up: find the order, check who collects it, and mark it picked up.',
+    title: 'Orders and paid items picked up in store',
+    purpose: 'Website orders for pick-up, and sales paid here whose items wait for the customer: find it, check who collects it, and mark it picked up.',
     tasks: [
       { id: 'find', title: 'Find the order', steps: ['Tap More…, then Pick-ups.', 'Waiting shows orders not collected yet. Search by order number, name or phone.'] },
       {
@@ -439,6 +439,15 @@ export const REGISTER_HELP: HelpTopic[] = [
           "Open the order and check the customer's ID, then tick ID checked.",
           'Add a note if someone else collects it (who it was).',
           'Tap Picked up. Print the slip again if they want a copy.',
+        ],
+      },
+      {
+        id: 'keep',
+        title: 'Keep a paid sale here until the customer comes back',
+        steps: [
+          'After the sale, on Done, tap Keep it here for pick-up.',
+          "Type who comes for it (the customer's name is there already) and where you put it.",
+          'Two claim slips print: one for the customer, one to put with the items. It is listed under Pick-ups, on every register.',
         ],
       },
       {
