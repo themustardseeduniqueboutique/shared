@@ -29,22 +29,77 @@ const OBJECT_NAMES = ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwn
 
 /* The check: tables read by text that may be anything, at the top of a module or inside a function (UN-872). */
 interface Table { at: string; open: boolean }
-/** A table made as a plain object: at the top of a module, or (indented) inside a function (UN-872). */
-const DECL = /^([ \t]*)(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::\s*((?:[^=]|=>)+?))?\s*=\s*(?:\(\s*)?(?:Object\.freeze\(\s*)?\{/gm;
-const OPEN_KEY = /Record<\s*string\s*,|\[\s*[\w$]+\s*:\s*string\s*\]/;
+/**
+ * A table made as a plain object: at the top of a module, or (indented) inside a function (UN-872); by `var` too, and
+ * `= {} as TYPE` gives its type (UN-876).
+ */
+const DECL = /^([ \t]*)(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*((?:[^=]|=>)+?))?\s*=\s*(?:\(\s*)?(?:Object\.freeze\(\s*)?\{(?:\s*\}\s*as\s+([^;\n]+))?/gm;
+/** UN-876 (QC Q606): a table made by a call: React's state (`const [NAME, set] = useState<TYPE>(`)... */
+const STATE = /^([ \t]*)(?:const|let)\s+\[\s*([A-Za-z_$][\w$]*)\s*,[^\]\n]*\]\s*=\s*(?:React\.)?useState<(.+?)>\(/gm;
+/** ...or `const NAME: TYPE = call(` (not ownTable, Object.create(null) or Object.freeze), or Object.fromEntries, keyed by any text whatever its type. */
+const CALLED = /^([ \t]*)(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*((?:[^=]|=>)+?))?\s*=\s*(?!ownTable\b|Object\.(?:create\(\s*null|freeze\())(?:await\s+)?([A-Za-z_$][\w$.]*)\s*(?:<[^()\n]*>)?\(/gm;
+/** A key type that takes any text: `Record<string, …>` (or string | number, or PropertyKey), `[k: string]`, `[k in string]`. */
+const OPEN_KEY = /Record<\s*[\w\s|]*\b(?:string|PropertyKey)\b[\w\s|]*,|\[\s*[\w$]+\s*(?::|\s+in)\s*[\w\s|]*\b(?:string|PropertyKey)\b[\w\s|]*\]/;
 /** UN-872: a name given to such a type, in one statement at the top of a module (`type Counts = Record<string, number>;`). */
 const OPEN_TYPE = /^(?:export\s+)?type\s+([A-Za-z_$][\w$]*)\s*(?:<[^=]*>)?\s*=\s*([^;]+)/gm;
+/** UN-876 (QC Q606): an interface at the top of a module, with a string index on a line of its own, or that extends such a type. */
+const OPEN_INTERFACE = /^(?:export\s+)?interface\s+([A-Za-z_$][\w$]*)([^{\n]*)\{([^\n]*\}|[\s\S]*?\n\})/gm;
+const INDEX_LINE = /^\s*\[\s*[\w$]+\s*:\s*[\w\s|]*\bstring\b[\w\s|]*\]\s*:/m;
+/** UN-876: a property made as an empty plain object (`byType: {}`) in an object literal: its writes are looked for. */
+const PROP = /(?:^|[{,])\s*([A-Za-z_$][\w$]*)\s*:\s*\{\s*\}(?:\s*as\s+[^,;}\n]+)?\s*(?=[,}\n])/gm;
 /** UN-872 (QC Q605): what follows a look-up that writes it (`=`, `??=`, `+=`, `++` and the like; not `==` or `=>`). */
 const WRITE_AFTER = /^\s*(?:\*\*|<<|>>>|>>|\?\?|\|\||&&|[-+*/%&|^])?=(?![=>])|^\s*(?:\+\+|--)/;
 const IMPORT = /import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"](\.[^'"]+)['"]/g;
+const NS_IMPORT = /import\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s*['"](\.[^'"]+)['"]/g;
 const LITERAL = /^(?:(['"])[^'"]*\1|`[^`$]*`|\d+)$/;
-const esc = (s: string) => s.replace(/[$]/g, '\\$');
-/** The code of a source, its comments blanked (lines kept), so words in them aren't read as code. */
-const codeOnly = (src: string) =>
-  src
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** A key as a check may name it: without a cast or a `!` after it, and any spaces where it has some. */
+const keyPattern = (key: string) =>
+  key
+    .replace(/\s+as\s+[\s\S]*$/, '')
+    .replace(/!$/, '')
+    .trim()
+    .split(/\s+/)
+    .map(esc)
+    .join('\\s*');
+/**
+ * The code of a source, its comments blanked (lines kept), so words in them aren't read as code: a block comment, and
+ * `//` to the end of the line when not in quotes. UN-876: a wrapped line of code starting with `*`, and " //" inside
+ * quotes, stay code.
+ */
+const codeOnly = (src: string) => {
+  let block = false;
+  return src
     .split('\n')
-    .map((l) => (/^\s*(?:\*|\/\*|\/\/)/.test(l) ? '' : l.replace(/\/\*.*?\*\//g, '').replace(/(^|\s)\/\/.*$/, '')))
+    .map((line) => {
+      let out = '';
+      let quote = '';
+      for (let i = 0; i < line.length; i++) {
+        const c = line[i]!;
+        // Not a slash a pattern escapes (`/\/*/`, `/\//`).
+        const slash = c === '/' && line[i - 1] !== '\\';
+        if (block) {
+          if (c === '*' && line[i + 1] === '/') {
+            block = false;
+            i++;
+          }
+        } else if (quote) {
+          out += c;
+          if (c === '\\') out += line[++i] ?? '';
+          else if (c === quote) quote = '';
+        } else if (slash && line[i + 1] === '*') {
+          block = true;
+          i++;
+        } else if (slash && line[i + 1] === '/') break;
+        else {
+          if (c === "'" || c === '"' || c === '`') quote = c;
+          out += c;
+        }
+      }
+      return out;
+    })
     .join('\n');
+};
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -54,14 +109,25 @@ function sourceFiles(dir: string): string[] {
 }
 
 /**
- * Each place a table made as a plain object (`const NAME... = {`) is read by a key that may be any text: the table's key
- * type is `string` (a `Record<string, …>` or `[k: string]`), or the key is cast (`as`), or it is asked with `in` (which
- * finds Object's own names too). Fine: a check with Object.hasOwn on the line or the three before, for a read only (UN-872,
- * QC Q605: a write by such a key needs a table that holds any name, as a plain object drops "__proto__"), or a table made
- * with ownTable() (then it isn't a plain object). A table made at the top of a module is looked for in its file and the files
- * that import it; UN-872 (QC Q603): one made inside a function, in its own block (its line, on to the first line not
- * blank indented less than it). UN-872: a table typed by a name given to such a type (`type`, in its file or imported)
- * is read so too. By the table (`file NAME`, where it is made), each place.
+ * Each place a table made as a plain object is read by a key that may be any text: the table's key type takes any text
+ * (OPEN_KEY, a name given to such a type, an alias of that name as it is or in Partial, Readonly or Required, or an
+ * interface with a string index), or the key is cast (`as`), or it is asked with `in` (which finds Object's own names
+ * too). A table is made with `{` (or `{} as TYPE`); UN-876 (QC Q606): or by a call when its type takes any text
+ * (`useState<TYPE>(`, `const NAME: TYPE = call(`), or by Object.fromEntries whatever its type. It is read as `T[k]`,
+ * `T![k]`, `(T as X)[k]`, `const { [k]: v } = T`,
+ * or `ns.T[k]` through a namespace import. Fine: a check with Object.hasOwn of that table and key on the line or the
+ * three before, for a read only (UN-872, QC Q605: a write by such a key needs a table that holds any name, as a plain
+ * object drops "__proto__"), or a table made with ownTable() (then it isn't a plain object). UN-876: a write by any key
+ * but a literal to a property made as an empty plain object (`byType: {}`) in the same file counts too, as `file
+ * .NAME`. A table made at the top of a module is looked for in its file and the files that import it; UN-872 (QC
+ * Q603): one made inside a function, in its own block (its line, on to the first line not blank indented less than it).
+ * By the table (`file NAME`, where it is made), each place.
+ *
+ * Not looked for (UN-876): a table passed to a function and read through its parameter (the api's merge helpers);
+ * reads of property tables, and their writes from another file; a table made otherwise (`= a ?? b`, a call with
+ * no type, a default export, a re-export); a check with Object.hasOwn negated, taken as a check (as `if
+ * (!Object.hasOwn(T, k)) return …;` is); open types from the shared package (no app types a table with one, and shared's
+ * own check reads them); an alias built on an open type otherwise than by its name (`A & B`, say).
  */
 function plainLookups(files: ReadonlyMap<string, string>, root: string): Map<string, string[]> {
   type Scoped = { name: string; t: Table; from: number; to: number };
@@ -69,33 +135,66 @@ function plainLookups(files: ReadonlyMap<string, string>, root: string): Map<str
   const inside = new Map<string, Scoped[]>();
   const code = new Map([...files].map(([f, src]) => [f, codeOnly(src)]));
   const named = (file: string) => relative(root, file).split(sep).join('/');
+  const fileOf = (file: string, path: string) => {
+    const base = resolve(dirname(file), path.replace(/\.js$/, ''));
+    return [`${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')].find((p) => code.has(p));
+  };
   /** What a file imports from another file here: each name, that file, and the name it has here. */
   const imports = (file: string, src: string) =>
     [...src.matchAll(IMPORT)].flatMap((m) => {
-      const base = resolve(dirname(file), m[2]!.replace(/\.js$/, ''));
-      const from = [`${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')].find((p) => code.has(p));
+      const from = fileOf(file, m[2]!);
       return (from ? m[1]!.split(',') : []).flatMap((part) => {
         const [name, local] = part.replace(/^\s*type\s+/, '').split(/\s+as\s+/).map((x) => x.trim());
         return from && name ? [{ from, name, local: local || name }] : [];
       });
     });
-  const openTypes = new Map([...code].map(([file, src]) => [file, new Set([...src.matchAll(OPEN_TYPE)].filter((m) => OPEN_KEY.test(m[2]!)).map((m) => m[1]!))]));
+  const mentions = (text: string, names: Iterable<string>) => [...names].some((n) => new RegExp(`(?<![\\w$])${esc(n)}(?![\\w$])`).test(text));
+  // The open types of each file: its own, then (UN-876) an alias or interface built on one here or imported.
+  const defs = new Map(
+    [...code].map(([file, src]) => [
+      file,
+      [
+        ...[...src.matchAll(OPEN_TYPE)].map((m) => ({ name: m[1]!, def: m[2]!, open: OPEN_KEY.test(m[2]!), alias: true })),
+        ...[...src.matchAll(OPEN_INTERFACE)].map((m) => ({ name: m[1]!, def: m[2]!, open: OPEN_KEY.test(m[2]!) || INDEX_LINE.test(m[3]!), alias: false })),
+      ],
+    ]),
+  );
+  const openTypes = new Map([...defs].map(([file, ds]) => [file, new Set(ds.filter((d) => d.open).map((d) => d.name))]));
+  const openHere = (file: string) => [...openTypes.get(file)!, ...imports(file, code.get(file)!).flatMap((i) => (openTypes.get(i.from)!.has(i.name) ? [i.local] : []))];
+  for (let more = true; more; ) {
+    more = false;
+    for (const [file, ds] of defs) {
+      const names = openHere(file);
+      const builtOn = (d: { def: string; alias: boolean }) =>
+        d.alias ? names.some((n) => new RegExp(`^\\s*(?:(?:Partial|Readonly|Required)\\s*<\\s*)*${esc(n)}\\s*(?:>\\s*)*$`).test(d.def)) : mentions(d.def, names);
+      for (const d of ds) {
+        if (openTypes.get(file)!.has(d.name) || !builtOn(d)) continue;
+        openTypes.get(file)!.add(d.name);
+        more = true;
+      }
+    }
+  }
   for (const [file, src] of code) {
     const own = new Map<string, Table>();
     const local: Scoped[] = [];
     const lines = src.split('\n');
-    const typeNames = [...openTypes.get(file)!, ...imports(file, src).flatMap((i) => (openTypes.get(i.from)!.has(i.name) ? [i.local] : []))];
-    const isOpen = (type: string) => OPEN_KEY.test(type) || typeNames.some((n) => new RegExp(`(?<![\\w$])${esc(n)}(?![\\w$])`).test(type));
-    for (const m of src.matchAll(DECL)) {
-      const t = { at: `${named(file)} ${m[2]}`, open: isOpen(m[3] ?? '') };
+    const typeNames = openHere(file);
+    const isOpen = (type: string) => OPEN_KEY.test(type) || mentions(type, typeNames);
+    const made = [
+      ...[...src.matchAll(DECL)].map((m) => ({ m, name: m[2]!, open: isOpen(m[3] ?? '') || isOpen(m[4] ?? '') })),
+      ...[...src.matchAll(STATE)].filter((m) => isOpen(m[3]!)).map((m) => ({ m, name: m[2]!, open: true })),
+      ...[...src.matchAll(CALLED)].filter((m) => m[4] === 'Object.fromEntries' || isOpen(m[3] ?? '')).map((m) => ({ m, name: m[2]!, open: true })),
+    ];
+    for (const { m, name, open } of made) {
+      const t = { at: `${named(file)} ${name}`, open };
       if (!m[1]) {
-        own.set(m[2]!, t);
+        own.set(name, t);
         continue;
       }
       const from = src.slice(0, m.index).split('\n').length;
       let to = from;
       while (to < lines.length && (!lines[to]!.trim() || /^[ \t]*/.exec(lines[to]!)![0].length >= m[1].length)) to++;
-      local.push({ name: m[2]!, t, from, to });
+      local.push({ name, t, from, to });
     }
     tables.set(file, own);
     inside.set(file, local);
@@ -108,23 +207,39 @@ function plainLookups(files: ReadonlyMap<string, string>, root: string): Map<str
       const t = tables.get(i.from)!.get(i.name);
       if (t) inScope.set(i.local, t);
     }
+    for (const m of src.matchAll(NS_IMPORT)) {
+      const from = fileOf(file, m[2]!);
+      if (from) for (const [name, t] of tables.get(from)!) inScope.set(`${m[1]}.${name}`, t);
+    }
     const lines = src.split('\n');
     const lineOf = (i: number) => src.slice(0, i).split('\n').length;
+    const writes = (start: number, end: number) => WRITE_AFTER.test(src.slice(end, end + 40)) || /(?:\+\+|--)\s*$/.test(src.slice(Math.max(0, start - 4), start));
     for (const { name, t, from, to } of [...[...inScope].map(([name, t]) => ({ name, t, from: 1, to: lines.length })), ...inside.get(file)!]) {
-      const guarded = (n: number) => lines.slice(Math.max(0, n - 4), n).join(' ').replace(/\s/g, '').includes(`Object.hasOwn(${name},`);
-      for (const m of src.matchAll(new RegExp(`(?<![\\w$.])${esc(name)}\\s*(?:\\?\\.)?\\[\\s*([^\\]]+?)\\s*\\]`, 'g'))) {
-        const key = m[1]!;
-        const n = lineOf(m.index);
-        const end = m.index + m[0].length;
-        const write = WRITE_AFTER.test(src.slice(end, end + 40)) || /(?:\+\+|--)\s*$/.test(src.slice(Math.max(0, m.index - 4), m.index));
-        if (n < from || n > to || LITERAL.test(key) || !(t.open || /\sas\s/.test(key)) || (!write && guarded(n))) continue;
-        add(t.at, `${named(file)}:${n} ${name}[${key}]`);
+      const guarded = (n: number, key: string) =>
+        new RegExp(`Object\\.hasOwn\\(\\s*${esc(name)}\\s*,\\s*${keyPattern(key)}\\s*(?:as\\s[^)]*)?\\)`).test(lines.slice(Math.max(0, n - 4), n).join(' '));
+      const reads = [
+        new RegExp(`(?<![\\w$.])(?:\\(\\s*${esc(name)}\\s+as\\s+[^()]+\\)|${esc(name)}\\s*!?)\\s*(?:\\?\\.)?\\[\\s*([^\\]]+?)\\s*\\]`, 'g'),
+        new RegExp(`\\{[^{}]*\\[\\s*([^\\]]+?)\\s*\\]\\s*:[^{}]*\\}\\s*=\\s*${esc(name)}(?![\\w$])`, 'g'),
+      ];
+      for (const [r, re] of reads.entries()) {
+        for (const m of src.matchAll(re)) {
+          const key = m[1]!;
+          const n = lineOf(m.index);
+          const write = r === 0 && writes(m.index, m.index + m[0].length);
+          if (n < from || n > to || LITERAL.test(key) || !(t.open || /\sas\s/.test(key)) || (!write && guarded(n, key))) continue;
+          add(t.at, `${named(file)}:${n} ${name}[${key}]`);
+        }
       }
       for (const m of src.matchAll(new RegExp(`([\\w$.'"\\])]+)\\s+in\\s+${esc(name)}\\b`, 'g'))) {
         const before = src.slice(Math.max(0, m.index - 30), m.index);
         const n = lineOf(m.index);
-        if (n < from || n > to || LITERAL.test(m[1]!) || /(?:const|let|var)\s*$/.test(before) || guarded(n)) continue;
+        if (n < from || n > to || LITERAL.test(m[1]!) || /(?:const|let|var)\s*$/.test(before) || guarded(n, m[1]!)) continue;
         add(t.at, `${named(file)}:${n} ${m[1]} in ${name}`);
+      }
+    }
+    for (const p of new Set([...src.matchAll(PROP)].map((m) => m[1]!))) {
+      for (const m of src.matchAll(new RegExp(`\\.${esc(p)}\\s*(?:\\?\\.)?\\[\\s*([^\\]]+?)\\s*\\]`, 'g'))) {
+        if (!LITERAL.test(m[1]!) && writes(m.index, m.index + m[0].length)) add(`${named(file)} .${p}`, `${named(file)}:${lineOf(m.index)} .${p}[${m[1]}]`);
       }
     }
   }
@@ -176,6 +291,52 @@ describe('UN-871: a table read by outside text answers for its own entries only'
       ['typed.ts C', ['typed.ts:6 C[k]']],
       ['typed.ts L', ['typed.ts:8 L[k]']],
       ['writes.ts SEEN', ['writes.ts:3 SEEN[k]', 'writes.ts:7 SEEN[k]', 'writes.ts:10 SEEN[k]']],
+    ]);
+  });
+
+  it('UN-876 (QC Q606 and the audit): it also finds tables made by a call, open types written otherwise, the other ways of reading, and writes to a property made {}', () => {
+    const root = join(SRC, 'made-up');
+    const made = new Map([
+      // QC Q606: React's state and a typed call give a table (ownTable's does not), and Object.fromEntries whatever its type.
+      [
+        join(root, 'state.tsx'),
+        "export function Pick(p: { k: string }) {\n  const [picked, setPicked] = useState<Record<string, string>>({});\n  const [shut, setShut] = useState<Record<'a' | 'b', string>>({ a: 'A', b: 'B' });\n  return [picked[p.k], shut[p.k as 'a'], setPicked, setShut];\n}\n",
+      ],
+      [
+        join(root, 'called.ts'),
+        "export function f(k: string) {\n  const loaded: Record<string, number> = load();\n  const own: Record<string, number> = ownTable({});\n  const pairs = Object.fromEntries([['a', 1]]);\n  return [loaded[k], own[k], pairs[k]];\n}\n",
+      ],
+      // The open types written otherwise (an alias of an alias, string | number, PropertyKey, `in`, an interface's
+      // index, `{} as`), `var`, and the reads `T![k]`, `(T as X)[k]`, `{ [k]: v } = T`, on a wrapped line starting with
+      // `*`, after " //" in quotes, and checked for another key. A check for the key itself still excuses a read.
+      [
+        join(root, 'shapes.ts'),
+        "type Base = Record<string | number, string>;\ntype Again = Readonly<Base>;\ninterface Lines {\n  total: number;\n  [line: string]: number;\n}\ninterface More extends Base {}\nvar V: Record<PropertyKey, string> = {};\nconst A: Again = {};\nconst S = {} as Record<string, number>;\nconst M: { [k in string]: number } = {};\nconst I: Lines = { total: 0 };\nconst E: More = {};\nexport const read = (k: string) => [V[k], A![k], (S as Record<string, number>)[k], M[k], I[k], E[k]];\nexport const product = (k: string) =>\n  2\n  * S[k];\nexport const said = (k: string) => ' // ' + V[k];\nexport const pick = (k: string) => {\n  const { [k]: v } = A;\n  return v;\n};\nexport const other = (k: string, j: string) => (Object.hasOwn(M, j) ? M[k] : 0);\nexport const same = (k: string) => (Object.hasOwn(E, k) ? E[k] : '');\nexport const spaced = (k: string[]) => (Object.hasOwn(E, k.join(' ')) ? E[k.join(' ')] : '');\n",
+      ],
+      // A table read through a namespace import.
+      [join(root, 'words.ts'), "export const WORDS: Record<string, string> = { a: 'A' };\n"],
+      [join(root, 'ns.ts'), "import * as w from './words';\nexport const viaNs = (k: string) => w.WORDS[k];\n"],
+      // A write by any key but a literal to a property made {} (`=`, `??=`), not a read of it.
+      [
+        join(root, 'counts.ts'),
+        "export function count(kinds: string[]) {\n  const out = { total: 0, byKind: {} as Record<string, number>, seen: {} };\n  for (const k of kinds) {\n    out.byKind[k] = (out.byKind[k] ?? 0) + 1;\n    out.seen[k] ??= 1;\n    out.seen['x'] = 1;\n  }\n  return out.byKind[kinds[0]!];\n}\n",
+      ],
+    ]);
+    // Not found: shut (made by a call, of a closed type), own (ownTable's), E's reads checked for their own key (one with
+    // a space in it), the reads of out.byKind, and the write by a literal.
+    expect([...plainLookups(made, root)]).toEqual([
+      ['state.tsx picked', ['state.tsx:4 picked[p.k]']],
+      ['called.ts loaded', ['called.ts:5 loaded[k]']],
+      ['called.ts pairs', ['called.ts:5 pairs[k]']],
+      ['shapes.ts V', ['shapes.ts:14 V[k]', 'shapes.ts:18 V[k]']],
+      ['shapes.ts A', ['shapes.ts:14 A[k]', 'shapes.ts:20 A[k]']],
+      ['shapes.ts S', ['shapes.ts:14 S[k]', 'shapes.ts:17 S[k]']],
+      ['shapes.ts M', ['shapes.ts:14 M[k]', 'shapes.ts:23 M[k]']],
+      ['shapes.ts I', ['shapes.ts:14 I[k]']],
+      ['shapes.ts E', ['shapes.ts:14 E[k]']],
+      ['words.ts WORDS', ['ns.ts:2 w.WORDS[k]']],
+      ['counts.ts .byKind', ['counts.ts:4 .byKind[k]']],
+      ['counts.ts .seen', ['counts.ts:5 .seen[k]']],
     ]);
   });
 
