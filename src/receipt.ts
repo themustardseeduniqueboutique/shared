@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { cashRoundingCents } from './cash-rounding.js';
 import { TAX_EXEMPTION_SHORT_LABELS, taxExemptionLabel } from './tax-exempt.js';
 import { formatUsd } from './money.js';
+import { formatDisplayDayDate } from './display-format.js';
+import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
+import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 import type { SaleRecord } from './schemas.js';
 import { isReturnedLine } from './customers.js';
 import { returnedLines, soldLines } from './exchange.js';
@@ -189,7 +192,7 @@ export const DEFAULT_RECEIPT_TEMPLATE: ReceiptTemplate = ReceiptTemplateSchema.p
     { type: 'text', text: 'RETURN', align: 'center', bold: true, size: 'large', showOn: 'returns' },
     { type: 'text', text: 'EXCHANGE', align: 'center', bold: true, size: 'large', showOn: 'exchanges' },
     { type: 'table', columns: [{ width: 0 }, { width: 0, align: 'right' }], rows: [['Receipt {{receipt.number}}', '{{date}} {{time}}']] },
-    { type: 'text', text: 'Cashier: {{cashier}}' },
+    { type: 'text', text: 'Client Advisor: {{cashier}}' },
     { type: 'rule' },
     { type: 'items' },
     { type: 'rule' },
@@ -216,13 +219,13 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'store.name', description: 'Store name' },
   { key: 'store.address', description: 'Store address (several lines)' },
   { key: 'store.phone', description: 'Store phone' },
-  { key: 'store.footer', description: 'Footer text from register settings' },
+  { key: 'store.footer', description: 'The last lines of every receipt (Registers in the back office)' },
   { key: 'store.returnPolicy', description: 'Return policy (from Store details in the back office; empty until set)' },
   { key: 'receipt.number', description: 'Receipt number, e.g. R1-000042' },
   { key: 'receipt.type', description: '"Sale", "Return" or "Exchange"' },
   { key: 'date', description: 'Date, e.g. 11/30/26' },
   { key: 'time', description: 'Time, e.g. 2:15 PM' },
-  { key: 'cashier', description: 'Cashier name' },
+  { key: 'cashier', description: 'Client Advisor name' },
   { key: 'register', description: 'Register name' },
   { key: 'items.count', description: 'Number of items' },
   { key: 'totals.subtotal', description: 'Subtotal before discounts' },
@@ -231,11 +234,12 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'totals.tax', description: 'Total tax' },
   { key: 'totals.total', description: 'Total' },
   { key: 'change', description: 'Cash change given' },
-  { key: 'note', description: 'Sale note, when the cashier ticked "Print on receipt" (empty otherwise, and on gift receipts)' },
+  { key: 'note', description: 'Sale note, when the Client Advisor ticked "Print on receipt" (empty otherwise, and on gift receipts)' },
   { key: 'customer.name', description: 'Customer name (empty when no customer is attached)' },
   { key: 'customer.points', description: 'Points earned on this sale (when loyalty is on)' },
   { key: 'customer.balance', description: 'Points balance after this sale (when loyalty is on)' },
-  { key: 'customer.credit', description: 'Store credit left (when store credit was used)' },
+  { key: 'customer.credit', description: 'Store credit left (when store credit was used), or "You owe $12.00"' },
+  { key: 'returnBy', description: '"Return by Fri, Jan 29, 2027". Printed over the barcode when the design doesn\'t have it (empty when nothing on the receipt can come back)' },
   { key: 'taxExempt.certificate', description: 'Tax exemption certificate number (empty when tax was charged)' },
   { key: 'taxExempt.type', description: 'Tax exemption type, e.g. "Resale" (empty when tax was charged)' },
 ];
@@ -277,7 +281,7 @@ export interface ReceiptCustomer {
   pointsEarned?: number | null;
   /** Points balance after this sale. */
   pointsBalance?: number | null;
-  /** Store credit left after this sale. */
+  /** Store credit left after this sale; below 0 the customer owes that much. */
   storeCreditCents?: number | null;
 }
 
@@ -324,6 +328,13 @@ export interface ReceiptOptions {
   voided?: { receiptNumber: string } | null;
   /** Bounce-back codes made for this sale (coupon blocks print nothing without theirs). */
   coupons?: readonly ReceiptCoupon[] | null;
+  /**
+   * CS-9: the last day its items can come back (open-days.ts `returnLastDay`): "Return by Fri, Jan 29, 2027", on a sale's
+   * receipt and its gift receipts, over the barcode or where the design has {{returnBy}}. Left out when nothing on it can
+   * come back (final sale, gift cards, payments on orders), and on a return or a void. The caller leaves it out for what
+   * only it knows of: items the store never takes back, and what was picked up from a layaway.
+   */
+  returnBy?: string | null;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -364,6 +375,29 @@ export function wrap(line: string, width: number): string[] {
   return out.length ? out : [''];
 }
 
+/**
+ * An item's name with its amount at the right end of the first line. A name too long for that goes on under it, set in
+ * two spaces, for as many lines as it needs: cut off, it lost its end, where a size or color often is.
+ */
+export function itemLines(name: string, amount: string, width: number): string[] {
+  const words = name.trim();
+  const room = width - amount.length - 1;
+  if (words.length <= room || room < 8) return [twoCol(words, amount, width)];
+  const first = wrap(words, room)[0]!;
+  return [twoCol(first, amount, width), ...indented(words.slice(first.length).trim(), width)];
+}
+
+/** Text on lines of its own, set in two spaces. */
+const indented = (text: string, width: number): string[] => wrap(text, width - 2).map((l) => `  ${l}`);
+
+/** An item's name on its own (a gift receipt), continued as itemLines does. */
+function nameLines(name: string, width: number): string[] {
+  const words = name.trim();
+  if (words.length <= width) return [words];
+  const first = wrap(words, width)[0]!;
+  return [first, ...indented(words.slice(first.length).trim(), width)];
+}
+
 function padCell(text: string, width: number, a: Align): string {
   const t = text.length > width ? text.slice(0, width) : text;
   const gap = width - t.length;
@@ -399,6 +433,13 @@ function discountSplit(sale: SaleRecord): { sold: number; returned: number } {
   return { sold: d(soldLines(sale)), returned: d(returnedLines(sale)) };
 }
 
+/** CS-9: "Return by Fri, Jan 29, 2027", or '' when nothing sold here can come back. */
+function returnByWords(sale: SaleRecord, opts: ReceiptOptions): string {
+  if (!opts.returnBy || sale.kind === 'return' || isVoidRecord(sale) || opts.voided) return '';
+  const back = soldLines(sale).some((l) => !l.finalSale && !l.giftCardCode && l.variantId !== GIFT_CARD_VARIANT_ID && l.variantId !== ORDER_PAYMENT_VARIANT_ID);
+  return back ? `Return by ${formatDisplayDayDate(opts.returnBy)}` : '';
+}
+
 function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOptions): Record<string, string> {
   // Returns store positive totals (amounts refunded); exchanges store signed nets.
   const sign = sale.kind === 'return' ? -1 : 1;
@@ -428,7 +469,8 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'customer.name': opts.customer?.name ?? '',
     'customer.points': opts.customer?.pointsEarned != null ? opts.customer.pointsEarned.toLocaleString('en-US') : '',
     'customer.balance': opts.customer?.pointsBalance != null ? opts.customer.pointsBalance.toLocaleString('en-US') : '',
-    'customer.credit': opts.customer?.storeCreditCents != null ? formatUsd(opts.customer.storeCreditCents) : '',
+    'customer.credit': opts.customer?.storeCreditCents != null ? (opts.customer.storeCreditCents < 0 ? `You owe ${formatUsd(-opts.customer.storeCreditCents)}` : formatUsd(opts.customer.storeCreditCents)) : '',
+    returnBy: returnByWords(sale, opts),
     'taxExempt.certificate': sale.taxExemption?.certificateNumber ?? '',
     'taxExempt.type': sale.taxExemption ? TAX_EXEMPTION_SHORT_LABELS[sale.taxExemption.type] : '',
   };
@@ -528,7 +570,15 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
     text(`Voided on receipt ${opts.voided.receiptNumber}`, { align: 'center' });
   }
 
+  // CS-9: over the barcode, once, unless the design says where; with no barcode, at the end.
+  let returnBy = template.blocks.some((b) => JSON.stringify(b).replace(/\s/g, '').includes('{{returnBy}}')) ? '' : values.returnBy!;
+  const sayReturnBy = () => {
+    if (returnBy) text(returnBy, { align: 'center', bold: true });
+    returnBy = '';
+  };
+
   for (const block of template.blocks) {
+    if (block.type === 'barcode') sayReturnBy();
     if (!visible(block, sale, reprint)) continue;
     // A gift receipt is for the person receiving the gift: no prices, and nothing about the buyer's account.
     if (gift && (block.type === 'totals' || block.type === 'tenders' || block.type === 'discountTotal' || block.type === 'customer')) continue;
@@ -562,7 +612,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         if (gift) {
           // What the gift is, never what it cost. (An exchange's returned items aren't part of the gift.)
           for (const l of sale.kind === 'exchange' ? soldLines(sale) : sale.lines) {
-            text(l.quantity > 1 ? `${l.quantity} x ${l.description}` : l.description);
+            for (const t of nameLines(l.quantity > 1 ? `${l.quantity} x ${l.description}` : l.description, width)) text(t);
             if (block.showSku) text(`  ${l.sku}`);
             // Who gets the gift may bring it back: say here that it can't be returned (default, owner may change).
             if (l.finalSale && !isReturnedLine(sale, l)) text('  Final sale');
@@ -571,7 +621,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         }
         const item = (l: SaleRecord['lines'][number], s: 1 | -1) => {
           const m = (c: number) => formatUsd(c * s);
-          text(twoCol(l.description, m(l.grossCents), width));
+          for (const t of itemLines(l.description, m(l.grossCents), width)) text(t);
           if (block.showQuantityLine && l.quantity > 1) text(`  ${l.quantity} @ ${formatUsd(l.unitPriceCents)}`);
           // A promotion's name (or another label) says why; long labels are cut to fit the line.
           if (block.showLineDiscounts && l.lineDiscountCents > 0) text(twoCol(`  ${l.discountLabel?.trim() || 'Discount'}`, m(-l.lineDiscountCents), width));
@@ -606,6 +656,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
         if (block.showTaxLines) for (const t of sale.taxes) if (t.taxCents !== 0 || t.taxableCents !== 0) text(twoCol(`${t.name} ${formatPpm(t.ratePpm)}`, money(t.taxCents), width));
         // Always printed: the certificate is the store's record of why no tax was charged.
         if (sale.taxExemption) text(`Tax exempt: ${taxExemptionLabel(sale.taxExemption)}`);
+        // TX-5: an exempt sale names its buyer (not on a gift receipt, which has no totals).
+        if (sale.taxExemption?.buyer) for (const words of [`Bought by: ${sale.taxExemption.buyer.name}`, sale.taxExemption.buyer.address]) for (const l of wrap(words, width)) text(l);
         // Items that carried no tax because of a sales tax holiday (tax-holiday.ts).
         const holidayItems = sale.lines.filter((l) => l.taxHolidayId).reduce((a, l) => a + l.quantity, 0);
         if (holidayItems) text(`Tax-free (sales tax holiday): ${holidayItems} item${holidayItems === 1 ? '' : 's'}`);
@@ -649,7 +701,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
           text(twoCol(c.pointsEarned < 0 ? 'Points taken back' : 'Points earned', Math.abs(c.pointsEarned).toLocaleString('en-US'), width));
         }
         if (block.showPoints && c.pointsBalance != null) text(twoCol('Points balance', c.pointsBalance.toLocaleString('en-US'), width));
-        if (block.showStoreCredit && c.storeCreditCents != null) text(twoCol('Store credit left', formatUsd(c.storeCreditCents), width));
+        // UN-819: below zero it is what the customer owes the store, never "Store credit left -$12.00".
+        if (block.showStoreCredit && c.storeCreditCents != null) text(twoCol(c.storeCreditCents < 0 ? 'You owe now' : 'Store credit left', formatUsd(Math.abs(c.storeCreditCents)), width));
         break;
       }
       case 'discountTotal': {
@@ -699,6 +752,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
       }
     }
   }
+  sayReturnBy();
   return out;
 }
 

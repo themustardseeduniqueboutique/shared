@@ -1,8 +1,8 @@
 import type { SaleTender } from './schemas.js';
 
 /**
- * PAY-11 cash rounding. Built OFF by default; the owner and the accountant decide whether to use
- * it. Pennies are no longer being minted (2025), and some US shops round cash to the nearest 5¢.
+ * PAY-11 cash rounding. Built OFF by default; the owner decides whether to use it (the state allows
+ * the nearest nickel, tax worked out before: OTC, "End of Penny Production"). Pennies are no longer being minted (2025), and some US shops round cash to the nearest 5¢.
  * When the store turns it on (app setting `cashRoundingCents` = 5, sent to the registers in the
  * catalog pull):
  *  - Only cash is rounded, and only the cash payment that settles the balance. A partial cash

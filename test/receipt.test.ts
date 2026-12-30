@@ -47,7 +47,7 @@ describe('default receipt', () => {
     expect(text).toContain('The Mustard Seed');
     expect(text).toContain('Tahlequah, OK');
     expect(text).toMatch(/Receipt R1-000042\s+11\/30\/26 2:15 PM/);
-    expect(text).toContain('Cashier: Casey');
+    expect(text).toContain('Client Advisor: Casey');
     expect(text).toMatch(/2 @ \$24\.00/);
     expect(text).toMatch(/Total discounts\s+\$12\.00/);
     expect(text).toContain('||| R1-000042 |||'); // barcode on originals
@@ -126,20 +126,20 @@ describe('X-50 (QC Q151): a sale someone else started', () => {
   it('prints "Started by" under the cashier, on the receipt, its reprint and a gift receipt', () => {
     for (const opts of [{}, { reprint: true }, { gift: true }]) {
       const t = texts(buildReceipt(sale(), store, { staffName: 'Casey', startedByName: 'Robin', ...opts }));
-      const at = t.indexOf('Cashier: Casey');
+      const at = t.indexOf('Client Advisor: Casey');
       expect(at).toBeGreaterThan(-1);
       expect(t[at + 1]).toBe('Started by: Robin');
       expect(t.filter((x) => x.startsWith('Started by'))).toHaveLength(1);
     }
     // The same on the return of such a sale, and in the HTML preview.
-    expect(receiptToText(buildReceipt(sale('return'), store, { staffName: 'Casey', startedByName: 'Robin' }))).toMatch(/Cashier: Casey\nStarted by: Robin\n/);
+    expect(receiptToText(buildReceipt(sale('return'), store, { staffName: 'Casey', startedByName: 'Robin' }))).toMatch(/Client Advisor: Casey\nStarted by: Robin\n/);
     expect(receiptToHtml(buildReceipt(sale(), store, { staffName: 'Casey', startedByName: 'Robin' }))).toContain('Started by: Robin');
   });
 
   it('prints nothing more when one person rang the whole sale', () => {
     for (const startedByName of [undefined, '', '   ']) {
       const t = texts(buildReceipt(sale(), store, { staffName: 'Casey', startedByName }));
-      expect(t).toContain('Cashier: Casey');
+      expect(t).toContain('Client Advisor: Casey');
       expect(t.some((x) => /started/i.test(x))).toBe(false);
     }
   });
@@ -176,9 +176,61 @@ describe('X-50 (QC Q151): a sale someone else started', () => {
     // A design that never names the cashier prints neither.
     expect(texts(renderReceipt(design([{ type: 'text', text: 'Thanks!' }]), sale(), store, opts)).some((x) => /Started by|Casey/.test(x))).toBe(false);
     // A long name wraps at the paper width.
-    const long = texts(renderReceipt(design([{ type: 'text', text: 'Cashier: {{cashier}}' }]), sale(), store, { ...opts, startedByName: 'Robin Alexandria Montgomery-Whitfield' }));
-    const c = long.indexOf('Cashier: Casey');
+    const long = texts(renderReceipt(design([{ type: 'text', text: 'Client Advisor: {{cashier}}' }]), sale(), store, { ...opts, startedByName: 'Robin Alexandria Montgomery-Whitfield' }));
+    const c = long.indexOf('Client Advisor: Casey');
     expect(long.slice(c + 1, c + 3)).toEqual(['Started by: Robin Alexandria', 'Montgomery-Whitfield']);
+  });
+});
+
+describe('a long item name', () => {
+  const LONG = 'Wildflower Embroidered Linen Blend Maxi Dress with Pockets (Dusty Rose / 2XL)';
+  const named = (description: string, quantity = 1): SaleRecord => {
+    const s = sale();
+    return { ...s, lines: s.lines.map((l) => ({ ...l, description, quantity })) };
+  };
+  const itemsOnly: ReceiptTemplate = { version: 1, blocks: [{ type: 'items', showQuantityLine: true, showLineDiscounts: true, showSku: true }, { type: 'discountTotal', label: 'Total discounts', returnLabel: 'Discounts taken back', hideWhenZero: false, bold: false }] } as unknown as ReceiptTemplate;
+  const linesAt = (s: SaleRecord, width: number, opts = {}) => renderReceipt(itemsOnly, s, store, { width, ...opts }).map((l) => (l.kind === 'text' ? l.text : ''));
+
+  it('goes on under the first line, so its size prints; the amount stays at the right of the first', () => {
+    expect(linesAt(named(LONG), 42).slice(0, 3)).toEqual([
+      'Wildflower Embroidered Linen Blend  $48.00',
+      '  Maxi Dress with Pockets (Dusty Rose /',
+      '  2XL)',
+    ]);
+    expect(linesAt(named(LONG), 32).slice(0, 4)).toEqual(['Wildflower Embroidered    $48.00', '  Linen Blend Maxi Dress with', '  Pockets (Dusty Rose / 2XL)', '  Discount               -$12.00']);
+    // One that needs exactly one more.
+    expect(linesAt(named('Embroidered Linen Blend Maxi Dress (2XL)'), 42).slice(0, 2)).toEqual(['Embroidered Linen Blend Maxi Dress  $48.00', '  (2XL)']);
+  });
+
+  it.each([32, 42, 48, 56])('at %i columns nothing is wider than the paper and no word is lost', (width) => {
+    for (const name of [LONG, 'Linen Dress (S)', 'X'.repeat(90), 'Tee '.repeat(20).trim(), `${'A'.repeat(width - 7)}`]) {
+      const lines = linesAt(named(name), width);
+      for (const l of lines) expect(l.length, l).toBeLessThanOrEqual(width);
+      const item = lines.slice(0, lines.indexOf('  LD-S'));
+      expect(item[0]).toMatch(/\$48\.00$/);
+      expect(item.map((l) => l.replace(/ +\$48\.00$/, '').trim()).join('').replace(/-\$.*|\s|Discount/g, '')).toBe(name.replace(/\s/g, ''));
+    }
+  });
+
+  it('a name that fits is one line, as before', () => {
+    expect(linesAt(named('Linen Dress (S)'), 42)[0]).toBe('Linen Dress (S)                     $48.00');
+    expect(linesAt(named('Linen Dress (S)'), 42)[1]).toMatch(/Discount/);
+  });
+
+  it('a return, an exchange and a gift receipt go on the same way', () => {
+    const back = { ...sale('return'), lines: sale('return').lines.map((l) => ({ ...l, description: LONG })) };
+    expect(linesAt(back, 32).slice(0, 3)).toEqual(['Wildflower Embroidered   -$48.00', '  Linen Blend Maxi Dress with', '  Pockets (Dusty Rose / 2XL)']);
+    expect(linesAt(named(LONG, 2), 32, { gift: true }).slice(1, 5)).toEqual(['2 x Wildflower Embroidered Linen', '  Blend Maxi Dress with Pockets', '  (Dusty Rose / 2XL)', '  LD-S']);
+  });
+
+  it('the printer, the browser and an emailed receipt get the same lines', () => {
+    const lines = renderReceipt(itemsOnly, named(LONG), store, { width: 32 });
+    const text = receiptToText(lines, 32).split('\n').map((l) => l.trimEnd());
+    const html = [...receiptToHtml(lines, 32).matchAll(/<div class="r-line"[^>]*>([^<]*)<\/div>/g)].map((m) => m[1]!.replace(/&#x27;|&#39;/g, "'").trimEnd());
+    for (const l of lines) if (l.kind === 'text') {
+      expect(text).toContain(l.text.trimEnd());
+      expect(html).toContain(l.text.trimEnd());
+    }
   });
 });
 
@@ -284,5 +336,33 @@ describe('gift receipts', () => {
     expect(toText(build(back, { name: 'The Mustard Seed', addressLines: [] }, { width: 32 }), 32)).not.toContain('Final sale');
     // The normal receipt still has its prices.
     expect(toText(build(sale, { name: 'The Mustard Seed', addressLines: [] }, { width: 42 }), 42)).toMatch(/\$/);
+  });
+});
+
+describe('CS-9: the last day items can come back', () => {
+  const print = (s: SaleRecord, opts: object = {}) => receiptToText(buildReceipt(s, store, { returnBy: '2027-01-29', ...opts }), 42);
+  const line = 'Return by Fri, Jan 29, 2027';
+
+  it('is on a sale and its gift receipt, over the barcode, on a reprint too; never twice', () => {
+    for (const opts of [{}, { gift: true }]) {
+      const lines = buildReceipt(sale(), store, { returnBy: '2027-01-29', ...opts });
+      const at = lines.findIndex((l) => l.kind === 'text' && l.text === line);
+      expect(lines[at + 1]).toMatchObject({ kind: 'barcode' });
+    }
+    expect(print(sale(), { reprint: true }).split(line)).toHaveLength(2);
+  });
+
+  it('a design can say where, and one with no barcode has it at the end', () => {
+    const own = ReceiptTemplateSchema.parse({ blocks: [{ type: 'text', text: 'Items: {{ returnBy }}.' }, { type: 'items' }, { type: 'discountTotal' }, { type: 'barcode' }] });
+    const text = print(sale(), { template: own });
+    expect(text).toContain(`Items: ${line}.`);
+    expect(text.split('Return by')).toHaveLength(2);
+    expect(print(sale(), { template: ReceiptTemplateSchema.parse({ blocks: [{ type: 'discountTotal' }, { type: 'items' }] }) }).trimEnd().endsWith(line)).toBe(true);
+  });
+
+  it('is not there when nothing can come back: a return, a void, final sale, a gift card, a payment on an order, no limit', () => {
+    const only = (over: object): SaleRecord => ({ ...sale(), lines: sale().lines.map((l) => ({ ...l, ...over })) });
+    const none = [print(sale('return')), print(sale(), { voided: { receiptNumber: 'R1-000043' } }), print(only({ finalSale: true })), print(only({ variantId: 'giftcard', giftCardCode: '6006491234567890' })), print(only({ variantId: 'order-payment', orderId: 'o1' })), print(sale(), { returnBy: null })];
+    for (const text of none) expect(text).not.toContain('Return by');
   });
 });

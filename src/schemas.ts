@@ -259,6 +259,17 @@ export const SaleLineSchema = z.object({
   /** Layaway / special order this line belongs to, when applicable. */
   orderId: id.nullable().default(null),
   /**
+   * G-06: which of that order's items this line hands over (OrderItem `lineId`). Two items typed in by hand at one price
+   * are told apart only by it. Left out by older registers.
+   */
+  orderItemId: id.nullable().optional(),
+  /**
+   * G-06 (owner D56): true on an order's items when what is not picked up stays on the order, which stays open for it.
+   * Left out (an older register, or the cashier ended the order): the pickup closes the order, and what is left of its
+   * deposit goes back.
+   */
+  orderRestStays: z.boolean().optional(),
+  /**
    * The line's tax by rate (sums to taxCents), for every rate that applied to it. Registers
    * write it (from priceCart) so a later return refunds each rate exactly; records without it
    * are handled by returns.ts `lineTaxBreakdown`.

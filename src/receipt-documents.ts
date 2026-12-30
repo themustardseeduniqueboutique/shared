@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { formatUsd } from './money.js';
 import { ORDER_TYPES, ORDER_TYPE_LABELS } from './orders.js';
-import { RasterImageSchema, charsFor, fillPlaceholders, layoutTable, wrap, type Align, type ReceiptLine, type StoreInfo } from './receipt.js';
+import { RasterImageSchema, charsFor, fillPlaceholders, itemLines, layoutTable, wrap, type Align, type ReceiptLine, type StoreInfo } from './receipt.js';
 import { IMAGE_DATA_URL_PATTERN, MAX_IMAGE_DATA_URL_CHARS } from './receipt-image.js';
 
 /**
@@ -61,13 +61,13 @@ export const GiftCardSlipSchema = z.object({
 }).refine((d) => d.code === undefined || d.code.toUpperCase().endsWith(d.last4.toUpperCase()), { message: 'The whole number must end with last4.', path: ['code'] });
 export type GiftCardSlipData = z.input<typeof GiftCardSlipSchema>;
 
-export const ORDER_SLIP_ACTIONS = ['deposit', 'payment', 'completed', 'cancelled'] as const;
+export const ORDER_SLIP_ACTIONS = ['deposit', 'payment', 'completed', 'cancelled', 'part_pickup'] as const;
 export type OrderSlipAction = (typeof ORDER_SLIP_ACTIONS)[number];
 
 /** What the register passes to print a layaway / special order slip. */
 export const OrderSlipSchema = z.object({
   kind: z.enum(ORDER_TYPES),
-  /** deposit = order opened with a deposit; payment = money added; completed = picked up; cancelled = cancelled (and refunded). */
+  /** deposit = order opened with a deposit; payment = money added; completed = picked up; cancelled = cancelled (and refunded); part_pickup = some items picked up, the rest stays (G-06). */
   action: z.enum(ORDER_SLIP_ACTIONS),
   orderNumber: z.string().min(1).max(40),
   customerName: z.string().max(200).nullable().default(null),
@@ -82,6 +82,8 @@ export const OrderSlipSchema = z.object({
       }),
     )
     .max(200),
+  /** G-06, part_pickup only: what was taken now. `items`, the total, what is paid and the balance are then about what is left. */
+  pickedUp: z.array(z.object({ description: z.string().max(300), quantity: z.int().min(1).max(999) })).max(200).default([]),
   /** Order total including tax. */
   totalCents: cents,
   /** Paid so far, including this transaction, minus refunds. */
@@ -195,7 +197,7 @@ const storeHeader = [
 ] as const;
 const twoCols = [{ width: 0 }, { width: 0, align: 'right' }] as const;
 const signOff = [
-  { type: 'text', text: 'Date: {{date}} {{time}}\nCashier: {{cashier}}\nRegister: {{register}}\nReceipt {{receipt.number}}' },
+  { type: 'text', text: 'Date: {{date}} {{time}}\nClient Advisor: {{cashier}}\nRegister: {{register}}\nReceipt {{receipt.number}}' },
 ] as const;
 
 export const DEFAULT_GIFT_CARD_TEMPLATE: GiftCardTemplate = GiftCardTemplateSchema.parse({
@@ -252,12 +254,12 @@ const COMMON_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'store.name', description: 'Store name' },
   { key: 'store.address', description: 'Store address (several lines)' },
   { key: 'store.phone', description: 'Store phone' },
-  { key: 'store.footer', description: 'Footer text from register settings' },
+  { key: 'store.footer', description: 'The last lines of every receipt (Registers in the back office)' },
   { key: 'store.returnPolicy', description: 'Return policy (from Store details in the back office; empty until set)' },
   { key: 'action', description: 'What happened, e.g. "Card sold"' },
   { key: 'date', description: 'Date, e.g. 11/30/26' },
   { key: 'time', description: 'Time, e.g. 2:15 PM' },
-  { key: 'cashier', description: 'Cashier name' },
+  { key: 'cashier', description: 'Client Advisor name' },
   { key: 'register', description: 'Register name' },
   { key: 'receipt.number', description: 'Receipt number of the sale (empty when there is none)' },
 ];
@@ -286,13 +288,13 @@ export const ORDER_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'order.balance', description: 'Balance due' },
   { key: 'refund', description: 'Given back on cancellation (empty when nothing)' },
   { key: 'fee', description: 'Cancellation fee kept (empty when none)' },
-  { key: 'order.dueBy', description: 'Pay-by or expected-by date' },
+  { key: 'order.dueBy', description: 'Pay-by or expected-by date (empty once it is picked up or cancelled)' },
   { key: 'order.policy', description: 'Layaway policy from register settings (empty on special orders)' },
   ...COMMON_PLACEHOLDERS.slice(5),
 ];
 
 export const GIFT_CARD_ACTION_LABELS: Record<GiftCardSlipAction, string> = { sold: 'Card sold', reloaded: 'Card reloaded', balance: 'Balance check' };
-export const ORDER_ACTION_LABELS: Record<OrderSlipAction, string> = { deposit: 'Deposit', payment: 'Payment', completed: 'Picked up', cancelled: 'Cancelled' };
+export const ORDER_ACTION_LABELS: Record<OrderSlipAction, string> = { deposit: 'Deposit', payment: 'Payment', completed: 'Picked up', cancelled: 'Cancelled', part_pickup: 'Part picked up' };
 
 // ---------------------------------------------------------------- rendering
 
@@ -414,7 +416,8 @@ function orderVisible(showOn: (typeof ORDER_SHOW_ON)[number], d: z.infer<typeof 
     case 'always':
       return true;
     case 'payments':
-      return d.action === 'deposit' || d.action === 'payment';
+      // G-06: the balance still to pay prints after a part pickup too.
+      return d.action === 'deposit' || d.action === 'payment' || d.action === 'part_pickup';
     case 'layaway':
       return d.kind === 'layaway';
     case 'specialOrder':
@@ -430,6 +433,9 @@ export function renderOrderSlip(template: OrderTemplate, input: OrderSlipData, s
   const tz = opts.timeZone ?? 'America/Chicago';
   const width = opts.width ?? 42;
   const ifAny = (c: number) => (c ? formatUsd(c) : '');
+  // UN-816: handed over or called off, there is nothing left to wait for or to pay by, so a line with the date prints
+  // nothing (saved designs too), and an order that was picked up with nothing left to pay has been paid in full.
+  const over = d.action === 'completed' || d.action === 'cancelled';
   const values: Record<string, string> = {
     ...commonValues(store, d, tz),
     action: ORDER_ACTION_LABELS[d.action],
@@ -440,25 +446,27 @@ export function renderOrderSlip(template: OrderTemplate, input: OrderSlipData, s
     'items.count': String(d.items.reduce((a, i) => a + i.quantity, 0)),
     'order.total': formatUsd(d.totalCents),
     payment: ifAny(d.paymentCents),
-    'order.paid': formatUsd(d.paidCents),
+    'order.paid': formatUsd(d.action === 'completed' && d.balanceDueCents === 0 ? d.totalCents : d.paidCents),
     'order.balance': formatUsd(d.balanceDueCents),
     refund: ifAny(d.refundCents),
     fee: ifAny(d.feeCents),
-    'order.dueBy': d.dueBy ? dayLabel(d.dueBy, tz) : '',
+    'order.dueBy': d.dueBy && !over ? dayLabel(d.dueBy, tz) : '',
     'order.policy': d.policy ?? '',
   };
   const out: ReceiptLine[] = [];
-  const twoCol = (left: string, right: string) => {
-    const space = width - right.length;
-    const l = left.length > space - 1 ? left.slice(0, Math.max(0, space - 1)) : left;
-    return l + ' '.repeat(Math.max(1, width - l.length - right.length)) + right;
-  };
   for (const block of template.blocks) {
     if (block.hidden || !orderVisible(block.showOn, d)) continue;
     if (block.type === 'orderItems') {
+      if (d.action === 'part_pickup') {
+        // Said by the items themselves, so every store's own design says it.
+        out.push({ kind: 'text', text: 'Picked up now:', bold: true });
+        for (const p of d.pickedUp) for (const l of wrap(p.quantity > 1 ? `${p.quantity} x ${p.description}` : p.description, width)) out.push({ kind: 'text', text: l });
+        out.push({ kind: 'text', text: 'Still on the order:', bold: true });
+      }
       for (const item of d.items) {
         const label = item.quantity > 1 ? `${item.quantity} x ${item.description}` : item.description;
-        if (block.showPrices) out.push({ kind: 'text', text: twoCol(label, formatUsd(item.totalCents)) });
+        // UN-385: a long name goes on under its first line, as on a receipt, so the size at its end prints.
+        if (block.showPrices) for (const l of itemLines(label, formatUsd(item.totalCents), width)) out.push({ kind: 'text', text: l });
         else for (const l of wrap(label, width)) out.push({ kind: 'text', text: l });
         if (block.showSku && item.sku) out.push({ kind: 'text', text: `  ${item.sku}` });
       }

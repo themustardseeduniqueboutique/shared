@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { SaleRecord } from './schemas.js';
 import { lineSign } from './exchange.js';
 import type { SetAside } from './inventory.js';
-import { formatUsd } from './money.js';
+import { formatUsd, percentOf } from './money.js';
 
 /**
  * Layaway and special orders (Erply wiki 1710 layaway prepayment, 1815 cancellation fee;
@@ -20,6 +20,10 @@ import { formatUsd } from './money.js';
  *    daily report lists it under deposits, not sales.
  *  - Pickup is a normal sale of the order's items (revenue and tax are recognized then) paid
  *    first with a `deposit` tender (accountId = order id) for the money already paid.
+ *  - Picking up part of an order (G-06, owner D56) leaves the rest on it, open: the deposit pays for
+ *    what is taken, up to what that costs, and what is left of it stays for the rest. The order's
+ *    items are then those still on it, its total what they come to, and `paidCents` what is held
+ *    toward them; what went before is in `pickups`.
  *  - Cancelling a layaway keeps everything paid as the store's fee, unless a manager gives some back
  *    and says why (`cancelKeepsPaid`); cancelling a special order keeps an optional fee. What goes
  *    back is refunded with a return transaction whose line is an ORDER_PAYMENT line (cash, gift card
@@ -183,6 +187,7 @@ export type OrderPayment = z.infer<typeof OrderPaymentSchema>;
  *  - `given_back` (UN-158): a manager gave back some of what a cancelled layaway kept (its fee goes down by it);
  *  - `late_pickup` (UN-338): a pickup reached the server after the cancel, so the order was picked up after all (the
  *    amount is the deposit it was paid with; the fee the cancel kept is let go).
+ *  - `pickup_short` (G-06): a pickup of an order still open used deposit that another pickup had used first.
  * A kind this package doesn't know (a newer api's) still reads: `orderFeeChangeWords` has words for it.
  */
 export const OrderFeeChangeSchema = z.object({
@@ -201,9 +206,24 @@ export function orderFeeChangeWords(c: Pick<OrderFeeChange, 'kind' | 'amountCent
   if (c.kind === 'late_kept') return `${amount} came in after it was closed: the store keeps it`;
   if (c.kind === 'late_given_back') return `${amount} came in after it was closed: it goes back to the customer`;
   if (c.kind === 'late_pickup') return `it was picked up, though it had been cancelled${c.amountCents > 0 ? `: ${amount} of the deposit went toward the sale` : ''}`;
+  // WP-6: a layaway's last payment made in time.
+  if (c.kind === 'late_put_back') return `${amount} paid in time came in after it was cancelled: the layaway was put back with everything paid`;
+  if (c.kind === 'late_all_back') return `${amount} paid in time came in after it was cancelled: everything the customer paid goes back`;
   if (c.kind === 'given_back') return `${amount} of what the store kept goes back to the customer`;
+  if (c.kind === 'pickup_short') return `a pickup used ${amount} of deposit that wasn't there any more: the store is out that much`;
   return `${amount} changed after it was closed`;
 }
+
+/** G-06: one earlier pickup of part of an order that then stayed open (or was cancelled later). */
+export const OrderPickupSchema = z.object({
+  saleId: z.string(),
+  receiptNumber: z.string().nullable(),
+  at: isoDate,
+  /** The order's deposit used on it. */
+  depositCents: nonNegCents,
+  items: z.array(z.object({ description: z.string(), sku: z.string(), quantity: z.number().int(), netCents: cents })),
+});
+export type OrderPickup = z.infer<typeof OrderPickupSchema>;
 
 export const OrderSchema = z.object({
   id: z.string(),
@@ -267,12 +287,30 @@ export const OrderDetailSchema = OrderSchema.extend({
   erplyNumber: z.string().nullable().optional(),
   payments: z.array(OrderPaymentSchema),
   /**
+   * BT-316: how much of the money still held for it was paid with a gift card. When money goes back, that part goes back
+   * onto a gift card, and first (`giftCardPart`). Left out when there is none, and by an api from before it.
+   */
+  giftCardHeldCents: cents.optional(),
+  /**
    * UN-156: what a manager decided about its money after it was closed, oldest first; `feeCents` has them in it. Left
    * out when there is none, and by an api from before UN-156.
    */
   feeChanges: z.array(OrderFeeChangeSchema).optional(),
+  /**
+   * G-06: the earlier pickups of part of it, oldest first; empty when there was none. `items`, the total and what is
+   * paid are then about what was still on the order. Left out by an api from before G-06, which closes an order at its
+   * first pickup: the register offers to keep the rest only when this is here.
+   */
+  pickups: z.array(OrderPickupSchema).optional(),
 });
 export type OrderDetail = z.infer<typeof OrderDetailSchema>;
+
+/**
+ * BT-316 (the website: "Gift-card value is re-issued to a gift card, not paid out as cash"): of `goesBackCents` of an order's
+ * money, the part that goes back onto a gift card because one paid it. It goes first, so a fee the store keeps comes out of
+ * the rest, and no gift card value leaves as cash or store credit.
+ */
+export const giftCardPart = (o: { giftCardHeldCents?: number }, goesBackCents: number): number => Math.max(0, Math.min(goesBackCents, o.giftCardHeldCents ?? 0));
 
 /**
  * An open order brought over at cutover (Erply layaways and special orders still open), entered
@@ -494,6 +532,86 @@ export const layawayDateTooLate = (o: { type: OrderType; dueDate: string | null;
 
 /** RC-14: is a layaway's first deposit less than the store's share (`percent`) of its total? */
 export const layawayDepositTooSmall = (o: { type: OrderType; totalCents: number }, depositCents: number, percent: number): boolean => o.type === 'layaway' && depositCents * 100 < o.totalCents * percent;
+
+/** What an item's discount takes off all of its units (as priceCart). */
+export function orderItemOffCents(i: Pick<OrderItem, 'quantity' | 'unitPriceCents' | 'discount'>): number {
+  const gross = i.quantity * i.unitPriceCents;
+  if (!i.discount) return 0;
+  return i.discount.kind === 'percent' ? percentOf(gross, i.discount.basisPoints) : Math.min(i.discount.cents, gross);
+}
+
+/** `quantity` units of an order's item with `offCents` off them in all; its promotion, reasons and final sale mark stay. */
+const unitsOf = (i: OrderItem, quantity: number, offCents: number): OrderItem => ({
+  ...i,
+  quantity,
+  discount: offCents > 0 ? { kind: 'amount', cents: Math.min(offCents, quantity * i.unitPriceCents), ...(i.discount?.reason && { reason: i.discount.reason }) } : null,
+});
+
+/**
+ * G-06: `quantity` units of an order's item, to pick up now, and what stays. The money off is shared by unit to the cent:
+ * those taken get their share rounded down, the rest keeps the remainder, so in however many pickups the item goes, it
+ * comes to what was agreed. `offCents`: what was really taken off the units taken, when that is known (the server reads
+ * it from the sale's line). All of them: the item as it is, and nothing stays.
+ */
+export function takeFromOrderItem(i: OrderItem, quantity: number, offCents?: number): { taken: OrderItem; left: OrderItem | null } {
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > i.quantity) throw new RangeError(`between 1 and ${i.quantity} units can be taken`);
+  if (quantity === i.quantity) return { taken: i, left: null };
+  const off = orderItemOffCents(i);
+  const taken = offCents ?? Math.floor((off * quantity) / i.quantity);
+  return { taken: unitsOf(i, quantity, taken), left: unitsOf(i, i.quantity - quantity, Math.max(0, off - taken)) };
+}
+
+/** G-06: what the cashier chose to hand over: units by the order's item (`lineId`). An item left out, or 0, stays. */
+export type OrderPicks = Readonly<Record<string, number>>;
+
+/** G-06: an order's items as chosen: those picked up now, and those left. Throws on a choice the order can't give. */
+export function splitOrderItems(items: readonly OrderItem[], picks: OrderPicks): { now: OrderItem[]; left: OrderItem[] } {
+  const now: OrderItem[] = [];
+  const left: OrderItem[] = [];
+  for (const i of items) {
+    // UN-872: its own entry only: a line's id is any text here, and a plain object answers for "constructor" too.
+    const n = Object.hasOwn(picks, i.lineId) ? (picks[i.lineId] ?? 0) : 0;
+    if (n === 0) left.push(i);
+    else {
+      const s = takeFromOrderItem(i, n);
+      now.push(s.taken);
+      if (s.left) left.push(s.left);
+    }
+  }
+  return { now, left };
+}
+
+/** A cent or so either way: tax is rounded once a sale, so an order picked up in parts can come to a little more or less than in one. */
+export const PART_ROUNDING_CENTS = 5;
+
+/**
+ * G-06: what the rest of an order comes to after a pickup of part of it: `restCents` is what its items come to at today's
+ * tax, `heldCents` what is held toward them. A layaway paid in full stays so: it isn't shown as owing (or being owed) the
+ * cent that rounding its tax twice makes; the last pickup's own sale settles that.
+ */
+export function restOfOrderCents(o: { type: OrderType; status: OrderStatus }, restCents: number, heldCents: number): number {
+  return o.type === 'layaway' && o.status === 'ready' && Math.abs(restCents - heldCents) <= PART_ROUNDING_CENTS ? heldCents : restCents;
+}
+
+const unitsIn = (items: readonly { quantity: number }[]) => items.reduce((a, i) => a + i.quantity, 0);
+
+/** G-06: the items by name: "Silk Scarf", "Silk Scarf and 2 × Mug", or "5 items" when there are many. */
+export function itemNames(items: readonly { description: string; quantity: number }[]): string {
+  if (items.length > 3) return `${unitsIn(items)} items`;
+  const names = items.map((i) => (i.quantity > 1 ? `${i.quantity} × ${i.description}` : i.description));
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] ?? '');
+}
+
+/** G-06: what a pickup does with an order's items: "2 of 3 items now. Silk Scarf stays on the order." */
+export function partPickupWords(items: readonly OrderItem[], picks: OrderPicks, rest: 'stays' | 'given_back' = 'stays'): string {
+  const { now, left } = splitOrderItems(items, picks);
+  const all = unitsIn(items);
+  if (!now.length) return 'Choose what goes now.';
+  if (!left.length) return all === 1 ? 'The item goes now.' : `All ${all} items go now.`;
+  const one = unitsIn(left) === 1;
+  const n = `${unitsIn(now)} of ${all} items now.`;
+  return rest === 'stays' ? `${n} ${itemNames(left)} ${one ? 'stays' : 'stay'} on the order.` : `${n} ${itemNames(left)} ${one ? "isn't" : "aren't"} sold, and the order ends.`;
+}
 
 /** Is this a past-due open order (store-local date YYYY-MM-DD)? */
 export function isOverdue(o: { status: OrderStatus; dueDate: string | null }, today: string): boolean {

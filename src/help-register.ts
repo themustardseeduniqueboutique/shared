@@ -170,7 +170,7 @@ export const REGISTER_HELP: HelpTopic[] = [
       'More… has everything else: held sales, notes, Clear sale, the drawer, custom items, tax-exempt sales, reprints, price check, gift cards, layaways, cash in / out, Day so far and closing the day.',
       'The top bar says All sent when every sale has been sent, or "N refused: tell a manager" in red while the server has refused a sale. Selling works without internet: sales send by themselves when it is back. Tap Offline in the top bar to see what still works and what needs the server.',
     ],
-    manager: ['Discounts and price changes.', 'Opening the drawer without a sale.', 'Custom items over the store limit.', 'Tax-exempt sales on an expired certificate, a certificate typed in for one sale, or one that differs from the one on file.'],
+    manager: ['Discounts and price changes.', 'Opening the drawer without a sale.', 'Custom items over the store limit.', 'Tax-exempt sales on an expired certificate, a certificate typed in for one sale (a disabled veteran\'s card only if your store asks for it), or one that differs from the one on file.'],
     related: ['returns', 'customers', 'gift-cards', 'layaways', 'more', 'training'],
   },
   {
@@ -186,8 +186,8 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Scan the receipt barcode or type its number (or pick it from Recent receipts on this register). Old receipts from Erply are found the same way.',
           "On a phone or tablet, tap Scan with camera and point the back camera at the receipt's barcode.",
           'Tap + next to each item coming back and choose why it is coming back.',
-          "Final sale, No returns or Bought on layaway on a line: the store's policy doesn't take it back. With manager only beside it, the register asks a manager once for everything on the return. If not, it can't come back at a register.",
-          "Something marked No returns, food for one, starts as Damaged, so it doesn't go back on sale. Change it if it can.",
+          "Final sale, No returns or Bought on layaway on a line: the store's policy doesn't take it back. With manager only beside it, the register asks a manager once for everything on the return. If not, it can't come back at a register. Is it broken or bad? Choose Defective or damaged as the reason first: a manager can then decide.",
+          "Something marked No returns, food for one, or that comes back as Defective or damaged starts as Damaged, so it doesn't go back on sale. Change it if it can.",
           'Tap Add to sale.',
           "The points the items earned come off the customer's points, on old Erply receipts too; the receipt shows them as Points taken back.",
         ],
@@ -199,7 +199,7 @@ export const REGISTER_HELP: HelpTopic[] = [
           'Tap Return items (F3), then Find a sale.',
           "Type what you know: the card's last 4 digits (and its brand), the customer's name or phone, the dates, the amount or part of the receipt number. One is enough.",
           "Tap Search. Sales from every register and from Erply's history show, newest first, with the time, register, customer, cards and items.",
-          'Tap the right sale: it opens like a scanned receipt. Nothing matches? Use No receipt (manager).',
+          'Tap the right sale: it opens like a scanned receipt. A sale found this way is proof of purchase. Nothing matches? Use No receipt (manager), if your register has it.',
         ],
       },
       {
@@ -226,7 +226,9 @@ export const REGISTER_HELP: HelpTopic[] = [
         id: 'no-receipt',
         title: 'No receipt',
         steps: [
-          'Tap Return items, then No receipt (manager).',
+          "If the store doesn't take returns without proof of purchase, there is no No receipt button. Look the sale up with Find a sale: by phone number, name, email or card. A gift receipt or an order confirmation is proof too.",
+          'They have the receipt, but the internet is down? Type its number, tap Find, then They have the receipt: pick the item by hand. A manager decides.',
+          'Otherwise tap Return items, then No receipt (manager).',
           'Scan or search the item (on a phone or tablet, Scan with camera reads its barcode) and choose why it is coming back.',
           'The refund starts at what the item sells for today, with any sale on it; change it if the manager says so.',
           'Tap Add to sale: a manager approves that amount on their phone (offline, with their PIN here). If more comes back later, or the sale waits over an hour, they approve again.',
@@ -236,8 +238,9 @@ export const REGISTER_HELP: HelpTopic[] = [
       },
     ],
     manager: [
-      'Returns without a receipt.',
-      'Final sale items (one on clearance counts, while its price runs), food and anything else marked No returns, and items bought on a layaway. If the store set its registers to refuse these, nobody can take them back here.',
+      'Returns without a receipt, if the store takes them.',
+      'Final sale items (one on clearance counts, while its price runs), food and anything else marked No returns, and items bought on a layaway. If the store set its registers to refuse these, only one that is defective or damaged can come back here.',
+      'A gift card bought today, to put a mistake right.',
       'Purchases older than the return window.',
       'Giving money back a different way than it was paid (Refund another way).',
     ],
@@ -310,6 +313,9 @@ export const REGISTER_HELP: HelpTopic[] = [
           'More…, then Layaway / Orders, and find the order (name, phone, email or order number).',
           'Take a payment puts a payment on the sale.',
           'Pick up when the customer collects: what they already paid counts toward the total.',
+          'With more than one item on it, choose what goes now. The rest stays on the order, with what is left of what they paid, and the slip lists it.',
+          'If they no longer want the rest, tap End the order with these items. What was paid for the rest then goes back from the order, and a manager approves it on their phone.',
+          'A layaway goes home once it is paid in full.',
           "Past a layaway's Pay by date, a manager decides before a payment goes on, or a pick-up with something left to pay. One that is paid in full is picked up as usual.",
           'Mark arrived when a special order comes in.',
         ],
@@ -386,7 +392,8 @@ export const REGISTER_HELP: HelpTopic[] = [
         steps: [
           'Add the customer: their certificate on file makes the sale tax exempt by itself while it is valid. Charge tax on this sale takes it off.',
           'An expired certificate charges tax: tap Manager: exempt this sale anyway, and a manager approves it.',
-          "A buyer whose certificate isn't on a customer record: More…, then Tax-exempt sale. Choose the exemption, type the certificate number and issuing state, and a manager approves it.",
+          "A buyer whose certificate isn't on a customer record: More…, then Tax-exempt sale. Choose the exemption, look at the paper or card it names, then type the certificate number, the issuing state, and the buyer's name and address. A manager approves it. A disabled veteran's card needs no manager, unless your store asks for one.",
+          'The receipt names the buyer. A store copy prints too, for the buyer to sign (not for a disabled veteran): keep it with a copy of the certificate.',
           'If the back office changed or removed the certificate meanwhile, a manager approves the exemption when the sale is paid.',
         ],
       },
@@ -421,8 +428,8 @@ export const REGISTER_HELP: HelpTopic[] = [
   },
   {
     id: 'pickups',
-    title: 'Online orders picked up in store',
-    purpose: 'Orders placed on the website for pick-up: find the order, check who collects it, and mark it picked up.',
+    title: 'Orders and paid items picked up in store',
+    purpose: 'Website orders for pick-up, and sales paid here whose items wait for the customer: find it, check who collects it, and mark it picked up.',
     tasks: [
       { id: 'find', title: 'Find the order', steps: ['Tap More…, then Pick-ups.', 'Waiting shows orders not collected yet. Search by order number, name or phone.'] },
       {
@@ -432,6 +439,15 @@ export const REGISTER_HELP: HelpTopic[] = [
           "Open the order and check the customer's ID, then tick ID checked.",
           'Add a note if someone else collects it (who it was).',
           'Tap Picked up. Print the slip again if they want a copy.',
+        ],
+      },
+      {
+        id: 'keep',
+        title: 'Keep a paid sale here until the customer comes back',
+        steps: [
+          'After the sale, on Done, tap Keep it here for pick-up.',
+          "Type who comes for it (the customer's name is there already) and where you put it.",
+          'Two claim slips print: one for the customer, one to put with the items. It is listed under Pick-ups, on every register.',
         ],
       },
       {

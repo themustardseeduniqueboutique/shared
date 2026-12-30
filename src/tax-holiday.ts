@@ -19,7 +19,8 @@ import { categoryAncestors, categoryCovers, type CategoryParentOf } from './cate
  * every line that claims a holiday when the sale syncs and flags (never refuses) one that doesn't
  * qualify.
  *
- * The rules change by law and by year: the store's accountant confirms each holiday (`confirmed`).
+ * The rules change by law and by year: check the state's page (OAC 710:65-13-511, 512) for
+ * each holiday, then mark it (`confirmed`).
  */
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -44,7 +45,7 @@ export const TaxHolidaySchema = z
     includeSubcategories: z.boolean().optional(),
     /** Tax rates it takes off; empty = every rate (state and local). */
     taxRateIds: z.array(ID).max(50).default([]),
-    /** The store's accountant confirmed these rules for this holiday. */
+    /** Someone checked these rules on the state's page for this holiday. */
     confirmed: z.boolean().default(false),
     /** For the office (where the rules came from); never printed. */
     note: z.string().max(300).nullable().default(null),

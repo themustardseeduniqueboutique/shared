@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest';
 import {
   CustomerSchema,
   DEFAULT_RECEIPT_TEMPLATE,
+  ExemptBuyerSchema,
   SaleRecordSchema,
+  TAX_EXEMPTION_LOOK_AT,
+  TAX_EXEMPTION_TYPES,
   TaxExemptionInputSchema,
   TaxExemptionSchema,
   buildReceipt,
   exemptSaleProblems,
+  exemptionIsSigned,
   exemptionValidOn,
   fillPlaceholders,
   parseErplyTaxCert,
@@ -120,6 +124,28 @@ describe('an exempt sale record', () => {
     expect(exemptSaleProblems(taxed)).toEqual(['line l1 was charged tax on a tax-exempt sale']);
     expect(exemptSaleProblems({ kind: 'exchange', lines: [{ lineId: 'r', returned: true, taxCents: 475 }] })).toEqual([]);
     expect(exemptSaleProblems({ kind: 'return', lines: [{ lineId: 'r', taxCents: 475 }] })).toEqual([]);
+  });
+
+  it('TX-5: a one-off names its buyer on the record and the receipt, a gift receipt does not', () => {
+    const buyer = { name: 'First Street Chapel', address: '12 Main St, Springfield, OK 70000, the white building behind the school' };
+    const s = SaleRecordSchema.parse({ ...saleRecord(true), taxExemption: { ...saleExemptionFor(null, resale), buyer } });
+    expect(s.taxExemption?.buyer).toEqual(buyer);
+    const opts = { template: DEFAULT_RECEIPT_TEMPLATE, width: 32 };
+    const lines = receiptToText(buildReceipt(s, { name: 'Store', addressLines: [] }, opts), 32).split('\n');
+    const at = lines.findIndex((l) => l.includes('Bought by: First Street Chapel'));
+    expect(at).toBeGreaterThan(0);
+    expect(lines.slice(at + 1, at + 4).map((l) => l.trim()).join(' ')).toBe(buyer.address);
+    expect(Math.max(...lines.map((l) => l.length))).toBeLessThanOrEqual(32);
+    expect(receiptToText(buildReceipt(s, { name: 'Store', addressLines: [] }, { ...opts, gift: true }), 32)).not.toContain('Chapel');
+    // A blank name or address isn't one.
+    expect(ExemptBuyerSchema.safeParse({ name: ' ', address: 'x' }).success).toBe(false);
+    // From before TX-5, or a customer's own certificate: none.
+    expect(saleRecord(true).taxExemption?.buyer).toBeUndefined();
+  });
+
+  it('TX-5: a veteran shows the card, everyone else signs; each kind but Other says what to look at', () => {
+    expect(TAX_EXEMPTION_TYPES.filter((t) => !exemptionIsSigned(t))).toEqual(['disabled_veteran']);
+    expect(TAX_EXEMPTION_TYPES.filter((t) => TAX_EXEMPTION_LOOK_AT[t] === null)).toEqual(['other']);
   });
 
   it('records without the field (older registers) still parse', () => {
