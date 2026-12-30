@@ -35,6 +35,7 @@ export * from './open-price.js';
 export * from './discount-reasons.js';
 export * from './store-details.js';
 export * from './store-hours.js';
+export * from './open-days.js';
 export * from './quick-keys.js';
 export * from './bulk-edit.js';
 export * from './product-list.js';

@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { cashRoundingCents } from './cash-rounding.js';
 import { TAX_EXEMPTION_SHORT_LABELS, taxExemptionLabel } from './tax-exempt.js';
 import { formatUsd } from './money.js';
+import { formatDisplayDayDate } from './display-format.js';
+import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
+import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 import type { SaleRecord } from './schemas.js';
 import { isReturnedLine } from './customers.js';
 import { returnedLines, soldLines } from './exchange.js';
@@ -236,6 +239,7 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'customer.points', description: 'Points earned on this sale (when loyalty is on)' },
   { key: 'customer.balance', description: 'Points balance after this sale (when loyalty is on)' },
   { key: 'customer.credit', description: 'Store credit left (when store credit was used), or "You owe $12.00"' },
+  { key: 'returnBy', description: '"Return by Fri, Jan 29, 2027". Printed over the barcode when the design doesn\'t have it (empty when nothing on the receipt can come back)' },
   { key: 'taxExempt.certificate', description: 'Tax exemption certificate number (empty when tax was charged)' },
   { key: 'taxExempt.type', description: 'Tax exemption type, e.g. "Resale" (empty when tax was charged)' },
 ];
@@ -324,6 +328,13 @@ export interface ReceiptOptions {
   voided?: { receiptNumber: string } | null;
   /** Bounce-back codes made for this sale (coupon blocks print nothing without theirs). */
   coupons?: readonly ReceiptCoupon[] | null;
+  /**
+   * CS-9: the last day its items can come back (open-days.ts `returnLastDay`): "Return by Fri, Jan 29, 2027", on a sale's
+   * receipt and its gift receipts, over the barcode or where the design has {{returnBy}}. Left out when nothing on it can
+   * come back (final sale, gift cards, payments on orders), and on a return or a void. The caller leaves it out for what
+   * only it knows of: items the store never takes back, and what was picked up from a layaway.
+   */
+  returnBy?: string | null;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -422,6 +433,13 @@ function discountSplit(sale: SaleRecord): { sold: number; returned: number } {
   return { sold: d(soldLines(sale)), returned: d(returnedLines(sale)) };
 }
 
+/** CS-9: "Return by Fri, Jan 29, 2027", or '' when nothing sold here can come back. */
+function returnByWords(sale: SaleRecord, opts: ReceiptOptions): string {
+  if (!opts.returnBy || sale.kind === 'return' || isVoidRecord(sale) || opts.voided) return '';
+  const back = soldLines(sale).some((l) => !l.finalSale && !l.giftCardCode && l.variantId !== GIFT_CARD_VARIANT_ID && l.variantId !== ORDER_PAYMENT_VARIANT_ID);
+  return back ? `Return by ${formatDisplayDayDate(opts.returnBy)}` : '';
+}
+
 function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOptions): Record<string, string> {
   // Returns store positive totals (amounts refunded); exchanges store signed nets.
   const sign = sale.kind === 'return' ? -1 : 1;
@@ -452,6 +470,7 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'customer.points': opts.customer?.pointsEarned != null ? opts.customer.pointsEarned.toLocaleString('en-US') : '',
     'customer.balance': opts.customer?.pointsBalance != null ? opts.customer.pointsBalance.toLocaleString('en-US') : '',
     'customer.credit': opts.customer?.storeCreditCents != null ? (opts.customer.storeCreditCents < 0 ? `You owe ${formatUsd(-opts.customer.storeCreditCents)}` : formatUsd(opts.customer.storeCreditCents)) : '',
+    returnBy: returnByWords(sale, opts),
     'taxExempt.certificate': sale.taxExemption?.certificateNumber ?? '',
     'taxExempt.type': sale.taxExemption ? TAX_EXEMPTION_SHORT_LABELS[sale.taxExemption.type] : '',
   };
@@ -548,7 +567,15 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
     text(`Voided on receipt ${opts.voided.receiptNumber}`, { align: 'center' });
   }
 
+  // CS-9: over the barcode, once, unless the design says where; with no barcode, at the end.
+  let returnBy = template.blocks.some((b) => JSON.stringify(b).replace(/\s/g, '').includes('{{returnBy}}')) ? '' : values.returnBy!;
+  const sayReturnBy = () => {
+    if (returnBy) text(returnBy, { align: 'center', bold: true });
+    returnBy = '';
+  };
+
   for (const block of template.blocks) {
+    if (block.type === 'barcode') sayReturnBy();
     if (!visible(block, sale, reprint)) continue;
     // A gift receipt is for the person receiving the gift: no prices, and nothing about the buyer's account.
     if (gift && (block.type === 'totals' || block.type === 'tenders' || block.type === 'discountTotal' || block.type === 'customer')) continue;
@@ -720,6 +747,7 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
       }
     }
   }
+  sayReturnBy();
   return out;
 }
 
