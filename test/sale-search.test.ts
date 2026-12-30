@@ -39,6 +39,14 @@ describe('Find a sale (X-01)', () => {
     }
   });
 
+  it('a brand named like something every object has is spelled as typed, not looked up (UN-867: it threw)', () => {
+    // QC-3's Q600: "constructor" and "__proto__" found Object's own in the spellings table, and spreading them threw.
+    expect(cardBrandSpellings('constructor')).toEqual(['constructor']);
+    expect(cardBrandSpellings(' __Proto__ ')).toEqual(['__proto__']);
+    expect(cardBrandSpellings('toString')).toEqual(['tostring']);
+    expect(cardBrandKey('constructor')).toBe('constructor');
+  });
+
   it('a payment of another brand is left out; an unknown brand could be any, so it stays', () => {
     expect(cardBrandMatches('VISA', 'Visa')).toBe(true);
     expect(cardBrandMatches('Amex', 'American Express')).toBe(true);

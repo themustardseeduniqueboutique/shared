@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ownTable } from './own-table.js';
 
 /**
  * Products on the website (contract K3, pos docs/woocommerce-integration.md §11): the "On the
@@ -43,7 +44,7 @@ export type LengthUnit = (typeof LENGTH_UNITS)[number];
 const GRAMS_PER: Record<WeightUnit, number> = { oz: GRAMS_PER_OUNCE, lb: GRAMS_PER_POUND, g: 1, kg: 1000 };
 const MM_PER: Record<LengthUnit, number> = { in: MM_PER_INCH, cm: 10, mm: 1 };
 
-const WEIGHT_WORDS: Record<string, WeightUnit> = {
+const WEIGHT_WORDS: Record<string, WeightUnit> = ownTable({
   oz: 'oz',
   ozs: 'oz',
   ounce: 'oz',
@@ -63,8 +64,8 @@ const WEIGHT_WORDS: Record<string, WeightUnit> = {
   kilos: 'kg',
   kilogram: 'kg',
   kilograms: 'kg',
-};
-const LENGTH_WORDS: Record<string, LengthUnit> = {
+});
+const LENGTH_WORDS: Record<string, LengthUnit> = ownTable({
   in: 'in',
   inch: 'in',
   inches: 'in',
@@ -81,7 +82,7 @@ const LENGTH_WORDS: Record<string, LengthUnit> = {
   millimeters: 'mm',
   millimetre: 'mm',
   millimetres: 'mm',
-};
+});
 
 export type MeasureResult = { ok: true; value: number | null } | { ok: false; message: string };
 

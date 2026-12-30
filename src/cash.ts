@@ -7,6 +7,7 @@ import { GIFT_CARD_VARIANT_ID } from './giftcards.js';
 import { ORDER_PAYMENT_VARIANT_ID } from './orders.js';
 import { wrap, type ReceiptLine } from './receipt.js';
 import { isVoidRecord } from './voids.js';
+import { ownTable } from './own-table.js';
 
 /**
  * Cash office: opening and closing the register day ("shift"), cash in / cash out / drops
@@ -665,7 +666,7 @@ export interface ShiftReportOptions {
   approvals?: Record<string, CashApprovalCheck | null | undefined>;
 }
 
-const TENDER_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', card_other: CARD_OTHER_LABEL, gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online', check: 'Check', cash_rounding: 'Cash rounding' };
+const TENDER_LABELS: Record<string, string> = ownTable({ cash: 'Cash', card: 'Card', card_other: CARD_OTHER_LABEL, gift_card: 'Gift card', store_credit: 'Store credit', points: 'Points', deposit: 'Deposit applied', online: 'Paid online', check: 'Check', cash_rounding: 'Cash rounding' });
 export const tenderLabel = (type: string) => TENDER_LABELS[type] ?? type.replace(/_/g, ' ');
 
 /** The day slip's headings (the register's screens: "Day so far (the day stays open)", "Day closed: the final totals"). Each fits a 32-character receipt. */

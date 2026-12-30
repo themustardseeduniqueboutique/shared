@@ -41,7 +41,9 @@ export function cardBrandKey(brand: string | null | undefined): string | null {
 export function cardBrandSpellings(brand: string): string[] {
   const key = cardBrandKey(brand);
   if (!key) return [];
-  return [...(BRAND_SPELLINGS[key] ?? [key])];
+  // UN-867: a brand named like something every object has ("constructor", "__proto__") is no brand's, so it is spelled
+  // as typed; the plain look-up found Object's own and threw.
+  return [...(Object.hasOwn(BRAND_SPELLINGS, key) ? BRAND_SPELLINGS[key]! : [key])];
 }
 
 /**
