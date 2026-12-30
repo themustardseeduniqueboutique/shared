@@ -41,7 +41,7 @@ const text = (lines: ReturnType<typeof renderGiftCardSlip>) => receiptToText(lin
 describe('gift card slip', () => {
   it('standard design: header, GIFT CARD, action, masked card, amount, balance, no expiry, who/where, terms', () => {
     const t = text(renderGiftCardSlip(DEFAULT_GIFT_CARD_TEMPLATE, card(), store));
-    for (const s of ['The Mustard Seed', '123 Main St', 'Tahlequah, OK', 'GIFT CARD', 'Card sold', '****1234', 'No expiration date', 'Cashier: Casey', 'Register: Front counter', 'Receipt R1-000042', 'Treat your gift card like cash', 'Thank you!']) {
+    for (const s of ['The Mustard Seed', '123 Main St', 'Tahlequah, OK', 'GIFT CARD', 'Card sold', '****1234', 'No expiration date', 'Client Advisor: Casey', 'Register: Front counter', 'Receipt R1-000042', 'Treat your gift card like cash', 'Thank you!']) {
       expect(t, s).toContain(s);
     }
     expect(t).toMatch(/Amount added\s+\$50\.00/);
@@ -96,7 +96,7 @@ describe('gift card slip', () => {
 
   it('leaves out lines whose placeholders are all empty (no cashier, no register)', () => {
     const t = text(renderGiftCardSlip(DEFAULT_GIFT_CARD_TEMPLATE, card({ staffName: null, registerName: null }), store));
-    expect(t).not.toContain('Cashier:');
+    expect(t).not.toMatch(/Cashier:|Client Advisor:/);
     expect(t).not.toContain('Register:');
     expect(t).toContain('Date: 11/30/26');
   });
@@ -162,6 +162,21 @@ describe('layaway / special order slip', () => {
     expect(cancelled).toMatch(/Cancellation fee\s+\$5\.00/);
     const noFee = otext(order({ action: 'cancelled', paymentCents: 0, refundCents: 2500, feeCents: 0, paidCents: 0, balanceDueCents: 0 }));
     expect(noFee).not.toContain('Cancellation fee');
+  });
+
+  it('picked up or cancelled: nothing left to wait for or to pay by, in the standard design and a saved one (UN-816)', () => {
+    const saved = OrderTemplateSchema.parse({ blocks: [{ type: 'text', text: 'Call us about it before {{order.dueBy}}!' }, { type: 'text', text: 'Order {{order.number}}' }] });
+    for (const kind of ['special_order', 'layaway'] as const) {
+      for (const action of ['completed', 'cancelled'] as const) {
+        const d = order({ kind, action, paymentCents: 0, paidCents: 0, balanceDueCents: 0 });
+        expect(otext(d)).not.toMatch(/Expected by|contact you|Pay the balance|12\/30\/26/);
+        expect(receiptToText(renderOrderSlip(saved, d, store), 42).trim()).toBe('Order L1001');
+      }
+      expect(receiptToText(renderOrderSlip(saved, order({ kind }), store), 42)).toContain('before 12/30/26!');
+    }
+    // The register says what was paid before the pick-up; the rest was paid with it, so all of it is.
+    expect(otext(order({ action: 'completed', paymentCents: 0, paidCents: 0, balanceDueCents: 0 }))).toMatch(/Paid so far\s+\$125\.28/);
+    expect(otext(order({ action: 'cancelled', paymentCents: 0, paidCents: 0, balanceDueCents: 0 }))).toMatch(/Paid so far\s+\$0\.00/);
   });
 
   it('leaves out the customer row, the pay-by line and the policy when there are none', () => {

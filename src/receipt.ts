@@ -189,7 +189,7 @@ export const DEFAULT_RECEIPT_TEMPLATE: ReceiptTemplate = ReceiptTemplateSchema.p
     { type: 'text', text: 'RETURN', align: 'center', bold: true, size: 'large', showOn: 'returns' },
     { type: 'text', text: 'EXCHANGE', align: 'center', bold: true, size: 'large', showOn: 'exchanges' },
     { type: 'table', columns: [{ width: 0 }, { width: 0, align: 'right' }], rows: [['Receipt {{receipt.number}}', '{{date}} {{time}}']] },
-    { type: 'text', text: 'Cashier: {{cashier}}' },
+    { type: 'text', text: 'Client Advisor: {{cashier}}' },
     { type: 'rule' },
     { type: 'items' },
     { type: 'rule' },
@@ -222,7 +222,7 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'receipt.type', description: '"Sale", "Return" or "Exchange"' },
   { key: 'date', description: 'Date, e.g. 11/30/26' },
   { key: 'time', description: 'Time, e.g. 2:15 PM' },
-  { key: 'cashier', description: 'Cashier name' },
+  { key: 'cashier', description: 'Client Advisor name' },
   { key: 'register', description: 'Register name' },
   { key: 'items.count', description: 'Number of items' },
   { key: 'totals.subtotal', description: 'Subtotal before discounts' },
@@ -231,11 +231,11 @@ export const RECEIPT_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'totals.tax', description: 'Total tax' },
   { key: 'totals.total', description: 'Total' },
   { key: 'change', description: 'Cash change given' },
-  { key: 'note', description: 'Sale note, when the cashier ticked "Print on receipt" (empty otherwise, and on gift receipts)' },
+  { key: 'note', description: 'Sale note, when the Client Advisor ticked "Print on receipt" (empty otherwise, and on gift receipts)' },
   { key: 'customer.name', description: 'Customer name (empty when no customer is attached)' },
   { key: 'customer.points', description: 'Points earned on this sale (when loyalty is on)' },
   { key: 'customer.balance', description: 'Points balance after this sale (when loyalty is on)' },
-  { key: 'customer.credit', description: 'Store credit left (when store credit was used)' },
+  { key: 'customer.credit', description: 'Store credit left (when store credit was used; empty when they owe the store)' },
   { key: 'taxExempt.certificate', description: 'Tax exemption certificate number (empty when tax was charged)' },
   { key: 'taxExempt.type', description: 'Tax exemption type, e.g. "Resale" (empty when tax was charged)' },
 ];
@@ -277,7 +277,7 @@ export interface ReceiptCustomer {
   pointsEarned?: number | null;
   /** Points balance after this sale. */
   pointsBalance?: number | null;
-  /** Store credit left after this sale. */
+  /** Store credit left after this sale; below 0 the customer owes that much. */
   storeCreditCents?: number | null;
 }
 
@@ -428,7 +428,7 @@ function placeholderValues(sale: SaleRecord, store: StoreInfo, opts: ReceiptOpti
     'customer.name': opts.customer?.name ?? '',
     'customer.points': opts.customer?.pointsEarned != null ? opts.customer.pointsEarned.toLocaleString('en-US') : '',
     'customer.balance': opts.customer?.pointsBalance != null ? opts.customer.pointsBalance.toLocaleString('en-US') : '',
-    'customer.credit': opts.customer?.storeCreditCents != null ? formatUsd(opts.customer.storeCreditCents) : '',
+    'customer.credit': opts.customer?.storeCreditCents != null && opts.customer.storeCreditCents >= 0 ? formatUsd(opts.customer.storeCreditCents) : '',
     'taxExempt.certificate': sale.taxExemption?.certificateNumber ?? '',
     'taxExempt.type': sale.taxExemption ? TAX_EXEMPTION_SHORT_LABELS[sale.taxExemption.type] : '',
   };
@@ -646,7 +646,8 @@ export function renderReceipt(template: ReceiptTemplate, sale: SaleRecord, store
           text(twoCol(c.pointsEarned < 0 ? 'Points taken back' : 'Points earned', Math.abs(c.pointsEarned).toLocaleString('en-US'), width));
         }
         if (block.showPoints && c.pointsBalance != null) text(twoCol('Points balance', c.pointsBalance.toLocaleString('en-US'), width));
-        if (block.showStoreCredit && c.storeCreditCents != null) text(twoCol('Store credit left', formatUsd(c.storeCreditCents), width));
+        // UN-819: below zero it is what the customer owes the store, never "Store credit left -$12.00".
+        if (block.showStoreCredit && c.storeCreditCents != null) text(twoCol(c.storeCreditCents < 0 ? 'You owe now' : 'Store credit left', formatUsd(Math.abs(c.storeCreditCents)), width));
         break;
       }
       case 'discountTotal': {

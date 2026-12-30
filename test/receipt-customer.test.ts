@@ -31,6 +31,17 @@ describe('customer on the sales receipt', () => {
     expect(t).toMatch(/Store credit left\s+\$12\.00/);
   });
 
+  it('a customer who owes the store: what they owe, never store credit left below zero (UN-819)', () => {
+    const t = print({ ...jordan, storeCreditCents: -1200 });
+    expect(t).toMatch(/You owe now\s+\$12\.00/);
+    expect(t).not.toMatch(/Store credit left|-\$/);
+    expect(print({ ...jordan, storeCreditCents: 0 })).toMatch(/Store credit left\s+\$0\.00/);
+    // A design of the store's own: its line about store credit left isn't printed.
+    const own = ReceiptTemplateSchema.parse({ blocks: [{ type: 'text', text: 'Credit left: {{customer.credit}}' }, { type: 'text', text: 'Thank you' }, { type: 'discountTotal' }] });
+    expect(print({ ...jordan, storeCreditCents: -1200 }, {}, own).trim()).toBe('Thank you');
+    expect(print(jordan, {}, own)).toContain('Credit left: $12.00');
+  });
+
   it('prints nothing about a customer when none is attached', () => {
     const t = print(null);
     expect(t).not.toContain('Customer');

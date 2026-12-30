@@ -195,7 +195,7 @@ const storeHeader = [
 ] as const;
 const twoCols = [{ width: 0 }, { width: 0, align: 'right' }] as const;
 const signOff = [
-  { type: 'text', text: 'Date: {{date}} {{time}}\nCashier: {{cashier}}\nRegister: {{register}}\nReceipt {{receipt.number}}' },
+  { type: 'text', text: 'Date: {{date}} {{time}}\nClient Advisor: {{cashier}}\nRegister: {{register}}\nReceipt {{receipt.number}}' },
 ] as const;
 
 export const DEFAULT_GIFT_CARD_TEMPLATE: GiftCardTemplate = GiftCardTemplateSchema.parse({
@@ -257,7 +257,7 @@ const COMMON_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'action', description: 'What happened, e.g. "Card sold"' },
   { key: 'date', description: 'Date, e.g. 11/30/26' },
   { key: 'time', description: 'Time, e.g. 2:15 PM' },
-  { key: 'cashier', description: 'Cashier name' },
+  { key: 'cashier', description: 'Client Advisor name' },
   { key: 'register', description: 'Register name' },
   { key: 'receipt.number', description: 'Receipt number of the sale (empty when there is none)' },
 ];
@@ -286,7 +286,7 @@ export const ORDER_PLACEHOLDERS: { key: string; description: string }[] = [
   { key: 'order.balance', description: 'Balance due' },
   { key: 'refund', description: 'Given back on cancellation (empty when nothing)' },
   { key: 'fee', description: 'Cancellation fee kept (empty when none)' },
-  { key: 'order.dueBy', description: 'Pay-by or expected-by date' },
+  { key: 'order.dueBy', description: 'Pay-by or expected-by date (empty once it is picked up or cancelled)' },
   { key: 'order.policy', description: 'Layaway policy from register settings (empty on special orders)' },
   ...COMMON_PLACEHOLDERS.slice(5),
 ];
@@ -430,6 +430,9 @@ export function renderOrderSlip(template: OrderTemplate, input: OrderSlipData, s
   const tz = opts.timeZone ?? 'America/Chicago';
   const width = opts.width ?? 42;
   const ifAny = (c: number) => (c ? formatUsd(c) : '');
+  // UN-816: handed over or called off, there is nothing left to wait for or to pay by, so a line with the date prints
+  // nothing (saved designs too), and an order that was picked up with nothing left to pay has been paid in full.
+  const over = d.action === 'completed' || d.action === 'cancelled';
   const values: Record<string, string> = {
     ...commonValues(store, d, tz),
     action: ORDER_ACTION_LABELS[d.action],
@@ -440,11 +443,11 @@ export function renderOrderSlip(template: OrderTemplate, input: OrderSlipData, s
     'items.count': String(d.items.reduce((a, i) => a + i.quantity, 0)),
     'order.total': formatUsd(d.totalCents),
     payment: ifAny(d.paymentCents),
-    'order.paid': formatUsd(d.paidCents),
+    'order.paid': formatUsd(d.action === 'completed' && d.balanceDueCents === 0 ? d.totalCents : d.paidCents),
     'order.balance': formatUsd(d.balanceDueCents),
     refund: ifAny(d.refundCents),
     fee: ifAny(d.feeCents),
-    'order.dueBy': d.dueBy ? dayLabel(d.dueBy, tz) : '',
+    'order.dueBy': d.dueBy && !over ? dayLabel(d.dueBy, tz) : '',
     'order.policy': d.policy ?? '',
   };
   const out: ReceiptLine[] = [];

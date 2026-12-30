@@ -47,7 +47,7 @@ describe('default receipt', () => {
     expect(text).toContain('The Mustard Seed');
     expect(text).toContain('Tahlequah, OK');
     expect(text).toMatch(/Receipt R1-000042\s+11\/30\/26 2:15 PM/);
-    expect(text).toContain('Cashier: Casey');
+    expect(text).toContain('Client Advisor: Casey');
     expect(text).toMatch(/2 @ \$24\.00/);
     expect(text).toMatch(/Total discounts\s+\$12\.00/);
     expect(text).toContain('||| R1-000042 |||'); // barcode on originals
@@ -126,20 +126,20 @@ describe('X-50 (QC Q151): a sale someone else started', () => {
   it('prints "Started by" under the cashier, on the receipt, its reprint and a gift receipt', () => {
     for (const opts of [{}, { reprint: true }, { gift: true }]) {
       const t = texts(buildReceipt(sale(), store, { staffName: 'Casey', startedByName: 'Robin', ...opts }));
-      const at = t.indexOf('Cashier: Casey');
+      const at = t.indexOf('Client Advisor: Casey');
       expect(at).toBeGreaterThan(-1);
       expect(t[at + 1]).toBe('Started by: Robin');
       expect(t.filter((x) => x.startsWith('Started by'))).toHaveLength(1);
     }
     // The same on the return of such a sale, and in the HTML preview.
-    expect(receiptToText(buildReceipt(sale('return'), store, { staffName: 'Casey', startedByName: 'Robin' }))).toMatch(/Cashier: Casey\nStarted by: Robin\n/);
+    expect(receiptToText(buildReceipt(sale('return'), store, { staffName: 'Casey', startedByName: 'Robin' }))).toMatch(/Client Advisor: Casey\nStarted by: Robin\n/);
     expect(receiptToHtml(buildReceipt(sale(), store, { staffName: 'Casey', startedByName: 'Robin' }))).toContain('Started by: Robin');
   });
 
   it('prints nothing more when one person rang the whole sale', () => {
     for (const startedByName of [undefined, '', '   ']) {
       const t = texts(buildReceipt(sale(), store, { staffName: 'Casey', startedByName }));
-      expect(t).toContain('Cashier: Casey');
+      expect(t).toContain('Client Advisor: Casey');
       expect(t.some((x) => /started/i.test(x))).toBe(false);
     }
   });
@@ -176,8 +176,8 @@ describe('X-50 (QC Q151): a sale someone else started', () => {
     // A design that never names the cashier prints neither.
     expect(texts(renderReceipt(design([{ type: 'text', text: 'Thanks!' }]), sale(), store, opts)).some((x) => /Started by|Casey/.test(x))).toBe(false);
     // A long name wraps at the paper width.
-    const long = texts(renderReceipt(design([{ type: 'text', text: 'Cashier: {{cashier}}' }]), sale(), store, { ...opts, startedByName: 'Robin Alexandria Montgomery-Whitfield' }));
-    const c = long.indexOf('Cashier: Casey');
+    const long = texts(renderReceipt(design([{ type: 'text', text: 'Client Advisor: {{cashier}}' }]), sale(), store, { ...opts, startedByName: 'Robin Alexandria Montgomery-Whitfield' }));
+    const c = long.indexOf('Client Advisor: Casey');
     expect(long.slice(c + 1, c + 3)).toEqual(['Started by: Robin Alexandria', 'Montgomery-Whitfield']);
   });
 });
