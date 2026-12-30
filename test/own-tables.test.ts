@@ -9,23 +9,26 @@ import { parseDimensions, parseLength, parseWeight, tenderLabel } from '../src/i
  * object by a key from outside answers for the names every object has, so a tender's type named "constructor" was
  * labelled with a function's text, and a weight, length or size typed with "constructor" as its unit was taken as a
  * measure of no number. The tables read by such keys are made with ownTable() (src/own-table.ts) or checked with
- * Object.hasOwn (BRAND_SPELLINGS: UN-867, pinned in sale-search.test.ts); the check below finds a new one. Made-up
- * words only (this repo is public).
+ * Object.hasOwn (BRAND_SPELLINGS: UN-867, pinned in sale-search.test.ts); the check below finds a new one, at the top of
+ * a module or (UN-872) inside a function. Made-up words only (this repo is public).
  */
 const SRC = join(__dirname, '..', 'src');
 
 /**
  * Tables read by a key typed as any text whose keys are still the code's own: why each needs no ownTable. A new table
- * read by any text is a decision (ownTable, Object.hasOwn, or a line here), not a miss. None today.
+ * read by any text is a decision (ownTable, Object.hasOwn, or a line here), not a miss.
  */
-const KEYS_OF_ITS_OWN: Record<string, string> = {};
+const KEYS_OF_ITS_OWN: Record<string, string> = {
+  'product-list.ts raw': "one of the query's own field lists (TEXT_FIELDS, ID_FIELDS, BOOL_FIELDS: keys of the filter's schema)",
+};
 
 /** Names every object has: a plain object's look-up finds Object's own for these. */
 const OBJECT_NAMES = ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty'] as const;
 
-/* The check: module tables read by text that may be anything. */
+/* The check: tables read by text that may be anything, at the top of a module or inside a function (UN-872). */
 interface Table { at: string; open: boolean }
-const DECL = /^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::\s*((?:[^=]|=>)+?))?\s*=\s*(?:\(\s*)?(?:Object\.freeze\(\s*)?\{/gm;
+/** A table made as a plain object: at the top of a module, or (indented) inside a function (UN-872). */
+const DECL = /^([ \t]*)(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::\s*((?:[^=]|=>)+?))?\s*=\s*(?:\(\s*)?(?:Object\.freeze\(\s*)?\{/gm;
 const OPEN_KEY = /Record<\s*string\s*,|\[\s*[\w$]+\s*:\s*string\s*\]/;
 const IMPORT = /import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"](\.[^'"]+)['"]/g;
 const LITERAL = /^(?:(['"])[^'"]*\1|`[^`$]*`|\d+)$/;
@@ -45,21 +48,39 @@ function sourceFiles(dir: string): string[] {
 }
 
 /**
- * Each place a table made as a plain object (`const NAME... = {` at the top of a module) is read by a key that may be any
- * text: the table's key type is `string` (a `Record<string, …>` or `[k: string]`), or the key is cast (`as`), or it is
- * asked with `in` (which finds Object's own names too). Fine: a check with Object.hasOwn on the line or the three before,
- * or a table made with ownTable() (then it isn't a plain object). By the table (`file NAME`, where it is made), each place.
+ * Each place a table made as a plain object (`const NAME... = {`) is read by a key that may be any text: the table's key
+ * type is `string` (a `Record<string, …>` or `[k: string]`), or the key is cast (`as`), or it is asked with `in` (which
+ * finds Object's own names too). Fine: a check with Object.hasOwn on the line or the three before, or a table made with
+ * ownTable() (then it isn't a plain object). A table made at the top of a module is looked for in its file and the files
+ * that import it; UN-872 (QC Q603): one made inside a function, in its own block (its line, on to the first line not
+ * blank indented less than it). By the table (`file NAME`, where it is made), each place.
  */
 function plainLookups(files: ReadonlyMap<string, string>, root: string): Map<string, string[]> {
+  type Scoped = { name: string; t: Table; from: number; to: number };
   const tables = new Map<string, Map<string, Table>>();
+  const inside = new Map<string, Scoped[]>();
   const code = new Map([...files].map(([f, src]) => [f, codeOnly(src)]));
+  const named = (file: string) => relative(root, file).split(sep).join('/');
   for (const [file, src] of code) {
     const own = new Map<string, Table>();
-    for (const m of src.matchAll(DECL)) own.set(m[1]!, { at: `${relative(root, file).split(sep).join('/')} ${m[1]}`, open: OPEN_KEY.test(m[2] ?? '') });
+    const local: Scoped[] = [];
+    const lines = src.split('\n');
+    for (const m of src.matchAll(DECL)) {
+      const t = { at: `${named(file)} ${m[2]}`, open: OPEN_KEY.test(m[3] ?? '') };
+      if (!m[1]) {
+        own.set(m[2]!, t);
+        continue;
+      }
+      const from = src.slice(0, m.index).split('\n').length;
+      let to = from;
+      while (to < lines.length && (!lines[to]!.trim() || /^[ \t]*/.exec(lines[to]!)![0].length >= m[1].length)) to++;
+      local.push({ name: m[2]!, t, from, to });
+    }
     tables.set(file, own);
+    inside.set(file, local);
   }
   const found = new Map<string, string[]>();
-  const add = (at: string, where: string) => found.set(at, [...(found.get(at) ?? []), where]);
+  const add = (at: string, where: string) => found.set(at, [...new Set([...(found.get(at) ?? []), where])]);
   for (const [file, src] of code) {
     const inScope = new Map(tables.get(file));
     for (const m of src.matchAll(IMPORT)) {
@@ -73,17 +94,19 @@ function plainLookups(files: ReadonlyMap<string, string>, root: string): Map<str
     }
     const lines = src.split('\n');
     const lineOf = (i: number) => src.slice(0, i).split('\n').length;
-    for (const [name, t] of inScope) {
+    for (const { name, t, from, to } of [...[...inScope].map(([name, t]) => ({ name, t, from: 1, to: lines.length })), ...inside.get(file)!]) {
       const guarded = (n: number) => lines.slice(Math.max(0, n - 4), n).join(' ').replace(/\s/g, '').includes(`Object.hasOwn(${name},`);
       for (const m of src.matchAll(new RegExp(`(?<![\\w$.])${esc(name)}\\s*(?:\\?\\.)?\\[\\s*([^\\]]+?)\\s*\\]`, 'g'))) {
         const key = m[1]!;
-        if (LITERAL.test(key) || !(t.open || /\sas\s/.test(key)) || guarded(lineOf(m.index))) continue;
-        add(t.at, `${relative(root, file).split(sep).join('/')}:${lineOf(m.index)} ${name}[${key}]`);
+        const n = lineOf(m.index);
+        if (n < from || n > to || LITERAL.test(key) || !(t.open || /\sas\s/.test(key)) || guarded(n)) continue;
+        add(t.at, `${named(file)}:${n} ${name}[${key}]`);
       }
       for (const m of src.matchAll(new RegExp(`([\\w$.'"\\])]+)\\s+in\\s+${esc(name)}\\b`, 'g'))) {
         const before = src.slice(Math.max(0, m.index - 30), m.index);
-        if (LITERAL.test(m[1]!) || /(?:const|let|var)\s*$/.test(before) || guarded(lineOf(m.index))) continue;
-        add(t.at, `${relative(root, file).split(sep).join('/')}:${lineOf(m.index)} ${m[1]} in ${name}`);
+        const n = lineOf(m.index);
+        if (n < from || n > to || LITERAL.test(m[1]!) || /(?:const|let|var)\s*$/.test(before) || guarded(n)) continue;
+        add(t.at, `${named(file)}:${n} ${m[1]} in ${name}`);
       }
     }
   }
@@ -103,16 +126,23 @@ describe('UN-871: a table read by outside text answers for its own entries only'
     expect(Object.keys(KEYS_OF_ITS_OWN).filter((at) => !found.has(at))).toEqual([]);
   });
 
-  it('the check finds one: a plain table read by any text, a cast key and `in`, across files too (control)', () => {
+  it('the check finds one: a plain table read by any text, a cast key and `in`, across files too, and one made inside a function, in its own block only (control)', () => {
     const root = join(SRC, 'made-up');
     const made = new Map([
       [join(root, 'words.ts'), "export const WORDS: Record<string, string> = { a: 'A' };\nconst CLOSED: Record<'a' | 'b', string> = { a: 'A', b: 'B' };\nexport const say = (k: string) => WORDS[k] ?? k;\nexport const closed = (k: string) => CLOSED[k as 'a'];\nexport const known = (k: string) => (k in CLOSED ? 1 : 0);\nexport const fine = (k: string) => (Object.hasOwn(WORDS, k) ? WORDS[k] : k);\nexport const kept = ownTable({ a: 'A' });\nconst WRAPPED: Record<string, number> = ({ a: 1 });\nexport const wrapped = (k: string) => WRAPPED[k];\n"],
       [join(root, 'reader.ts'), "import { WORDS } from './words.js';\nexport const label = (k: string) => WORDS[k];\nfor (const k in WORDS) console.log(k);\n"],
+      // UN-872 (QC Q603): a table made inside a function and read there; the same name read between the two functions (not
+      // that table), and checked with Object.hasOwn in the second.
+      [
+        join(root, 'inside.ts'),
+        "export function one(k: string) {\n  const LOCAL: Record<string, string> = { a: 'A' };\n  return k in LOCAL ? LOCAL[k] : k;\n}\nexport const between = (k: string) => LOCAL[k];\nexport function two(k: string) {\n  const LOCAL: Record<string, string> = { b: 'B' };\n  return Object.hasOwn(LOCAL, k) ? LOCAL[k] : k;\n}\n",
+      ],
     ]);
     expect([...plainLookups(made, root)]).toEqual([
       ['words.ts WORDS', ['words.ts:3 WORDS[k]', 'reader.ts:2 WORDS[k]']],
       ['words.ts CLOSED', ["words.ts:4 CLOSED[k as 'a']", 'words.ts:5 k in CLOSED']],
       ['words.ts WRAPPED', ['words.ts:9 WRAPPED[k]']],
+      ['inside.ts LOCAL', ['inside.ts:3 LOCAL[k]', 'inside.ts:3 k in LOCAL']],
     ]);
   });
 
