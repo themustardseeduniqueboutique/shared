@@ -36,11 +36,12 @@ export const US_STATES = [
 
 export type UsStateCode = (typeof US_STATES)[number][0];
 export const US_STATE_CODES = US_STATES.map(([code]) => code) as unknown as readonly [UsStateCode, ...UsStateCode[]];
-const STATE_NAMES: Record<string, string> = Object.fromEntries(US_STATES);
+/** UN-876: a Map, so a code named like an object's own ("constructor", "toString") is unknown, not Object's. */
+const STATE_NAMES = new Map<string, string>(US_STATES);
 
 /** "Texas" for "TX"; the code itself when unknown. */
 export function stateName(code: string): string {
-  return STATE_NAMES[code] ?? code;
+  return STATE_NAMES.get(code) ?? code;
 }
 
 /** Where a web order was shipped: state and ZIP only (no street address is ever stored). */
