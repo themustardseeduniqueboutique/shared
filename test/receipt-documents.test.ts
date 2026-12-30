@@ -179,6 +179,12 @@ describe('layaway / special order slip', () => {
     expect(otext(order({ action: 'cancelled', paymentCents: 0, paidCents: 0, balanceDueCents: 0 }))).toMatch(/Paid so far\s+\$0\.00/);
   });
 
+  it('UN-385: a long item name goes on under its first line on a layaway slip too, with the price on the first', () => {
+    const t = OrderTemplateSchema.parse({ blocks: [{ type: 'orderItems', showPrices: true, showSku: false }] });
+    const slip = order({ items: [{ sku: 'A', description: 'Wildflower Embroidered Linen Maxi Dress (Dusty Rose / 2XL)', quantity: 2, totalCents: 9600 }] });
+    expect(receiptToText(renderOrderSlip(t, slip, store, { width: 32 }), 32).split('\n').map((l) => l.trimEnd()).filter(Boolean)).toEqual(['2 x Wildflower            $96.00', '  Embroidered Linen Maxi Dress', '  (Dusty Rose / 2XL)']);
+  });
+
   it('leaves out the customer row, the pay-by line and the policy when there are none', () => {
     const t = otext(order({ customerName: null, dueBy: null, policy: null }));
     expect(t).not.toContain('Customer');
