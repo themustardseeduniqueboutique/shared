@@ -12,9 +12,8 @@ import { z } from 'zod';
  * current calendar year, the previous one and the last 12 months, and compares them with that
  * state's threshold. Thresholds are DATA, edited in the back office: every state starts at the
  * common rule ($100,000 of sales or 200 orders, whichever comes first) and is marked "not
- * confirmed" until the accountant checks it. Several states use a different amount, drop the
- * order count, count only taxable sales or use a different period: this file does not try to
- * encode them, because a wrong built-in rule would look authoritative.
+ * confirmed" until someone checks it on that state's own tax site. Several states use a different
+ * amount, drop the order count, count only taxable sales or use a different period: this file does not try to encode them, because a wrong built-in rule would look authoritative.
  *
  * The store's home state is a setting of the API, not part of this public library.
  */
@@ -53,7 +52,7 @@ export const ShipToSchema = z.object({
 });
 export type ShipTo = z.infer<typeof ShipToSchema>;
 
-/** The common rule every state starts with until the accountant confirms its own. */
+/** The common rule every state starts with until its own is checked. */
 export const DEFAULT_NEXUS_THRESHOLD = { salesCents: 10_000_000, transactions: 200, rule: 'either' } as const;
 /** Needs attention warns once a state reaches this share of its threshold (basis points: 8000 = 80 %). */
 export const NEXUS_WARN_BASIS_POINTS = 8000;
@@ -67,7 +66,7 @@ export const NexusThresholdSchema = z.object({
   salesCents: z.int().min(0).max(100_000_000_000).nullable(),
   transactions: z.int().min(0).max(1_000_000).nullable(),
   rule: z.enum(['either', 'both']),
-  /** True once the accountant has checked this state's rule. */
+  /** True once this state's own rule has been checked. */
   confirmed: z.boolean(),
   note: z.string().trim().max(300).nullable(),
 });

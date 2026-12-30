@@ -338,3 +338,31 @@ describe('gift receipts', () => {
     expect(toText(build(sale, { name: 'The Mustard Seed', addressLines: [] }, { width: 42 }), 42)).toMatch(/\$/);
   });
 });
+
+describe('CS-9: the last day items can come back', () => {
+  const print = (s: SaleRecord, opts: object = {}) => receiptToText(buildReceipt(s, store, { returnBy: '2027-01-29', ...opts }), 42);
+  const line = 'Return by Fri, Jan 29, 2027';
+
+  it('is on a sale and its gift receipt, over the barcode, on a reprint too; never twice', () => {
+    for (const opts of [{}, { gift: true }]) {
+      const lines = buildReceipt(sale(), store, { returnBy: '2027-01-29', ...opts });
+      const at = lines.findIndex((l) => l.kind === 'text' && l.text === line);
+      expect(lines[at + 1]).toMatchObject({ kind: 'barcode' });
+    }
+    expect(print(sale(), { reprint: true }).split(line)).toHaveLength(2);
+  });
+
+  it('a design can say where, and one with no barcode has it at the end', () => {
+    const own = ReceiptTemplateSchema.parse({ blocks: [{ type: 'text', text: 'Items: {{ returnBy }}.' }, { type: 'items' }, { type: 'discountTotal' }, { type: 'barcode' }] });
+    const text = print(sale(), { template: own });
+    expect(text).toContain(`Items: ${line}.`);
+    expect(text.split('Return by')).toHaveLength(2);
+    expect(print(sale(), { template: ReceiptTemplateSchema.parse({ blocks: [{ type: 'discountTotal' }, { type: 'items' }] }) }).trimEnd().endsWith(line)).toBe(true);
+  });
+
+  it('is not there when nothing can come back: a return, a void, final sale, a gift card, a payment on an order, no limit', () => {
+    const only = (over: object): SaleRecord => ({ ...sale(), lines: sale().lines.map((l) => ({ ...l, ...over })) });
+    const none = [print(sale('return')), print(sale(), { voided: { receiptNumber: 'R1-000043' } }), print(only({ finalSale: true })), print(only({ variantId: 'giftcard', giftCardCode: '6006491234567890' })), print(only({ variantId: 'order-payment', orderId: 'o1' })), print(sale(), { returnBy: null })];
+    for (const text of none) expect(text).not.toContain('Return by');
+  });
+});
