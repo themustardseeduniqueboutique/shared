@@ -127,7 +127,10 @@ function sourceFiles(dir: string): string[] {
  * reads of property tables, and their writes from another file; a table made otherwise (`= a ?? b`, a call with
  * no type, a default export, a re-export); a check with Object.hasOwn negated, taken as a check (as `if
  * (!Object.hasOwn(T, k)) return …;` is); open types from the shared package (no app types a table with one, and shared's
- * own check reads them); an alias built on an open type otherwise than by its name (`A & B`, say).
+ * own check reads them); an alias built on an open type otherwise than by its name (`A & B`, say). Nor: a copy made
+ * without a type (`const next = { ...cur }`); a class field typed open, or made `{}` and written by any key; a `let`
+ * made with ownTable and later given a plain `{}`; a key typed by a name for string (`type K = string; Record<K, n>`);
+ * an interface whose string index shares its line with another member.
  */
 function plainLookups(files: ReadonlyMap<string, string>, root: string): Map<string, string[]> {
   type Scoped = { name: string; t: Table; from: number; to: number };
